@@ -1,0 +1,1038 @@
+# Driver catalog: latest AMD chipset from amd.com, board drivers from the motherboard vendor's
+# support site (ASUS, ASRock, Gigabyte), kept only when their .inf files list a hardware ID of a
+# device in this PC, recommendations based on each device's driver state, and installation.
+# Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
+
+$script:DriversLibDir = $PSScriptRoot
+$script:DriverCategoryOrder = @('Chipset', 'ME', 'SerialIO', 'HID', 'LAN', 'WLAN', 'Bluetooth', 'Audio', 'USB', 'Storage', 'Graphics', 'Utility', 'Other')
+
+# Silent switches for installers we know. First match wins, so specific installers come before wrappers.
+$script:KnownInstallers = @(
+    @{ Pattern = '^amd_chipset_software.*\.exe$';      Args = '/S' }
+    @{ Pattern = '^SetupChipset\.exe$';                Args = '-s -norestart' }
+    @{ Pattern = '^SetupME\.exe$';                     Args = '-s' }            # no -norestart switch in this installer
+    @{ Pattern = '^Setup_?SerialIO.*\.exe$';           Args = '-s' }
+    @{ Pattern = '^WiFi-[\d.]+-Driver64.*\.exe$';      Args = '-q' }
+    @{ Pattern = '^BT-[\d.]+-.*\.exe$';                Args = '-q' }
+    @{ Pattern = '^AsusSetup\.exe$';                   Args = '-s' }
+)
+
+# For these categories a plain INF install (pnputil) is cleaner than the vendor's setup program.
+$script:PreferInfCategories = @('LAN', 'WLAN', 'Bluetooth', 'Audio', 'SerialIO', 'HID', 'USB', 'Storage')
+
+function ConvertTo-SortableVersion {
+    param([string]$Version)
+    $nums = [regex]::Matches(($Version -as [string]), '\d+') | Select-Object -First 4 | ForEach-Object { [int64]$_.Value }
+    $nums = @($nums) + @(0, 0, 0, 0) | Select-Object -First 4
+    return ('{0:D10}.{1:D10}.{2:D10}.{3:D10}' -f $nums[0], $nums[1], $nums[2], $nums[3])
+}
+
+function Get-DriverCategory {
+    param([string]$Title, [string]$VendorCategory)
+    foreach ($text in @($Title, $VendorCategory)) {
+        switch -Regex ($text) {
+            'Management Engine|\bME\b|\bMEI\b|CSME'                         { return 'ME' }
+            'Serial ?I/?O'                                                  { return 'SerialIO' }
+            'HID Event Filter'                                              { return 'HID' }
+            'GNA|Gaussian|Dynamic Tuning|\bDTT\b|Innovation Platform|\bIPF\b|NPU' { return 'Other' }
+            '\bUtility\b'                                                   { return 'Utility' }
+            'Bluetooth|\bBT\b'                                              { return 'Bluetooth' }
+            'Wi-?Fi|WLAN|Wireless'                                          { return 'WLAN' }
+            'Chipset|\bINF\b'                                               { return 'Chipset' }
+            '\bLAN\b|Ethernet|Network|I22[56]|Killer|Marvell|AQtion|Aquantia' { return 'LAN' }
+            'Audio|Sound|Nahimic'                                           { return 'Audio' }
+            'RAID|\bRST\b|Rapid Storage|\bVMD\b|SATA|NVMe'                  { return 'Storage' }
+            'USB|Thunderbolt|ASMedia'                                       { return 'USB' }
+            'VGA|Graphics'                                                  { return 'Graphics' }
+            'Utilit|Armoury|Software|App\b|Center|RGB|Polychrome|BIOS'      { return 'Utility' }
+        }
+    }
+    return 'Other'
+}
+
+function Get-ChipVendorFromTitle {
+    param([string]$Title)
+    switch -Regex ($Title) {
+        'AMD.*(Wi-?Fi|WLAN|Bluetooth|RZ6)' { return 'MediaTek' }
+        'Intel'                 { return 'Intel' }
+        'Realtek|\bRTK\b'       { return 'Realtek' }
+        'MediaTek|\bMTK\b|MT79' { return 'MediaTek' }
+        'Qualcomm|Atheros'      { return 'Qualcomm' }
+        'Killer'                { return 'Killer' }
+        'Marvell|AQtion|Aquantia' { return 'Aquantia' }
+        '\bAMD\b'               { return 'AMD' }
+    }
+    return ''
+}
+
+function New-DriverItem {
+    param(
+        [string]$Title, [string]$VendorCategory = '', [string]$Version = '', $Date = $null,
+        [string]$Url, [string]$Source, [hashtable]$Headers = @{}, [string]$Category, [string]$Size = ''
+    )
+    $clean = (($Title -replace '<br\s*/?>', ' / ' -replace '<[^>]+>', '') -replace '\s+', ' ').Trim()
+    if (-not $Category) { $Category = Get-DriverCategory -Title $clean -VendorCategory $VendorCategory }
+    [pscustomobject]@{
+        Id          = [guid]::NewGuid().ToString('N').Substring(0, 10)
+        Category    = $Category
+        Title       = $clean
+        Version     = ($Version -as [string]).Trim()
+        Date        = $Date
+        Url         = $Url
+        Source      = $Source
+        Headers     = $Headers
+        ChipVendor  = Get-ChipVendorFromTitle -Title $clean
+        Size        = $Size
+        Recommended = $false
+        Reason      = ''
+        Match       = ''
+        Devices     = @()
+        HardwareIds = @()   # set when the source already says which hardware IDs the driver is for
+        Installed   = ''
+    }
+}
+
+# ---------------------------------------------------------------- sources
+
+function Get-AmdChipsetDriver {
+    $page = 'https://www.amd.com/en/support/downloads/drivers.html/chipsets/am5/b650.html'
+    $html = Get-WebText -Url $page
+    $hits = [regex]::Matches($html, 'https://drivers\.amd\.com/drivers/amd_chipset_software_([\d.]+)\.exe') |
+        Sort-Object { ConvertTo-SortableVersion $_.Groups[1].Value } -Descending
+    if (-not $hits) { throw 'No chipset download link found on amd.com' }
+    $ver = $hits[0].Groups[1].Value
+    # drivers.amd.com only serves files to requests that come from amd.com.
+    New-DriverItem -Title "AMD Chipset Software $ver (latest from amd.com)" -Version $ver -Url $hits[0].Value `
+        -Source 'amd.com' -Headers @{ Referer = 'https://www.amd.com/' } -Category 'Chipset'
+}
+
+function Get-AsusDrivers {
+    param([Parameter(Mandatory)][string]$Product)
+    $q = [uri]::EscapeDataString(($Product -replace '\s+', ' ').Trim())
+    $check = Get-WebJson -Url "https://www.asus.com/support/webapi/product/CheckModelExists?website=global&model=$q"
+    if ($check.Message -ne 'SUCCESS') { throw "ASUS does not know the model '$Product'" }
+    $r = Get-WebJson -Url "https://www.asus.com/support/webapi/ProductV2/GetPDDrivers?website=global&model=$q&pdid=$($check.Result.Obj.productId)&pdhashedid=&cpu=&osid=52"
+    if ($r.Status -ne 'SUCCESS') { throw 'ASUS returned no driver list' }
+    foreach ($cat in $r.Result.Obj) {
+        foreach ($f in $cat.Files) {
+            if ($f.IsRelease -eq '0') { continue }
+            $p = $f.DownloadUrl.Global
+            if (-not $p) { continue }
+            $url = if ($p -match '^https?://') { $p } else { 'https://dlcdnets.asus.com' + ($p -replace ' ', '%20') }
+            $date = $null; try { $date = [datetime]($f.ReleaseDate -replace '/', '-') } catch {}
+            New-DriverItem -Title $f.Title -VendorCategory $cat.Name -Version $f.Version -Date $date -Url $url -Source 'asus.com' -Size $f.FileSize
+        }
+    }
+}
+
+# ASRock's site is behind Imperva: a blocked request comes back as HTTP 200 with a tiny challenge page.
+function Get-AsrockPage {
+    param([Parameter(Mandatory)][string]$PathAndQuery)
+    for ($i = 1; $i -le 2; $i++) {
+        try {
+            $txt = Get-WebText -Url ('https://www.asrock.com' + $PathAndQuery) -Headers @{ Accept = 'text/html,application/xhtml+xml,*/*;q=0.8' }
+            if ($txt -notmatch '_Incapsula_Resource') { return $txt }
+        } catch {
+            if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $null }
+        }
+        if ($i -lt 2) { Start-Sleep -Seconds 5 }
+    }
+    throw 'asrock.com did not answer the request (it may be rate-limiting automated requests)'
+}
+
+function Resolve-AsrockModel {
+    param([Parameter(Mandatory)][string]$Product, [string]$CpuVendor)
+    $html = Get-AsrockPage ('/support/index.asp?Model=' + [uri]::EscapeDataString($Product.Trim()))
+    $rx = '<div class="Results"><h6[^>]*><a href="/MB/(?<plat>[^/"]+)/(?<slug>[^/"]+)/index\.asp"[^>]*>(?<name>[^<]+)</a>'
+    foreach ($m in [regex]::Matches([string]$html, $rx)) {
+        if ([Net.WebUtility]::HtmlDecode($m.Groups['name'].Value).Trim() -eq $Product.Trim()) {
+            return [pscustomobject]@{ Platform = $m.Groups['plat'].Value; Slug = $m.Groups['slug'].Value }
+        }
+    }
+    # Fallback: build the path ourselves ('/' is dropped from model names in ASRock URLs).
+    $plat = if ($CpuVendor -eq 'Intel') { 'Intel' } else { 'AMD' }
+    return [pscustomobject]@{ Platform = $plat; Slug = ($Product.Trim() -replace '/', '') }
+}
+
+function Get-AsrockDrivers {
+    param([Parameter(Mandatory)][string]$Product, [string]$CpuVendor)
+    $model = Resolve-AsrockModel -Product $Product -CpuVendor $CpuVendor
+    $script:AsrockModelPath = "/mb/$($model.Platform)/$([uri]::EscapeDataString($model.Slug))"
+    $html = Get-AsrockPage ($script:AsrockModelPath + '/Download.html')
+    if (-not $html) { throw "ASRock has no download page for '$Product'" }
+    foreach ($row in ($html -split '(?=<tr[\s>])')) {
+        if ($row -notmatch '^<tr[^>]*class="(?<cls>[^"]*)"') { continue }
+        $cls = $Matches.cls -split '\s+'
+        if ($cls -notcontains 'osW1164' -or $cls -contains 'Beta') { continue }
+        if ($row -notmatch 'href="(?<url>https://download\.asrock\.com/[^"]+)"') { continue }
+        $url = $Matches.url -replace ' ', '%20'
+        $cat = ''; $ver = ''
+        if ($row -match "ClickRate\('(?<c>[^']*)',\s*'(?<v>[^']*)'") { $cat = $Matches.c; $ver = $Matches.v }
+        $desc = if ($row -match '<td align=left>(?<d>.*?)(<br>|</td>)') { ($Matches.d -replace '<[^>]+>', '').Trim() } else { $cat }
+        $date = $null
+        if ($row -match '<td>(?<dt>\d{4}/\d{1,2}/\d{1,2})</td>') { $date = [datetime]::ParseExact($Matches.dt, 'yyyy/M/d', $null) }
+        $size = if ($row -match '<td>(?<s>[\d.]+\s*[KMG]B)</td>') { $Matches.s } else { '' }
+        $title = ($desc -replace '\s+ver:.*$', '').Trim()
+        if (-not $title) { $title = $cat }
+        New-DriverItem -Title $title -VendorCategory $cat -Version $ver -Date $date -Url $url -Source 'asrock.com' -Size $size
+    }
+}
+
+# Gigabyte's site sits behind bot protection that often refuses scripted requests. We make one
+# ordinary request; if it is refused, the caller falls back to opening the support page.
+function Get-GigabyteDrivers {
+    param([Parameter(Mandatory)][string]$Product, [string]$Version)
+    $api = 'https://www.gigabyte.com/iisApplicationNuxt/api/proxy/api/v1.0'
+    $h = @{ Referer = 'https://www.gigabyte.com/' }
+    $p = ($Product -replace '\s+', ' ').Trim()
+    try {
+        $res = Get-WebJson -Url ("$api/AutoComplete/global/Product/Consumer?keywords=" + [uri]::EscapeDataString($p) + '&max=20') -Headers $h
+    } catch {
+        throw 'gigabyte.com refused the automated request'
+    }
+    $cands = @($res.data | Where-Object { $_.link -like '/Motherboard/*' -and (($_.title -replace '\s*\(rev\.[^)]*\)\s*$', '').Trim() -eq $p) })
+    if (-not $cands) { throw "Gigabyte does not know the model '$Product'" }
+    $pick = $cands[0]
+    if ($cands.Count -gt 1) {
+        $hit = $null
+        if ($Version -match '^\d+\.\d+$') {
+            $hit = $cands | Where-Object { ($_.version -split '/') | Where-Object { $Version -like ($_ -replace 'x', '*') } } | Select-Object -First 1
+        }
+        if ($hit) { $pick = $hit }
+        else {
+            $pick = $cands | Sort-Object { $_.version } -Descending | Select-Object -First 1
+            Write-Log "Several PCB revisions of $Product exist and Windows does not report which one this is; using rev $($pick.version). Check the sticker on the board." 'Warn'
+        }
+    }
+    $parts = $pick.link.Trim('/').Split('/')
+    $j = Get-WebJson -Url "$api/Consumer/global/Consumer/$($parts[0])/$($parts[1])?type=support" -Headers $h
+    if ($j.data.baseSeo.redirect.url) {
+        $parts = $j.data.baseSeo.redirect.url.Trim('/').Split('/')
+        $j = Get-WebJson -Url "$api/Consumer/global/Consumer/$($parts[0])/$($parts[1])?type=support" -Headers $h
+    }
+    $script:GigabyteModelPath = "/$($parts[0])/$($parts[1])"
+    $dl = $j.data.tabSupport | Where-Object key -eq 'download'
+    foreach ($kind in 'driver', 'utility') {
+        foreach ($f in ($dl.child | Where-Object key -eq $kind).data) {
+            $oses = @($f.info | Where-Object infoParentId -eq 35 | ForEach-Object infoName)
+            if ($oses -notcontains 'Windows 11 64bit') { continue }
+            $cat = (@($f.info | Where-Object infoParentId -eq 32 | ForEach-Object infoName) -join ',')
+            $title = ($f.fileDescription -split '<br', 2)[0]
+            $date = $null; try { $date = [datetime]$f.fileReleaseDate } catch {}
+            New-DriverItem -Title $title -VendorCategory $cat -Version $f.fileVersion -Date $date -Url $f.filePath -Source 'gigabyte.com' -Size ('{0:N0} MB' -f ($f.fileSize / 1MB))
+        }
+    }
+}
+
+function Get-BoardSupportUrl {
+    param([Parameter(Mandatory)]$Hw)
+    $p = $Hw.BoardProduct
+    $e = [uri]::EscapeDataString($p)
+    switch ($Hw.BoardVendor) {
+        'ASUS'     { return "https://www.asus.com/supportonly/$e/helpdesk_download/" }
+        'MSI'      { return 'https://www.msi.com/Motherboard/{0}/support' -f (($p -replace '\s*\(MS-[0-9A-Z]+\)\s*$', '').Trim() -replace '\s+', '-') }
+        'Gigabyte' { if ($script:GigabyteModelPath) { return "https://www.gigabyte.com$($script:GigabyteModelPath)/support#support-dl-driver" } else { return "https://www.gigabyte.com/Search?kw=$e" } }
+        'ASRock'   { if ($script:AsrockModelPath) { return "https://www.asrock.com$($script:AsrockModelPath)/index.asp#Download" } else { return "https://www.asrock.com/support/index.asp?Model=$e" } }
+        default    { return 'https://www.google.com/search?q=' + [uri]::EscapeDataString("$($Hw.SystemModel) $p drivers") }
+    }
+}
+
+# Drivers that ship in the FoxOS Desktop folder.
+function Get-LocalDriverItems {
+    param([Parameter(Mandatory)]$Hw)
+    $hasIntelWifi = [bool]($Hw.Devices | Where-Object { $_.Category -eq 'WLAN' -and $_.Vendor -eq 'Intel' })
+    $wifi = if ($hasIntelWifi) { Find-DesktopFile -Folder '1. Drivers\Intel WiFi' -Filter 'WiFi-*.exe' } else { $null }
+    if ($wifi) {
+        $ver = if ($wifi -match 'WiFi-([\d.]+)-') { $Matches[1] } else { '' }
+        New-DriverItem -Title "Intel Wi-Fi driver (Desktop\1. Drivers\Intel WiFi)" -Version $ver -Url $wifi -Source 'Desktop' -Category 'WLAN' |
+            ForEach-Object { $_.ChipVendor = 'Intel'; $_ }
+    }
+}
+
+# ---------------------------------------------------------------- hardware IDs inside driver packages
+# A driver fits a device when one of the package's .inf files lists one of the device's hardware IDs
+# (that is how Windows itself picks drivers). Packages are zips on the vendor CDN: we read only the
+# zip's directory and the .inf files with HTTP range requests, not the whole download.
+
+$script:InfIdRx = New-Object Text.RegularExpressions.Regex (
+    '(?i)(?<![\w\\])(?:(?:PCI|USB|HDAUDIO|ACPI|HID|BTHENUM|BTH|INTELAUDIO|SD|SDIO|UEFI|USB4|TBT|NVME|MEI)\\[^\s,;"%.]+|\*[A-Z]{3,4}[0-9A-F]{4}\b)'),
+    ([Text.RegularExpressions.RegexOptions]::Compiled)
+$script:MaxInfBytes = 4MB
+$script:MaxInfFiles = 120
+# Extension and software-component INFs only add to another driver; they don't drive the device.
+$script:AddOnInfClassRx = '(?im)^\s*Class\s*=\s*"?(Extension|SoftwareComponent)\b|^\s*ClassGuid\s*=\s*\{?(e2f84ce7-8efa-411c-aa69-97454ca4cb57|5c4c3332-344d-483c-8739-259e934c9cc8)'
+$script:HwIdCacheVersion = 2
+# Intel Wi-Fi chips the current Intel package no longer supports (7260, 3160, 7265, 3165, 3168, 8260, 8265).
+$script:IntelLegacyWifiRx = 'PCI\\VEN_8086&DEV_(08B[1-4]|095[AB]|316[56]|24F[3-6]|24FB|24FD)'
+
+# Reads bytes From..To of a file over HTTP (From < 0: the last -From bytes). Refuses servers that ignore ranges.
+function Get-HttpRange {
+    param([Parameter(Mandatory)][string]$Url, [long]$From, [long]$To = -1, [hashtable]$Headers = @{})
+    $req = [Net.HttpWebRequest]::Create($Url)
+    $req.UserAgent = $script:UA
+    $req.Timeout = 20000
+    $req.ReadWriteTimeout = 30000
+    foreach ($k in $Headers.Keys) {
+        switch ($k) { 'Referer' { $req.Referer = $Headers[$k] } 'Accept' { $req.Accept = $Headers[$k] } default { $req.Headers[$k] = $Headers[$k] } }
+    }
+    if ($From -lt 0) { $req.AddRange([long]$From) } else { $req.AddRange([long]$From, [long]$To) }
+    $resp = $req.GetResponse()
+    try {
+        if ([int]$resp.StatusCode -ne 206 -or $resp.Headers['Content-Range'] -notmatch 'bytes (\d+)-(\d+)/(\d+)') {
+            $req.Abort()
+            throw 'the download server does not allow partial reads'
+        }
+        $start = [long]$Matches[1]; $total = [long]$Matches[3]
+        $ms = New-Object IO.MemoryStream
+        $resp.GetResponseStream().CopyTo($ms)
+        return [pscustomobject]@{ Bytes = $ms.ToArray(); Start = $start; Total = $total }
+    } finally { $resp.Close() }
+}
+
+function Copy-ByteRange {
+    param([byte[]]$Source, [long]$Offset, [long]$Count)
+    $b = New-Object byte[] $Count
+    [Array]::Copy($Source, $Offset, $b, 0, $Count)
+    return , $b
+}
+
+# Lists the .inf files in a remote zip: name, compression, sizes and where their data starts.
+function Read-RemoteZipInfList {
+    param([Parameter(Mandatory)][string]$Url, [hashtable]$Headers = @{})
+    $tail = Get-HttpRange -Url $Url -From (-65600) -Headers $Headers
+    $b = $tail.Bytes
+    $eocd = -1
+    for ($i = $b.Length - 22; $i -ge 0; $i--) {
+        if ($b[$i] -eq 0x50 -and $b[$i + 1] -eq 0x4B -and $b[$i + 2] -eq 5 -and $b[$i + 3] -eq 6) { $eocd = $i; break }
+    }
+    if ($eocd -lt 0) { throw 'the package is not a zip file' }
+    $cdSize = [long][BitConverter]::ToUInt32($b, $eocd + 12)
+    $cdOff = [long][BitConverter]::ToUInt32($b, $eocd + 16)
+    if ($cdOff -eq [uint32]::MaxValue -or $cdSize -eq [uint32]::MaxValue) {
+        # Zip64: the real values are in the zip64 end record, found through the locator just before.
+        $loc = $eocd - 20
+        if ($loc -lt 0 -or [BitConverter]::ToUInt32($b, $loc) -ne 0x07064b50) { throw 'damaged zip64 directory' }
+        $z64 = [BitConverter]::ToInt64($b, $loc + 8)
+        if ($z64 -ge $tail.Start) { $zb = $b; $p = [int]($z64 - $tail.Start) }
+        else { $zb = (Get-HttpRange -Url $Url -From $z64 -To ($z64 + 55) -Headers $Headers).Bytes; $p = 0 }
+        if ([BitConverter]::ToUInt32($zb, $p) -ne 0x06064b50) { throw 'damaged zip64 directory' }
+        $cdSize = [BitConverter]::ToInt64($zb, $p + 40)
+        $cdOff = [BitConverter]::ToInt64($zb, $p + 48)
+    }
+    if ($cdSize -le 0 -or $cdSize -gt 16MB) { throw "unexpected zip directory size ($cdSize bytes)" }
+    if ($cdOff -ge $tail.Start -and ($cdOff + $cdSize) -le ($tail.Start + $b.Length)) { $cd = Copy-ByteRange $b ($cdOff - $tail.Start) $cdSize }
+    else { $cd = (Get-HttpRange -Url $Url -From $cdOff -To ($cdOff + $cdSize - 1) -Headers $Headers).Bytes }
+
+    $max = [uint32]::MaxValue
+    $list = New-Object System.Collections.Generic.List[object]
+    $p = 0
+    while ($p + 46 -le $cd.Length -and [BitConverter]::ToUInt32($cd, $p) -eq 0x02014b50) {
+        $nlen = [BitConverter]::ToUInt16($cd, $p + 28)
+        $xlen = [BitConverter]::ToUInt16($cd, $p + 30)
+        $clen = [BitConverter]::ToUInt16($cd, $p + 32)
+        $name = [Text.Encoding]::UTF8.GetString($cd, $p + 46, $nlen)
+        if ($name -match '\.inf$' -and $name -notmatch '(^|/)autorun\.inf$') {
+            $method = [BitConverter]::ToUInt16($cd, $p + 10)
+            $csize = [long][BitConverter]::ToUInt32($cd, $p + 20)
+            $usize = [long][BitConverter]::ToUInt32($cd, $p + 24)
+            $off = [long][BitConverter]::ToUInt32($cd, $p + 42)
+            if ($usize -eq $max -or $csize -eq $max -or $off -eq $max) {
+                $x = $p + 46 + $nlen; $xe = $x + $xlen
+                while ($x + 4 -le $xe) {
+                    $xid = [BitConverter]::ToUInt16($cd, $x); $xsz = [BitConverter]::ToUInt16($cd, $x + 2)
+                    if ($xid -eq 1) {
+                        $q = $x + 4
+                        if ($usize -eq $max) { $usize = [BitConverter]::ToInt64($cd, $q); $q += 8 }
+                        if ($csize -eq $max) { $csize = [BitConverter]::ToInt64($cd, $q); $q += 8 }
+                        if ($off -eq $max) { $off = [BitConverter]::ToInt64($cd, $q) }
+                        break
+                    }
+                    $x += 4 + $xsz
+                }
+            }
+            if ($method -in 0, 8 -and $usize -le $script:MaxInfBytes) {
+                $list.Add([pscustomobject]@{ Name = $name; Method = $method; CSize = $csize; Offset = $off; NameLen = $nlen; ExtraLen = $xlen })
+            }
+        }
+        $p += 46 + $nlen + $xlen + $clen
+    }
+    return [pscustomobject]@{ Total = $tail.Total; Infs = @($list | Sort-Object Offset | Select-Object -First $script:MaxInfFiles) }
+}
+
+function Expand-DeflateBytes {
+    param([byte[]]$Raw)
+    $src = New-Object IO.MemoryStream (, $Raw)
+    $ds = New-Object IO.Compression.DeflateStream($src, [IO.Compression.CompressionMode]::Decompress)
+    $out = New-Object IO.MemoryStream
+    try { $ds.CopyTo($out) } finally { $ds.Dispose() }
+    return , $out.ToArray()
+}
+
+function ConvertFrom-InfBytes {
+    param([byte[]]$B)
+    if ($B.Length -ge 2 -and $B[0] -eq 0xFF -and $B[1] -eq 0xFE) { return [Text.Encoding]::Unicode.GetString($B, 2, $B.Length - 2) }
+    if ($B.Length -ge 2 -and $B[0] -eq 0xFE -and $B[1] -eq 0xFF) { return [Text.Encoding]::BigEndianUnicode.GetString($B, 2, $B.Length - 2) }
+    if ($B.Length -ge 3 -and $B[0] -eq 0xEF -and $B[1] -eq 0xBB -and $B[2] -eq 0xBF) { return [Text.Encoding]::UTF8.GetString($B, 3, $B.Length - 3) }
+    if ($B.Length -ge 4 -and $B[1] -eq 0 -and $B[3] -eq 0) { return [Text.Encoding]::Unicode.GetString($B) }
+    return [Text.Encoding]::GetEncoding(1252).GetString($B)
+}
+
+# Downloads just the listed .inf files of a remote zip (neighbours are fetched together) and returns their text.
+function Get-RemoteZipInfTexts {
+    param([Parameter(Mandatory)][string]$Url, [hashtable]$Headers = @{}, $Entries, [long]$Total)
+    $groups = New-Object System.Collections.Generic.List[object]
+    $cur = $null
+    foreach ($e in $Entries) {
+        $end = [math]::Min($Total - 1, $e.Offset + 30 + $e.NameLen + $e.ExtraLen + $e.CSize + 1024)
+        if ($cur -and ($e.Offset - $cur.End) -lt 256KB -and ($end - $cur.Start) -lt 8MB) {
+            $cur.End = [math]::Max($cur.End, $end); $cur.Entries.Add($e)
+        } else {
+            $cur = [pscustomobject]@{ Start = $e.Offset; End = $end; Entries = (New-Object System.Collections.Generic.List[object]) }
+            $cur.Entries.Add($e); $groups.Add($cur)
+        }
+    }
+    foreach ($g in $groups) {
+        $r = Get-HttpRange -Url $Url -From $g.Start -To $g.End -Headers $Headers
+        $buf = $r.Bytes
+        foreach ($e in $g.Entries) {
+            $p = [long]($e.Offset - $r.Start)
+            if ($p + 30 -gt $buf.Length -or [BitConverter]::ToUInt32($buf, $p) -ne 0x04034b50) { continue }
+            $ds = $p + 30 + [BitConverter]::ToUInt16($buf, $p + 26) + [BitConverter]::ToUInt16($buf, $p + 28)
+            if ($ds + $e.CSize -le $buf.Length) { $raw = Copy-ByteRange $buf $ds $e.CSize }
+            else { $abs = $r.Start + $ds; $raw = (Get-HttpRange -Url $Url -From $abs -To ($abs + $e.CSize - 1) -Headers $Headers).Bytes }
+            $data = $null
+            if ($e.Method -eq 8) { $data = Expand-DeflateBytes $raw } else { $data = $raw }
+            [pscustomobject]@{ Name = $e.Name; Text = (ConvertFrom-InfBytes $data) }
+        }
+    }
+}
+
+function Get-InfHardwareIds {
+    param([string]$Text)
+    $clean = [regex]::Replace($Text, ';[^\r\n]*', '')
+    $set = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($m in $script:InfIdRx.Matches($clean)) { [void]$set.Add((ConvertTo-MatchId $m.Value)) }
+    return , @($set)
+}
+
+# Hardware IDs per .inf in a remote driver zip: @{ Infs = @( @{ Name; Ver; Ids } ); InfFiles }.
+function Read-PackageHardwareIds {
+    param([Parameter(Mandatory)][string]$Url, [hashtable]$Headers = @{})
+    $zip = Read-RemoteZipInfList -Url $Url -Headers $Headers
+    $infs = New-Object System.Collections.Generic.List[object]
+    if ($zip.Infs.Count) {
+        foreach ($t in (Get-RemoteZipInfTexts -Url $Url -Headers $Headers -Entries $zip.Infs -Total $zip.Total)) {
+            if ($t.Text -match $script:AddOnInfClassRx) { continue }
+            $ids = Get-InfHardwareIds $t.Text
+            if (-not $ids.Count) { continue }
+            $ver = if ($t.Text -match '(?im)^\s*DriverVer\s*=\s*[^,\r\n]*,\s*([\d.]+)') { $Matches[1] } else { '' }
+            $infs.Add([pscustomobject]@{ Name = $t.Name; Ver = $ver; Ids = $ids })
+        }
+    }
+    return [pscustomobject]@{ Infs = $infs.ToArray(); InfFiles = $zip.Infs.Count; Read = (Get-Date).ToString('s') }
+}
+
+function Get-HwIdCachePath { return (Join-Path $script:WorkRoot "Cache\driver-hardware-ids-v$($script:HwIdCacheVersion).json") }
+
+function Read-HwIdCache {
+    $h = @{}
+    $p = Get-HwIdCachePath
+    if (Test-Path -LiteralPath $p) {
+        try { foreach ($prop in (Read-JsonFile $p).PSObject.Properties) { $h[$prop.Name] = $prop.Value } } catch {}
+    }
+    return $h
+}
+
+function Save-HwIdCache {
+    param([hashtable]$Cache)
+    try {
+        $p = Get-HwIdCachePath
+        New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($p)) | Out-Null
+        $Cache | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $p -Encoding UTF8
+    } catch { Write-Log "Couldn't save the hardware ID cache: $($_.Exception.Message)" 'Warn' }
+}
+
+# Reads several packages at once (4 at a time). Returns a hashtable Url -> @{ Ok; Entry; Error }.
+function Read-PackageHardwareIdsParallel {
+    param([object[]]$Items)
+    $results = @{}
+    if (-not $Items) { return $results }
+    # .NET allows only 2 connections per host by default; the readers all talk to the same CDN.
+    if ([Net.ServicePointManager]::DefaultConnectionLimit -lt 12) { [Net.ServicePointManager]::DefaultConnectionLimit = 12 }
+    $task = {
+        param($LibDir, $Url, $Headers)
+        foreach ($f in 'Common', 'Hardware', 'Drivers') { . (Join-Path $LibDir "$f.ps1") }
+        try { [pscustomobject]@{ Ok = $true; Entry = (Read-PackageHardwareIds -Url $Url -Headers $Headers); Error = '' } }
+        catch { [pscustomobject]@{ Ok = $false; Entry = $null; Error = $_.Exception.Message } }
+    }
+    $pool = [runspacefactory]::CreateRunspacePool(1, 4)
+    $pool.Open()
+    try {
+        $jobs = foreach ($it in $Items) {
+            $ps = [powershell]::Create()
+            $ps.RunspacePool = $pool
+            [void]$ps.AddScript($task.ToString()).AddArgument($script:DriversLibDir).AddArgument($it.Url).AddArgument($it.Headers)
+            [pscustomobject]@{ Ps = $ps; Handle = $ps.BeginInvoke(); Url = $it.Url }
+        }
+        $deadline = (Get-Date).AddMinutes(3)
+        foreach ($j in $jobs) {
+            try {
+                $left = [math]::Max(1000, ($deadline - (Get-Date)).TotalMilliseconds)
+                if ($j.Handle.AsyncWaitHandle.WaitOne([int]$left)) {
+                    $r = @($j.Ps.EndInvoke($j.Handle)) | Select-Object -Last 1
+                    $results[$j.Url] = if ($r) { $r } else { [pscustomobject]@{ Ok = $false; Entry = $null; Error = 'no result' } }
+                } else {
+                    $j.Ps.Stop()
+                    $results[$j.Url] = [pscustomobject]@{ Ok = $false; Entry = $null; Error = 'timed out' }
+                }
+            } catch {
+                $results[$j.Url] = [pscustomobject]@{ Ok = $false; Entry = $null; Error = $_.Exception.Message }
+            } finally { $j.Ps.Dispose() }
+        }
+    } finally { $pool.Close(); $pool.Dispose() }
+    return $results
+}
+
+# Returns @{ Ok; Infs = @( @{ Name; Ver; Set } ) } for a driver item from the cache filled by
+# Read-PackageHardwareIdsParallel. Ok = $false when the package could not be read.
+function Get-PackageHardwareIds {
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][hashtable]$Cache)
+    $entry = $Cache[$Item.Url]
+    if (-not $entry) { return [pscustomobject]@{ Ok = $false; Infs = @() } }
+    $infs = foreach ($inf in @($entry.Infs)) {
+        if (-not $inf -or -not $inf.Ids) { continue }
+        [pscustomobject]@{ Name = $inf.Name; Ver = $inf.Ver; Set = [Collections.Generic.HashSet[string]]::new([string[]]@($inf.Ids)) }
+    }
+    return [pscustomobject]@{ Ok = $true; Infs = @($infs) }
+}
+
+# ---------------------------------------------------------------- Microsoft Update Catalog
+# Used for Realtek Ethernet: Realtek's own download page sits behind a captcha, while the catalog lists
+# every Realtek network driver Microsoft distributes, searchable by hardware ID, as small INF-only .cab files.
+
+$script:CatalogBase = 'https://www.catalog.update.microsoft.com'
+$script:Win11ReleaseBuilds = @{ '21H2' = 22000; 'Cobalt' = 22000; '22H2' = 22621; 'Nickel' = 22621; '23H2' = 22631; '24H2' = 26100; 'Germanium' = 26100; '25H2' = 26200 }
+
+function Search-UpdateCatalog {
+    param([Parameter(Mandatory)][string]$Query)
+    $html = Get-WebText -Url ("$script:CatalogBase/Search.aspx?q=" + [uri]::EscapeDataString($Query))
+    foreach ($m in [regex]::Matches($html, '(?s)<tr id="(?<id>[0-9a-f\-]{36})_R\d+".*?</tr>')) {
+        $cells = @([regex]::Matches($m.Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object {
+                [Net.WebUtility]::HtmlDecode((($_.Groups[1].Value -replace '<[^>]+>', ' ') -replace '\s+', ' ').Trim()) })
+        if ($cells.Count -lt 7) { continue }
+        $date = $null
+        try { $date = [datetime]::Parse($cells[4], [Globalization.CultureInfo]::GetCultureInfo('en-US')) } catch {}
+        [pscustomobject]@{
+            Id = $m.Groups['id'].Value; Title = $cells[1]; Products = $cells[2]; Classification = $cells[3]
+            Date = $date; Version = $cells[5]; Size = ($cells[6] -replace '\s+\d+$', '')
+        }
+    }
+}
+
+# Does a catalog entry's product list cover this Windows build?
+function Test-CatalogProductFits {
+    param([string]$Products, [int]$Build)
+    if ($Build -lt 22000) { return $Products -match 'Windows 10' }
+    foreach ($m in [regex]::Matches($Products, 'Windows 11 Client(?: S)?, version (\w+) and later')) {
+        $need = $script:Win11ReleaseBuilds[$m.Groups[1].Value]
+        if ($need -and $Build -ge $need) { return $true }
+    }
+    return $false
+}
+
+function Get-CatalogDownloadUrl {
+    param([Parameter(Mandatory)][string]$UpdateId)
+    $body = 'updateIDs=' + [uri]::EscapeDataString(('[{{"size":0,"languages":"","uidInfo":"{0}","updateID":"{0}"}}]' -f $UpdateId))
+    $r = Invoke-WebRequest -Uri "$script:CatalogBase/DownloadDialog.aspx" -Method Post -Body $body -ContentType 'application/x-www-form-urlencoded' `
+        -UserAgent $script:UA -UseBasicParsing -TimeoutSec 30
+    $m = [regex]::Match($r.Content, "downloadInformation\[0\]\.files\[0\]\.url\s*=\s*'([^']+)'")
+    if (-not $m.Success) { throw 'the catalog returned no download link' }
+    return $m.Groups[1].Value
+}
+
+# Newest catalog driver for each Realtek Ethernet chip in this PC. When a Realtek driver is installed,
+# stays on its driver line (NDIS 10.x or NetAdapterCx 11xx); a chip without one gets the newest.
+function Get-RealtekLanCatalogItems {
+    param([Parameter(Mandatory)]$Hw)
+    $build = [int](($Hw.OsBuild -split '\.')[0])
+    $chips = @($Hw.Devices | Where-Object { $_.Category -eq 'LAN' -and $_.PnpId -match '^PCI\\VEN_10EC&DEV_[0-9A-F]{4}' })
+    foreach ($g in ($chips | Group-Object { ([regex]::Match($_.PnpId, 'DEV_[0-9A-F]{4}')).Value })) {
+        $hwid = "PCI\VEN_10EC&$($g.Name)"
+        Write-Log "Looking up Realtek Ethernet drivers for $hwid in the Windows Update catalog..." 'Step'
+        try {
+            $rows = @(Search-UpdateCatalog -Query "VEN_10EC&$($g.Name)" |
+                Where-Object { $_.Title -match 'Realtek' -and $_.Classification -match 'Network' -and (Test-CatalogProductFits -Products $_.Products -Build $build) })
+        } catch { Write-Log "Windows Update catalog search failed: $($_.Exception.Message)" 'Warn'; continue }
+        if (-not $rows) { Write-Log "The catalog has no Realtek driver for $hwid on this Windows version." 'Warn'; continue }
+        $dev = $g.Group | Where-Object State -eq 'Vendor' | Select-Object -First 1
+        if ($dev -and $dev.DriverVersion) {
+            $line = ($dev.DriverVersion -split '\.')[0]
+            $rows = @($rows | Where-Object { ($_.Version -split '\.')[0] -eq $line })
+            if (-not $rows) { Write-Log "The catalog has no driver on the installed Realtek driver line ($line.x) for $hwid." 'Warn'; continue }
+        }
+        $best = $rows | Sort-Object @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }, @{ e = { $_.Date }; Descending = $true } | Select-Object -First 1
+        try { $url = Get-CatalogDownloadUrl -UpdateId $best.Id }
+        catch { Write-Log "Couldn't get the catalog download link for Realtek $($best.Version): $($_.Exception.Message)" 'Warn'; continue }
+        $line = if ($best.Version -match '^10\.') { 'NDIS' } else { 'NetAdapterCx' }
+        $it = New-DriverItem -Title "Realtek Ethernet driver ($line, Windows Update catalog)" -Version $best.Version -Date $best.Date -Url $url `
+            -Source 'catalog' -Category 'LAN' -Size $best.Size
+        $it.ChipVendor = 'Realtek'
+        $it.HardwareIds = @($hwid)
+        $it
+    }
+}
+
+# ---------------------------------------------------------------- installed versions
+
+function Compare-DriverVersion {
+    param([string]$A, [string]$B)
+    return [string]::CompareOrdinal((ConvertTo-SortableVersion $A), (ConvertTo-SortableVersion $B))
+}
+
+# Version numbers of two different driver lines of one chip (Realtek NDIS 10.x vs NetAdapterCx 1126.x)
+# say nothing about which is newer.
+function Test-SameDriverLine {
+    param([string]$A, [string]$B)
+    $ma = [regex]::Match([string]$A, '\d+'); $mb = [regex]::Match([string]$B, '\d+')
+    if (-not $ma.Success -or -not $mb.Success) { return $true }
+    $a = [double]$ma.Value; $b = [double]$mb.Value
+    if ($a -le 0 -or $b -le 0) { return $true }
+    return ([math]::Max($a, $b) / [math]::Min($a, $b)) -lt 4
+}
+
+# DisplayVersion of an installed program (Programs and Features), '' if not installed.
+function Get-InstalledProgramVersion {
+    param([Parameter(Mandatory)][string]$NamePattern)
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $hit = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -match $NamePattern -and $_.DisplayVersion } |
+        Sort-Object { ConvertTo-SortableVersion $_.DisplayVersion } -Descending | Select-Object -First 1
+    if ($hit) { return [string]$hit.DisplayVersion } else { return '' }
+}
+
+function Get-InstalledText {
+    param($Device)
+    switch ($Device.State) {
+        'Missing' { return 'none' }
+        'Generic' { return 'Windows generic' }
+        default   { return $Device.DriverVersion }
+    }
+}
+
+# Should this device be offered this driver? Returns $null (no) or @{ Tick; Text }.
+# Offered: device has no driver; device has Windows' generic driver (network, Wi-Fi, Bluetooth, Serial IO,
+# HID; audio unticked); device has the vendor's driver and this one is a newer version of the same line.
+# A version we can't compare (installer package matched by chip maker) is never offered over a vendor driver.
+function Get-DriverOffer {
+    param($Cand)
+    $d = $Cand.Device
+    $cat = $Cand.Item.Category
+    switch ($d.State) {
+        'Missing' { return @{ Tick = ($cat -ne 'Graphics'); Text = 'no driver' } }
+        'Generic' {
+            if ($cat -in 'LAN', 'WLAN', 'Bluetooth', 'SerialIO', 'HID') { return @{ Tick = $true; Text = "Windows' generic driver" } }
+            if ($cat -eq 'Audio') { return @{ Tick = $false; Text = "Windows' generic driver" } }
+            return $null
+        }
+        default {
+            if (-not $Cand.Exact -or -not $Cand.Ver -or -not $d.DriverVersion) { return $null }
+            if (-not (Test-SameDriverLine $Cand.Ver $d.DriverVersion)) { return $null }
+            if ((Compare-DriverVersion $Cand.Ver $d.DriverVersion) -le 0) { return $null }
+            return @{ Tick = ($cat -ne 'Graphics'); Text = "update $($d.DriverVersion) -> $($Cand.Ver)" }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- catalog + matching
+
+function Get-DriverCatalog {
+    param([Parameter(Mandatory)]$Hw, [switch]$Offline)
+    $items = New-Object System.Collections.Generic.List[object]
+    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @() }
+    $listed = 0
+
+    if (-not $Offline -and $Hw.CpuVendor -eq 'AMD') {
+        try { $items.Add((Get-AmdChipsetDriver)); Write-Log 'Found latest AMD chipset driver on amd.com' 'Ok' }
+        catch { Write-Log "amd.com chipset lookup failed: $($_.Exception.Message)" 'Warn' }
+    }
+
+    if ($Offline) {
+        $status.Message = 'No internet connection - driver lists could not be downloaded.'
+    } elseif ($Hw.IsLaptop -or $Hw.BoardVendor -notin 'ASUS', 'ASRock', 'Gigabyte', 'MSI') {
+        $status.Message = "Automatic board driver lookup supports ASUS, ASRock, Gigabyte and MSI desktop boards. Use the manufacturer's support page for this PC."
+    } elseif ($Hw.BoardVendor -eq 'MSI') {
+        $status.Message = "msi.com does not allow automated requests, so MSI drivers can't be listed here. The MSI support page for $($Hw.BoardProduct) will be opened."
+    } else {
+        Write-Log "Reading the $($Hw.BoardVendor) driver list for $($Hw.BoardProduct)..." 'Step'
+        try {
+            $list = switch ($Hw.BoardVendor) {
+                'ASUS'     { Get-AsusDrivers -Product $Hw.BoardProduct }
+                'ASRock'   { Get-AsrockDrivers -Product $Hw.BoardProduct -CpuVendor $Hw.CpuVendor }
+                'Gigabyte' { Get-GigabyteDrivers -Product $Hw.BoardProduct -Version $Hw.BoardVersion }
+            }
+            # Utilities (APP Shop, OC tools...) and the 'Other' extras are not drivers this PC needs.
+            $list = @($list | Where-Object { $_.Category -notin 'Utility', 'Other' })
+            # Vendor lists carry many older versions (ASUS lists a dozen ME drivers): keep the newest of each title.
+            $byDate = @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } } }, @{ e = { ConvertTo-SortableVersion $_.Version } }
+            $newest = @($list | Group-Object { '{0}|{1}' -f $_.Category, (($_.Title -replace '[vV]?\d+(\.\d+){1,}', '' -replace '\([^)]*\)', '' -replace '\s+', ' ').Trim()) } |
+                ForEach-Object { $_.Group | Sort-Object $byDate -Descending | Select-Object -First 1 })
+            foreach ($i in $newest) { $items.Add($i) }
+            $listed = $newest.Count
+            $status.Ok = $true
+            Write-Log ("{0} Windows 11 x64 drivers found for {1} {2}." -f $listed, $Hw.BoardVendor, $Hw.BoardProduct) 'Ok'
+        } catch {
+            $status.Message = "Couldn't read the $($Hw.BoardVendor) driver list: $($_.Exception.Message). The support page will be opened instead."
+            Write-Log $status.Message 'Warn'
+        }
+    }
+    $status.SupportUrl = Get-BoardSupportUrl -Hw $Hw
+
+    foreach ($l in @(Get-LocalDriverItems -Hw $Hw)) { if ($l) { $items.Add($l) } }
+    if (-not $Offline) {
+        foreach ($c in @(Get-RealtekLanCatalogItems -Hw $Hw)) { if ($c) { $items.Add($c) } }
+    }
+
+    $matched = @(Select-MatchingDrivers -Items $items -Hw $Hw -Status $status)
+    if ($status.Ok) {
+        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog' })
+        $byChip = @($fromSite | Where-Object Match -eq 'chip maker').Count
+        $status.Message = "{0} drivers on the {1} site for {2}; {3} of them fit this PC and are newer than what is installed{4}." -f $listed, $Hw.BoardVendor, $Hw.BoardProduct, $fromSite.Count,
+            $(if ($byChip) { " ($byChip matched by chip maker: the package lists no hardware IDs or couldn't be read)" } else { '' })
+    } elseif (-not $status.Message) {
+        $status.Message = 'Drivers from amd.com, the Windows Update catalog and the Desktop folder only.'
+    }
+    $sorted = $matched | Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } }, @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $true }
+    return [pscustomobject]@{ Items = @($sorted); Status = $status }
+}
+
+function Select-NewestDriver {
+    param($Items, [switch]$ByVersion)
+    $amdFirst = @{ e = { if ($_.Source -eq 'amd.com') { 1 } else { 0 } } }
+    $date = @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } } }
+    $ver = @{ e = { ConvertTo-SortableVersion $_.Version } }
+    $order = if ($ByVersion) { @($amdFirst, $ver, $date) } else { @($amdFirst, $date, $ver) }
+    return ($Items | Sort-Object $order -Descending | Select-Object -First 1)
+}
+
+function Get-DeviceStateText {
+    param($Device)
+    switch ($Device.State) {
+        'Missing' { return 'no driver' }
+        'Generic' { return "Windows' generic driver" }
+        default   { return ('{0} driver {1} installed' -f $Device.DriverProvider, $Device.DriverVersion) }
+    }
+}
+
+function Test-ScannablePackage {
+    param($Item)
+    if ($Item.Source -eq 'Desktop' -or $Item.Category -in 'Chipset', 'ME', 'Graphics') { return $false }
+    try { return ([uri]$Item.Url).AbsolutePath -match '\.zip$' } catch { return $false }
+}
+
+# Keeps only the drivers this PC needs and that are newer than what is installed:
+# - Chipset: one package (amd.com's for AMD CPUs, the board vendor's INF for Intel), unless the installed
+#   chipset software (Programs and Features) is the same version or newer.
+# - Intel ME: when the ME controller exists, unless Intel's driver on it is the same version or newer.
+# - Everything else is matched to devices by hardware ID: the package's .inf files, or the IDs the
+#   Windows Update catalog lists the driver for. Packages with only an installer inside fall back to
+#   chip maker + device type. Each device keeps its newest matching driver; Get-DriverOffer decides
+#   whether it is offered (see there).
+function Select-MatchingDrivers {
+    param($Items, [Parameter(Mandatory)]$Hw, $Status)
+    $out = New-Object System.Collections.Generic.List[object]
+    $upToDate = New-Object System.Collections.Generic.List[string]
+    $devices = @($Hw.Devices)
+    $stateOrder = @{ Missing = 0; Generic = 1; Vendor = 2 }
+
+    $chip = @($Items | Where-Object Category -eq 'Chipset')
+    $chipPick = if ($Hw.CpuVendor -eq 'AMD') { Select-NewestDriver ($chip | Where-Object { $_.Source -eq 'amd.com' -or $_.Title -match 'AMD' }) }
+                else { Select-NewestDriver ($chip | Where-Object { $_.Title -notmatch 'AMD' }) }
+    if ($chipPick) {
+        $have = Get-InstalledProgramVersion $(if ($Hw.CpuVendor -eq 'AMD') { '^AMD Chipset Software$' } else { '^Intel\(R\) Chipset Device Software$' })
+        $chipPick.Match = 'platform'
+        $chipPick.Installed = if ($have) { $have } else { 'none' }
+        if ($have -and (Compare-DriverVersion $chipPick.Version $have) -le 0) {
+            $upToDate.Add("chipset software $have")
+        } else {
+            $chipPick.Recommended = $true
+            $chipPick.Reason = if ($have) { "$($Hw.CpuVendor) chipset software - update $have -> $($chipPick.Version)" } else { "$($Hw.CpuVendor) chipset software - not installed" }
+            $out.Add($chipPick)
+        }
+    }
+
+    $meDevs = @($devices | Where-Object Category -eq 'ME' | Sort-Object @{ e = { $stateOrder[$_.State] } })
+    $mePick = $null
+    if ($Hw.CpuVendor -eq 'Intel' -and $meDevs) {
+        $mePick = Select-NewestDriver ($Items | Where-Object Category -eq 'ME')
+        if ($mePick) {
+            $me = $meDevs[0]
+            $mePick.Match = 'ME controller'
+            $mePick.Devices = @($meDevs | ForEach-Object Name)
+            $mePick.Installed = Get-InstalledText $me
+            $offer = Get-DriverOffer ([pscustomobject]@{ Item = $mePick; Device = $me; Exact = $true; Ver = $mePick.Version })
+            if ($offer) {
+                $mePick.Recommended = $true
+                $mePick.Reason = "$($me.Name) - $($offer.Text)"
+                $out.Add($mePick)
+            } else {
+                $upToDate.Add("$($me.Name) $($me.DriverVersion)")
+            }
+        }
+    }
+
+    # Hardware ID -> devices
+    $index = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $allIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($d in $devices) {
+        foreach ($id in $d.Ids) {
+            if (-not $index.ContainsKey($id)) { $index[$id] = New-Object System.Collections.Generic.List[object] }
+            $index[$id].Add($d)
+            [void]$allIds.Add($id)
+        }
+    }
+
+    $rest = @($Items | Where-Object { $_.Category -notin 'Chipset', 'ME' })
+    $scannable = @($rest | Where-Object { Test-ScannablePackage $_ })
+    $cache = Read-HwIdCache
+    $toRead = @($scannable | Where-Object { -not $cache.ContainsKey($_.Url) } | Sort-Object Url -Unique)
+    if ($scannable) { Write-Log "Checking $($scannable.Count) driver packages against this PC's hardware IDs..." 'Step' }
+    if ($toRead) {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $read = Read-PackageHardwareIdsParallel -Items $toRead
+        $failed = New-Object System.Collections.Generic.List[object]
+        foreach ($it in $toRead) {
+            $r = $read[$it.Url]
+            if ($r -and $r.Ok) { $cache[$it.Url] = $r.Entry }
+            else { $failed.Add([pscustomobject]@{ Title = $it.Title; Error = $(if ($r) { $r.Error -replace '^Exception calling "\w+" with "\d+" argument\(s\): ', '' -replace '"', '' } else { 'no result' }) }) }
+        }
+        if ($toRead.Count -gt $failed.Count) { Save-HwIdCache $cache }
+        Write-Log ('Read {0} of {1} packages in {2:N0} s' -f ($toRead.Count - $failed.Count), $toRead.Count, $sw.Elapsed.TotalSeconds)
+        foreach ($g in ($failed | Group-Object Error)) {
+            Write-Log ("Couldn't read {0} - {1}. Those are matched by chip maker instead." -f (($g.Group | ForEach-Object { "'$($_.Title)'" }) -join ', '), $g.Name.TrimEnd('.', ' ')) 'Warn'
+        }
+    }
+    # Candidates: (driver, device) pairs. Exact = the driver version is the real driver version for
+    # that device (from its .inf, the catalog, or Intel's own package), so it can be compared.
+    $cands = New-Object System.Collections.Generic.List[object]
+    foreach ($it in $rest) {
+        if ($it.HardwareIds.Count) {
+            $it.Match = 'hardware ID'
+            foreach ($id in $it.HardwareIds) {
+                $key = ConvertTo-MatchId $id
+                if ($index.ContainsKey($key)) {
+                    foreach ($d in $index[$key]) { $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version }) }
+                }
+            }
+            continue
+        }
+        $scan = if (Test-ScannablePackage $it) { Get-PackageHardwareIds -Item $it -Cache $cache } else { $null }
+        if ($scan -and $scan.Ok -and $scan.Infs.Count) {
+            $it.Match = 'hardware ID'
+            foreach ($inf in $scan.Infs) {
+                if (-not $inf.Set.Overlaps($allIds)) { continue }
+                $common = [Collections.Generic.HashSet[string]]::new($inf.Set)
+                $common.IntersectWith($allIds)
+                foreach ($id in $common) {
+                    foreach ($d in $index[$id]) {
+                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }) })
+                    }
+                }
+            }
+        } elseif ($it.ChipVendor) {
+            $it.Match = 'chip maker'
+            $desktop = $it.Source -eq 'Desktop'   # Intel's own all-in-one Wi-Fi package: its version is the driver version
+            foreach ($d in $devices | Where-Object { $_.Category -eq $it.Category -and $_.Vendor -eq $it.ChipVendor }) {
+                if ($desktop -and ($d.Ids -join ' ') -match $script:IntelLegacyWifiRx) { continue }
+                $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = $(if ($desktop) { 2 } else { 1 }); Exact = $desktop; Ver = $it.Version })
+            }
+        }
+    }
+
+    # Best package per device: exact match first, then the newest driver version, then the newest release.
+    $byItem = @{}
+    foreach ($g in ($cands | Group-Object { $_.Device.PnpId })) {
+        $best = $g.Group | Sort-Object @{ e = { $_.Rank }; Descending = $true },
+                                       @{ e = { ConvertTo-SortableVersion $_.Ver }; Descending = $true },
+                                       @{ e = { if ($_.Item.Date) { $_.Item.Date } else { [datetime]::MinValue } }; Descending = $true } |
+            Select-Object -First 1
+        if (-not $byItem.ContainsKey($best.Item.Id)) { $byItem[$best.Item.Id] = New-Object System.Collections.Generic.List[object] }
+        $byItem[$best.Item.Id].Add($best)
+    }
+
+    $covered = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($it in $rest) {
+        if (-not $byItem.ContainsKey($it.Id)) { continue }
+        $hits = $byItem[$it.Id].ToArray()   # @() on a List kept in a hashtable throws in PowerShell 5.1
+        $offers = @(foreach ($h in $hits) {
+                $o = Get-DriverOffer $h
+                if ($o) { [pscustomobject]@{ Hit = $h; Tick = $o.Tick; Text = $o.Text } }
+            })
+        if (-not $offers) {
+            $d = ($hits | Sort-Object @{ e = { $stateOrder[$_.Device.State] } } | Select-Object -First 1).Device
+            $upToDate.Add(('{0} {1}' -f $d.Name, $(if ($d.DriverVersion) { $d.DriverVersion } else { $d.State })))
+            continue
+        }
+        foreach ($o in $offers) { [void]$covered.Add($o.Hit.Device.PnpId) }
+        $offers = @($offers | Sort-Object @{ e = { $_.Tick }; Descending = $true }, @{ e = { $stateOrder[$_.Hit.Device.State] } },
+            @{ e = { if ($_.Hit.Device.PnpId -match '^(PCI|USB|HDAUDIO|ACPI)\\') { 0 } else { 1 } } })
+        $main = $offers[0]
+        $it.Devices = @($offers | ForEach-Object { $_.Hit.Device.Name } | Select-Object -Unique)
+        $more = if ($it.Devices.Count -gt 1) { " (+$($it.Devices.Count - 1) more)" } else { '' }
+        $it.Reason = "$($main.Hit.Device.Name)$more - $($main.Text)"
+        $it.Installed = Get-InstalledText $main.Hit.Device
+        if ($main.Hit.Exact -and $main.Hit.Ver -and $main.Hit.Ver -ne $it.Version) { $it.Version = $main.Hit.Ver }   # show the driver's own version
+        $it.Recommended = [bool]$main.Tick
+        $out.Add($it)
+    }
+
+    # Devices without a driver that nothing in the list fits (the chipset and ME packages cover their own).
+    if ($Status) {
+        $Status.Uncovered = @($devices | Where-Object {
+                $_.State -eq 'Missing' -and -not $covered.Contains($_.PnpId) -and
+                -not ($_.Category -eq 'Chipset' -and $chipPick) -and -not ($_.Category -eq 'ME' -and $mePick)
+            } | ForEach-Object Name | Select-Object -Unique)
+    }
+
+    foreach ($it in $out) {
+        Write-Log ('  {0} {1,-9} {2} {3}  ->  {4} [{5}]' -f $(if ($it.Recommended) { '[x]' } else { '[ ]' }), $it.Category, $it.Title, $it.Version, $it.Reason, $it.Match)
+    }
+    if ($upToDate.Count) { Write-Log ('Already up to date (nothing newer found): ' + ($upToDate -join ', ')) 'Ok' }
+    if ($Status) { $Status.UpToDate = $upToDate.ToArray() }
+    if ($Status -and $Status.Uncovered.Count) {
+        Write-Log ("No listed driver fits: {0}" -f ($Status.Uncovered -join ', ')) 'Warn'
+    }
+    return $out.ToArray()
+}
+
+# ---------------------------------------------------------------- install
+
+function Expand-DriverArchive {
+    param([Parameter(Mandatory)][string]$Zip)
+    $name = [IO.Path]::GetFileNameWithoutExtension($Zip) -replace '[^\w.\-]', '_'
+    $dest = Join-Path $script:WorkRoot "Extract\$name"
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue }
+    if ([IO.Path]::GetExtension($Zip) -eq '.cab') {
+        # Windows Update catalog drivers come as .cab files.
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        & "$env:windir\System32\expand.exe" $Zip '-F:*' $dest | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "expand.exe could not unpack $Zip (exit code $LASTEXITCODE)" }
+        return $dest
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $dest)
+    return $dest
+}
+
+function Find-KnownInstaller {
+    param([Parameter(Mandatory)][string]$Folder)
+    $exes = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Include *.exe -ErrorAction SilentlyContinue)
+    foreach ($k in $script:KnownInstallers) {
+        $hit = $exes | Where-Object { $_.Name -match $k.Pattern } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+        if ($hit) { return [pscustomobject]@{ Path = $hit.FullName; Args = $k.Args } }
+    }
+    return $null
+}
+
+function Get-KnownInstallerArgs {
+    param([string]$FileName)
+    foreach ($k in $script:KnownInstallers) { if ($FileName -match $k.Pattern) { return $k.Args } }
+    return $null
+}
+
+function Install-InfFolder {
+    param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Name)
+    $code = Invoke-Program -FilePath "$env:windir\System32\pnputil.exe" -Arguments ('/add-driver "{0}\*.inf" /subdirs /install' -f $Folder) -Hidden -TimeoutMinutes 15
+    switch ($code) {
+        0       { Add-Result -Task $Name -Status OK -Detail 'installed with pnputil' }
+        3010    { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'installed, reboot required' }
+        259     { Add-Result -Task $Name -Status OK -Detail 'added to driver store (no device needed an update)' }
+        default { Add-Result -Task $Name -Status Failed -Detail "pnputil exit code $code" }
+    }
+}
+
+function Complete-InstallerResult {
+    param([string]$Name, $Code, [switch]$Interactive)
+    if ($null -eq $Code) { Add-Result -Task $Name -Status Manual -Detail 'installer still running - finish it manually'; return }
+    switch ($Code) {
+        0       { Add-Result -Task $Name -Status OK -Detail $(if ($Interactive) { 'installer finished' } else { '' }) }
+        { $_ -in 3010, 1641 } { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'reboot required' }
+        default { Add-Result -Task $Name -Status Failed -Detail "installer exit code $Code" }
+    }
+}
+
+# Decides how a downloaded driver package gets installed. Extracts zips; runs nothing.
+# Returns Kind = Exe | Msi | Inf | Interactive | None, plus Path/Args (Exe, Msi, Interactive) or Folder (Inf).
+function Get-DriverInstallPlan {
+    param([Parameter(Mandatory)][string]$File, [string]$Category, [switch]$Silent)
+    $ext = [IO.Path]::GetExtension($File).ToLowerInvariant()
+    switch ($ext) {
+        '.exe' {
+            $a = Get-KnownInstallerArgs -FileName ([IO.Path]::GetFileName($File))
+            if ($a) { return [pscustomobject]@{ Kind = 'Exe'; Path = $File; Args = $(if ($Silent) { $a } else { '' }); Folder = '' } }
+            return [pscustomobject]@{ Kind = 'Interactive'; Path = $File; Args = ''; Folder = '' }
+        }
+        '.msi' { return [pscustomobject]@{ Kind = 'Msi'; Path = $File; Args = $(if ($Silent) { '/qn /norestart' } else { '/norestart' }); Folder = '' } }
+        '.zip' { }
+        '.cab' { }
+        default { return [pscustomobject]@{ Kind = 'None'; Path = $File; Args = "don't know how to install $ext files"; Folder = '' } }
+    }
+
+    $dir = Expand-DriverArchive -Zip $File
+    $known = Find-KnownInstaller -Folder $dir
+    $infs = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'autorun.inf' })
+
+    if ($infs -and ($script:PreferInfCategories -contains $Category -or -not $known)) {
+        return [pscustomobject]@{ Kind = 'Inf'; Path = ''; Args = "$($infs.Count) .inf file(s)"; Folder = $dir }
+    }
+    if ($known) {
+        return [pscustomobject]@{ Kind = 'Exe'; Path = $known.Path; Args = $(if ($Silent) { $known.Args } else { '' }); Folder = $dir }
+    }
+    $setup = Get-ChildItem -LiteralPath $dir -Recurse -File -Include 'Setup*.exe', 'Install*.exe', '*.msi' -ErrorAction SilentlyContinue |
+        Sort-Object { $_.FullName.Length } | Select-Object -First 1
+    if ($setup -and $setup.Extension -eq '.msi') { return [pscustomobject]@{ Kind = 'Msi'; Path = $setup.FullName; Args = '/norestart'; Folder = $dir } }
+    if ($setup) { return [pscustomobject]@{ Kind = 'Interactive'; Path = $setup.FullName; Args = ''; Folder = $dir } }
+    return [pscustomobject]@{ Kind = 'None'; Path = ''; Args = "no installer or .inf found in $dir"; Folder = $dir }
+}
+
+function Install-DriverItem {
+    param([Parameter(Mandatory)]$Item, [switch]$Silent)
+    $name = "Driver: $($Item.Title)"
+    if ($Item.Version -and $Item.Title -notmatch [regex]::Escape($Item.Version)) { $name += " $($Item.Version)" }
+    Write-Log $name 'Step'
+
+    try {
+        if ($Item.Source -eq 'Desktop') {
+            $file = $Item.Url
+        } else {
+            $fileName = Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath))
+            $file = Save-WebFile -Url $Item.Url -Destination (Join-Path $script:WorkRoot "Downloads\Drivers\$fileName") -Headers $Item.Headers
+        }
+        if ($script:IsDryRun -and -not (Test-Path -LiteralPath $file)) {
+            Write-Log "would install $file (category $($Item.Category), silent=$Silent)" 'Dry'
+            Add-Result -Task $name -Status OK
+            return
+        }
+
+        $plan = Get-DriverInstallPlan -File $file -Category $Item.Category -Silent:$Silent
+        switch ($plan.Kind) {
+            'Inf' {
+                Install-InfFolder -Folder $plan.Folder -Name $name
+            }
+            'Exe' {
+                Complete-InstallerResult -Name $name -Code (Invoke-Program -FilePath $plan.Path -Arguments $plan.Args -TimeoutMinutes 20) -Interactive:(-not $plan.Args)
+            }
+            'Msi' {
+                Complete-InstallerResult -Name $name -Code (Invoke-Program -FilePath "$env:windir\System32\msiexec.exe" -Arguments ('/i "{0}" {1}' -f $plan.Path, $plan.Args) -TimeoutMinutes 20)
+            }
+            'Interactive' {
+                Write-Log "No silent install method known for $([IO.Path]::GetFileName($plan.Path)) - opening the installer, please click through it." 'Warn'
+                Complete-InstallerResult -Name $name -Code (Invoke-Program -FilePath $plan.Path -TimeoutMinutes 30) -Interactive
+            }
+            default {
+                Add-Result -Task $name -Status Failed -Detail $plan.Args
+            }
+        }
+    } catch {
+        Add-Result -Task $name -Status Failed -Detail $_.Exception.Message
+    }
+}

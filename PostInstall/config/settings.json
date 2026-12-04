@@ -1,0 +1,114 @@
+{
+  "Title": "FoxOS Post-Install",
+  "WorkFolder": "%ProgramData%\\FoxOS-PostInstall",
+  "PostInstallGuideUrl": "https://docs.google.com/document/d/1d2pkrOhoqkvWGceQyF1jOZgYI4pudwDspdR-lGTCfac/edit?usp=sharing",
+
+  "Browsers": [
+    {
+      "Key": "chrome",
+      "Name": "Google Chrome",
+      "LocalFilter": "ChromeSetup*.exe",
+      "LocalArgs": "/silent /install",
+      "WingetId": "Google.Chrome",
+      "DetectPaths": [
+        "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
+        "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe",
+        "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+      ],
+      "TweakScripts": [
+        "2. Tweaking\\Tweaks\\Network\\Browsers Tweaks\\Google Chrome\\Chrome Tweaks.reg",
+        "2. Tweaking\\Tweaks\\Network\\Browsers Tweaks\\Google Chrome\\Chrome Hardening.bat",
+        "2. Tweaking\\Tweaks\\Network\\Browsers Tweaks\\Google Chrome\\Delete Chrome Bloatware.bat"
+      ]
+    },
+    {
+      "Key": "brave",
+      "Name": "Brave",
+      "LocalFilter": "BraveBrowserSetup*.exe",
+      "LocalArgs": "/silent /install",
+      "WingetId": "Brave.Brave",
+      "DetectPaths": [
+        "%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+        "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
+      ],
+      "TweakScripts": [
+        "2. Tweaking\\Tweaks\\Network\\Browsers Tweaks\\Brave\\Delete Brave Bloatware.bat"
+      ]
+    },
+    {
+      "Key": "firefox",
+      "Name": "Firefox",
+      "LocalFilter": "Firefox Installer*.exe",
+      "PreferWinget": true,
+      "WingetId": "Mozilla.Firefox",
+      "DetectPaths": [ "%ProgramFiles%\\Mozilla Firefox\\firefox.exe" ],
+      "TweakScripts": [
+        "2. Tweaking\\Tweaks\\Network\\Browsers Tweaks\\Firefox\\Disable Firefox Telemetry.reg",
+        "2. Tweaking\\Tweaks\\Network\\Browsers Tweaks\\Firefox\\!Firefox Debloat.bat"
+      ]
+    },
+    {
+      "Key": "thorium",
+      "Name": "Thorium",
+      "WingetId": "Alex313031.Thorium.AVX2",
+      "WingetIdNoAvx2": "Alex313031.Thorium",
+      "Url": "https://github.com/Alex313031/Thorium-Win/releases",
+      "DetectPaths": [
+        "%LOCALAPPDATA%\\Thorium\\Application\\thorium.exe",
+        "%ProgramFiles%\\Thorium\\Application\\thorium.exe"
+      ]
+    },
+    {
+      "Key": "librewolf",
+      "Name": "LibreWolf (privacy)",
+      "WingetId": "LibreWolf.LibreWolf",
+      "Url": "https://librewolf.net/",
+      "DetectPaths": [ "%ProgramFiles%\\LibreWolf\\librewolf.exe" ]
+    },
+    {
+      "Key": "tor",
+      "Name": "Tor Browser (privacy)",
+      "WingetId": "TorProject.TorBrowser",
+      "Url": "https://www.torproject.org/download/",
+      "DetectPaths": [
+        "%USERPROFILE%\\Desktop\\Tor Browser\\Browser\\firefox.exe",
+        "%LOCALAPPDATA%\\Tor Browser\\Browser\\firefox.exe"
+      ]
+    }
+  ],
+
+  "Nvidia": {
+    "NVCleanstallUrl": "https://www.techpowerup.com/download/techpowerup-nvcleanstall/",
+    "ControlPanelFolder": "2. Tweaking\\GPU\\NVIDIA",
+    "ControlPanelFilter": "*NVIDIAControlPanel*.appx",
+    "ProfileInspector": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\nvidiaProfileInspector.exe",
+    "ProfileFile": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\FoxOS Main.nip",
+    "NvidiaAppStoreId": "XP8CLZL93F5Z4P",
+    "NvidiaAppUrl": "https://www.nvidia.com/en-us/software/nvidia-app/"
+  },
+
+  "AmdGpuDriverUrl": "https://www.amd.com/en/support/download/drivers.html",
+
+  "Rgb": {
+    "OpenRgbReleasesUrl": "https://openrgb.org/releases.html",
+    "OpenRgbWingetId": "OpenRGB.OpenRGB",
+    "PawnIoWingetId": "namazso.PawnIO",
+    "PawnIoUrl": "https://pawnio.eu/"
+  },
+
+  "AppTweaks": {
+    "DiscordDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Discord Debloat by CatGamerOP (run twice).bat",
+    "SpotifyDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Spotify Debloat by CatGamerOP.bat"
+  },
+
+  "Guide": [
+    { "Key": "nvidia-driver", "Step": "4",   "Title": "NVIDIA driver (FoxOS channel). Install without the NVIDIA App unless you clip", "Url": "https://discord.com/channels/866813341803741245/1460149833691299984", "Only": "nvidia", "ShowAtEnd": false },
+    { "Key": "nvcp",          "Step": "4.1", "Title": "NVIDIA Control Panel settings", "Url": "https://discord.com/channels/866813341803741245/1496510283999608893", "Only": "nvidia" },
+    { "Key": "step5",         "Step": "5",   "Title": "Guide step 5",  "Url": "https://discord.com/channels/866813341803741245/1505763829680836629" },
+    { "Key": "step8",         "Step": "8",   "Title": "Guide step 8",  "Url": "https://discord.com/channels/866813341803741245/1504569577688924281" },
+    { "Key": "step10",        "Step": "10",  "Title": "Guide step 10", "Url": "https://discord.com/channels/866813341803741245/1504426609468248065" },
+    { "Key": "step11",        "Step": "11",  "Title": "Guide step 11", "Url": "https://discord.com/channels/866813341803741245/1496517618016850021" },
+    { "Key": "apps",          "Step": "12",  "Title": "Tweak your apps (check the Discord, Spotify, Steam, Epic Games, OBS and ExitLag channels)", "Url": "" },
+    { "Key": "browser",       "Step": "13",  "Title": "Tweak your browser (check the customer channels)", "Url": "" }
+  ]
+}

@@ -1,0 +1,193 @@
+<#
+.SYNOPSIS
+    FoxOS post-install assistant: drivers, browser, NVIDIA, time zone, apps, OpenRGB/PawnIO and tweaks.
+
+.DESCRIPTION
+    1. Detects the motherboard, CPU, GPU and devices without drivers.
+    2. Looks up the latest chipset driver (amd.com for AMD) and the board's drivers on the vendor site
+       (ASUS, ASRock, Gigabyte; MSI and others get their support page opened).
+    3. Shows a window where you pick what to do, then runs everything in order and logs it.
+    4. Ends with a checklist of the guide steps that still need you (Discord channels, logins).
+
+.PARAMETER DryRun
+    Detect, look up and show the window, but download and install nothing.
+
+.PARAMETER SelectionFile
+    Skip the window and reuse the choices saved by an earlier run (Logs\last-selection.json in the work folder).
+
+.PARAMETER DesktopRoot
+    Folder holding Browsers, 1. Drivers and 2. Tweaking. Found automatically when omitted.
+
+.EXAMPLE
+    .\PostInstall.ps1 -DryRun
+#>
+[CmdletBinding()]
+param(
+    [switch]$DryRun,
+    [string]$SelectionFile,
+    [string]$DesktopRoot,
+    [string]$SnapshotDir
+)
+
+$ErrorActionPreference = 'Continue'
+$here = $PSScriptRoot
+foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui') { . (Join-Path $here "lib\$lib.ps1") }
+
+# ---------------------------------------------------------------- elevation / STA
+
+$needRelaunch = -not (Test-IsAdmin) -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA'
+if ($needRelaunch) {
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
+    if ($DryRun) { $argList += '-DryRun' }
+    if ($SelectionFile) { $argList += @('-SelectionFile', ('"{0}"' -f $SelectionFile)) }
+    if ($DesktopRoot) { $argList += @('-DesktopRoot', ('"{0}"' -f $DesktopRoot)) }
+    $sp = @{ FilePath = 'powershell.exe'; ArgumentList = ($argList -join ' ') }
+    if (-not (Test-IsAdmin)) { $sp.Verb = 'RunAs' }
+    try { Start-Process @sp } catch { Write-Host "Administrator rights are required: $($_.Exception.Message)" -ForegroundColor Red; Start-Sleep 5 }
+    exit
+}
+
+# ---------------------------------------------------------------- setup
+
+$settings = Read-JsonFile (Join-Path $here 'config\settings.json')
+$apps = @(Read-JsonFile (Join-Path $here 'config\apps.json'))
+$script:IsDryRun = [bool]$DryRun
+$workRoot = [Environment]::ExpandEnvironmentVariables($settings.WorkFolder)
+Initialize-Environment -WorkRoot $workRoot
+$script:DesktopDir = Resolve-DesktopRoot -ScriptRoot $here -Override $DesktopRoot
+try { $Host.UI.RawUI.WindowTitle = $settings.Title } catch {}
+
+Write-Log $settings.Title 'Title'
+Write-Log "Log file       : $($script:LogFile)"
+Write-Log "Desktop folder : $($script:DesktopDir)"
+if ($script:IsDryRun) { Write-Log 'DRY RUN - nothing will be downloaded or installed.' 'Dry' }
+
+$online = Test-Internet
+if ($online) { Write-Log 'Internet connection OK' 'Ok' } else { Write-Log 'No internet connection - online steps will fail. Connect and run again for drivers and apps.' 'Error' }
+
+Write-Log 'Detecting hardware...' 'Step'
+$hw = Get-HardwareInfo
+Write-HardwareSummary -Hw $hw
+
+$catalog = Get-DriverCatalog -Hw $hw -Offline:(-not $online)
+$detectedTz = $null
+if ($online) {
+    $detectedTz = Get-TimeZoneFromIp
+    if ($detectedTz) { Write-Log "Time zone from IP: $($detectedTz.Iana) -> $($detectedTz.WindowsId)" }
+}
+
+# ---------------------------------------------------------------- choices
+
+if ($SelectionFile) {
+    $sel = Read-JsonFile $SelectionFile
+    Write-Log "Using saved choices from $SelectionFile"
+} else {
+    Initialize-Gui
+    Write-Log 'Waiting for your choices in the setup window...' 'Step'
+    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -SnapshotDir $SnapshotDir
+    if (-not $sel) { Write-Log 'Cancelled - nothing was changed.' 'Warn'; Start-Sleep -Seconds 2; exit }
+}
+try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot 'Logs\last-selection.json') -Encoding UTF8 } catch {}
+
+function Invoke-Section {
+    param([string]$Name, [scriptblock]$Body)
+    Write-Log $Name 'Title'
+    try { & $Body } catch { Add-Result -Task $Name -Status Failed -Detail $_.Exception.Message }
+}
+
+# ---------------------------------------------------------------- run
+
+$started = Get-Date
+$selectedApps = @($apps | Where-Object { $sel.Apps -contains $_.Name })
+$selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contains $_.Key })
+$selectedDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url } |
+    Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } })
+
+$needsWinget = $selectedApps.Count -or $selectedBrowsers.Count -or $sel.Rgb -or $sel.Nvidia.App
+if ($online -and $needsWinget) {
+    Invoke-Section 'Preparing winget' {
+        if (Initialize-Winget) { Write-Log "winget: $(Get-WingetPath)" 'Ok' }
+        else { Add-Result -Task 'winget' -Status Failed -Detail 'App installs will fail - install "App Installer" from the Microsoft Store' }
+    }
+}
+
+if ($sel.TimeZoneId -or $sel.SyncClock) {
+    Invoke-Section 'Time zone and clock (guide step 6)' {
+        if ($sel.TimeZoneId) { Set-SystemTimeZone -Id $sel.TimeZoneId }
+        if ($sel.SyncClock -and $online) { Sync-SystemClock }
+    }
+}
+
+if ($selectedBrowsers.Count) {
+    Invoke-Section 'Browser (guide step 3)' {
+        foreach ($b in $selectedBrowsers) { [void](Install-Browser -Browser $b -Hw $hw) }
+    }
+}
+
+if ($selectedDrivers.Count -or $sel.OpenSupportPage) {
+    Invoke-Section 'Motherboard drivers' {
+        foreach ($d in $selectedDrivers) { Install-DriverItem -Item $d -Silent:([bool]$sel.DriversSilent) }
+        if ($sel.OpenSupportPage -and $catalog.Status.SupportUrl) {
+            Add-ManualStep -Title "Check the $($hw.BoardVendor) support page for $($hw.BoardProduct) drivers" -Url $catalog.Status.SupportUrl -Note 'chipset, LAN, Wi-Fi/Bluetooth, Intel ME / Serial IO if listed'
+        }
+    }
+}
+
+if ($hw.HasNvidia -and ($sel.Nvidia.DriverMethod -ne 'Skip' -or $sel.Nvidia.ControlPanel -or $sel.Nvidia.Profile -or $sel.Nvidia.App)) {
+    Invoke-Section 'NVIDIA (guide steps 4 and 4.1)' { Invoke-NvidiaSetup -Options $sel.Nvidia -Settings $settings -Hw $hw }
+}
+if ($sel.AmdDriverPage) {
+    Add-ManualStep -Title 'Install the AMD Adrenalin graphics driver' -Url $settings.AmdGpuDriverUrl -Note 'Radeon Software Slimmer and the AMD tweaks are in 2. Tweaking\GPU\AMD'
+}
+
+if ($selectedApps.Count) {
+    Invoke-Section 'Apps (guide step 7)' { Install-SelectedApps -Apps $selectedApps }
+}
+
+if ($sel.Rgb) {
+    Invoke-Section 'OpenRGB and PawnIO (guide step 9)' { Install-OpenRgbAndPawnIo -Cfg $settings.Rgb }
+}
+
+if (($sel.BrowserTweaks -and $selectedBrowsers.Count) -or $sel.DiscordDebloat -or $sel.SpotifyDebloat) {
+    Invoke-Section 'Tweaks (guide steps 12 and 13)' {
+        if ($sel.BrowserTweaks) { foreach ($b in $selectedBrowsers) { Invoke-BrowserTweaks -Browser $b } }
+        Invoke-AppDebloat -Settings $settings -Discord:([bool]$sel.DiscordDebloat) -Spotify:([bool]$sel.SpotifyDebloat)
+    }
+}
+
+# ---------------------------------------------------------------- summary
+
+$elapsed = (Get-Date) - $started
+Write-Log ('Done in {0:mm\:ss}' -f $elapsed) 'Title'
+foreach ($r in $script:Results) {
+    $lvl = switch ($r.Status) { 'OK' { 'Ok' } 'Failed' { 'Error' } 'Manual' { 'Warn' } default { 'Info' } }
+    Write-Log ('{0,-8} {1}{2}' -f $r.Status, $r.Task, $(if ($r.Detail) { " - $($r.Detail)" } else { '' })) $lvl
+}
+
+# Checklist: the guide's manual steps first (in guide order), then everything collected while running.
+$checklist = New-Object System.Collections.Generic.List[object]
+if ($sel.ShowChecklist) {
+    if ($settings.PostInstallGuideUrl) { $checklist.Add([pscustomobject]@{ Title = 'FoxOS Post Install Guide (full guide)'; Url = $settings.PostInstallGuideUrl; Note = '' }) }
+    $nvidiaMissing = $hw.HasNvidia -and -not $script:IsDryRun -and -not (Test-NvidiaDriver)
+    foreach ($g in $settings.Guide) {
+        if ($g.Only -eq 'nvidia' -and -not $hw.HasNvidia) { continue }
+        if ($g.ShowAtEnd -eq $false -and -not ($g.Key -eq 'nvidia-driver' -and $nvidiaMissing)) { continue }
+        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $($g.Title)"; Url = $g.Url; Note = '' })
+    }
+    foreach ($m in $script:Manual) { $checklist.Add($m) }
+}
+
+$action = 'Close'
+if ($SnapshotDir -or -not $SelectionFile) {
+    $action = Show-FinishWindow -Results $script:Results -ManualSteps $checklist -RebootNeeded $script:RebootNeeded -Title $settings.Title -LogFile $script:LogFile -SnapshotDir $SnapshotDir
+}
+
+if ($sel.Reboot -or $action -eq 'Restart') {
+    if ($script:IsDryRun) { Write-Log 'would restart the PC now' 'Dry' }
+    else {
+        Write-Log 'Restarting in 15 seconds (run "shutdown /a" to cancel)...' 'Warn'
+        & shutdown.exe /r /t 15 /c "Post-install finished - restarting"
+    }
+} elseif ($script:RebootNeeded) {
+    Write-Log 'Restart the PC to finish the driver installs.' 'Warn'
+}
