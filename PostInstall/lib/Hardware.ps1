@@ -173,6 +173,7 @@ function Get-HardwareInfo {
             State          = $state
             DriverProvider = $provider
             DriverVersion  = if ($drv) { [string]$drv.DriverVersion } else { '' }
+            DriverDate     = if ($drv -and $drv.DriverDate) { ([datetime]$drv.DriverDate).Date } else { $null }
         }
     }
     $devices = @($devices)

@@ -1,7 +1,19 @@
 {
   "Title": "FoxOS Post-Install",
+  "Theme": "Dark",
   "WorkFolder": "%ProgramData%\\FoxOS-PostInstall",
   "PostInstallGuideUrl": "https://docs.google.com/document/d/1d2pkrOhoqkvWGceQyF1jOZgYI4pudwDspdR-lGTCfac/edit?usp=sharing",
+
+  "Credits": {
+    "MadeBy": "CatGamerOP",
+    "Links": [
+      { "Name": "Discord",   "Url": "https://discord.gg/ERvwkMsVpz" },
+      { "Name": "Patreon",   "Url": "https://www.patreon.com/CatGamerOP" },
+      { "Name": "YouTube",   "Url": "https://www.youtube.com/@RealCatGamerOP" },
+      { "Name": "X/Twitter", "Url": "https://x.com/itsCatGamer" },
+      { "Name": "TikTok",    "Url": "https://www.tiktok.com/@realcatgamerop" }
+    ]
+  },
 
   "Browsers": [
     {
@@ -78,6 +90,7 @@
   ],
 
   "Nvidia": {
+    "DriveFolderId": "1tAamiBrxpW5SwtS5GfS2c_jWUtm_VNJd",
     "NVCleanstallUrl": "https://www.techpowerup.com/download/techpowerup-nvcleanstall/",
     "ControlPanelFolder": "2. Tweaking\\GPU\\NVIDIA",
     "ControlPanelFilter": "*NVIDIAControlPanel*.appx",
@@ -96,19 +109,276 @@
     "PawnIoUrl": "https://pawnio.eu/"
   },
 
+  "Afterburner": {
+    "Settings": {
+      "Sync": "1", "StartWithWindows": "0", "StartMinimized": "0", "HAL": "1", "Driver": "0",
+      "LowLevelInterface": "1", "MMIOUserMode": "1", "RestoreAfterSuspendedMode": "1",
+      "UnlockVoltageControl": "1", "UnlockVoltageMonitoring": "1", "ForceConstantVoltage": "0",
+      "UpdateCheckingPeriod": "0", "ShowTooltips": "1", "ShowHints": "1", "SingleTrayIconMode": "0",
+      "Fahrenheit": "0", "Time24": "1", "Skin": "MSIGamingZ.usf"
+    }
+  },
+
   "AppTweaks": {
     "DiscordDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Discord Debloat by CatGamerOP (run twice).bat",
     "SpotifyDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Spotify Debloat by CatGamerOP.bat"
   },
 
   "Guide": [
-    { "Key": "nvidia-driver", "Step": "4",   "Title": "NVIDIA driver (FoxOS channel). Install without the NVIDIA App unless you clip", "Url": "https://discord.com/channels/866813341803741245/1460149833691299984", "Only": "nvidia", "ShowAtEnd": false },
-    { "Key": "nvcp",          "Step": "4.1", "Title": "NVIDIA Control Panel settings", "Url": "https://discord.com/channels/866813341803741245/1496510283999608893", "Only": "nvidia" },
-    { "Key": "step5",         "Step": "5",   "Title": "Guide step 5",  "Url": "https://discord.com/channels/866813341803741245/1505763829680836629" },
-    { "Key": "step8",         "Step": "8",   "Title": "Guide step 8",  "Url": "https://discord.com/channels/866813341803741245/1504569577688924281" },
-    { "Key": "step10",        "Step": "10",  "Title": "Guide step 10", "Url": "https://discord.com/channels/866813341803741245/1504426609468248065" },
-    { "Key": "step11",        "Step": "11",  "Title": "Guide step 11", "Url": "https://discord.com/channels/866813341803741245/1496517618016850021" },
-    { "Key": "apps",          "Step": "12",  "Title": "Tweak your apps (check the Discord, Spotify, Steam, Epic Games, OBS and ExitLag channels)", "Url": "" },
-    { "Key": "browser",       "Step": "13",  "Title": "Tweak your browser (check the customer channels)", "Url": "" }
+    { "Key": "nvidia-driver", "Step": "4", "Title": "Install the NVIDIA driver from the FoxOS Google Drive folder (without the NVIDIA App unless you clip)", "Url": "https://drive.google.com/drive/folders/1tAamiBrxpW5SwtS5GfS2c_jWUtm_VNJd", "Only": "nvidia", "ShowAtEnd": false },
+    { "Key": "nvcp", "Step": "4.1", "Title": "NVIDIA Control Panel and NVIDIA App settings", "Only": "nvidia", "Url": "shell:AppsFolder\\NVIDIACorp.NVIDIAControlPanel_56jybvy8sckqj!NVIDIACorp.NVIDIAControlPanel",
+      "Details": [
+        "NVIDIA Control Panel (right-click the desktop > NVIDIA Control Panel)",
+        "",
+        "3D Settings",
+        "- Adjust image settings with preview: \"Use the advanced 3D image settings\".",
+        "- Manage 3D settings: set by the \"FoxOS Main\" profile (GPU tab: Import the profile with NVIDIA Profile Inspector).",
+        "- Configure Surround, PhysX: PhysX Processor = your graphics card (not Auto-select or CPU).",
+        "",
+        "Display > Change resolution",
+        "- Resolution: your native resolution, Refresh rate: the highest your monitor offers.",
+        "- \"Use NVIDIA color settings\"",
+        "- Desktop color depth: Highest (32-bit)",
+        "- Output color depth: the highest offered (10 bpc on the guide PC)",
+        "- Output color format: RGB",
+        "- Output dynamic range: Full",
+        "",
+        "Display > Adjust desktop size and position > Scaling",
+        "- Scaling mode: Full-screen",
+        "- Perform scaling on: GPU (helps clarity and smoothness with a stretched resolution)",
+        "- Tick \"Override the scaling mode set by games and programs\".",
+        "",
+        "Display > Adjust desktop color settings (the guide author's own values - tune them to your monitor)",
+        "- Brightness 45%, Contrast 55%, Gamma 1.00, Digital vibrance 100%, Hue 0.",
+        "",
+        "Video > Adjust video color settings",
+        "- \"With the NVIDIA settings\", Advanced tab > Dynamic range: Full (0-255).",
+        "",
+        "Video > Adjust video image settings",
+        "- Edge enhancement and Noise reduction: \"Use the NVIDIA setting\" at 0%.",
+        "- Deinterlacing: untick \"Use inverse telecine\".",
+        "- RTX video enhancement: Super resolution off.",
+        "",
+        "NVIDIA App (only if you installed it for clipping)",
+        "- Settings > About: Early Access off, \"Configuration, performance, and usage data\" off, \"Error and crash data\" off.",
+        "- Settings > Notifications: Driver updates off, Available rewards off.",
+        "- Overlay (Alt+Z) > Statistics: \"Show statistics in heads up display\" off.",
+        "- Overlay > Heads up display > Status indicators: Record, Instant Replay, Highlights, Microphone and Statistics logging all None.",
+        "- Overlay > Video capture: Desktop capture on, Instant Replay length 00:20, Quality High, Resolution 1080p, 60 FPS, Bit rate 16 Mbps.",
+        "- Overlay > Highlights: Capture highlights off."
+      ]
+    },
+    { "Key": "step5", "Step": "5", "Title": "Update the remaining drivers (SDIO, monitor, Realtek audio)", "Url": "https://www.glenn.delahoy.com/snappy-driver-installer-origin/",
+      "Details": [
+        "The Drivers tab already installs the chipset driver and the motherboard drivers it finds. What is left:",
+        "",
+        "- On your motherboard's support page look for:",
+        "    Intel boards: Management Engine, Serial IO and HID drivers",
+        "    AMD boards: USB ITE (your board may not have it)",
+        "- Or use Snappy Driver Installer Origin (SDIO): open SDIO_x64.exe, click \"Download Indexes\",",
+        "  select the drivers you want and click Install.",
+        "- Update your monitor's driver from SDIO if it is listed: it imports your monitor's color profile.",
+        "  Otherwise get it from the monitor maker's website.",
+        "- If you plug headphones into the motherboard's minijack ports, update the Realtek Audio driver too."
+      ]
+    },
+    { "Key": "step8", "Step": "8", "Title": "MSI Afterburner settings", "SkipIfDone": "MSI Afterburner settings", "Apps": ["MSI Afterburner (4.6.7 beta)"], "Detect": ["%ProgramFiles(x86)%\\MSI Afterburner\\MSIAfterburner.exe"], "Url": "https://www.guru3d.com/download/msi-afterburner-beta-download",
+      "Details": [
+        "Use the latest MSI Afterburner 4.6.7 beta. The post-install sets these when \"Apply the guide settings to MSI Afterburner\" is ticked.",
+        "",
+        "Settings (gear) > General",
+        "- Synchronize settings for similar graphics processors: on",
+        "- Start with Windows: off, Start minimized: off",
+        "- Enable hardware control and monitoring: on",
+        "- Enable low-level IO driver: off",
+        "- Restore settings after suspended mode: on",
+        "- Unlock voltage control: on (standard MSI), Unlock voltage monitoring: on",
+        "- Force constant voltage: off",
+        "- Check for available product updates: never, beta versions: off",
+        "",
+        "Settings > User Interface",
+        "- Show user interface tooltips and hints: on, Single tray icon mode: off",
+        "- Temperature: Celsius, Time format: 24 hours",
+        "- Skin: MSI Gaming Z Afterburner skin by Drerex Design",
+        "",
+        "To undo a GPU overclock press Reset (the circular arrow). Saved overclocks load from the profile buttons (1-5)."
+      ]
+    },
+    { "Key": "step10", "Step": "10", "Title": "Microsoft Store updates, Store and Notepad settings", "Url": "ms-windows-store://downloadsandupdates",
+      "Details": [
+        "Update the Store apps (the post-install starts this, finish it by hand):",
+        "1. Open the Store > Library (bottom left)",
+        "2. Click \"Get updates\"",
+        "3. Close the Store and open it again",
+        "4. Click \"Update all\"",
+        "5. Wait for all apps to install, then repeat 1-4 until nothing is left.",
+        "",
+        "Store settings (your profile picture > Settings) - all off:",
+        "- App updates, Notifications for app installations, Desktop shortcuts, Purchase without passcode,",
+        "  Offline permissions, Video autoplay, Personalized experiences.",
+        "",
+        "Notepad settings (gear icon):",
+        "- Word wrap: on, Formatting: on",
+        "- Opening files: Open in a new tab",
+        "- Recent Files: off, Spell check: off, Autocorrect: off"
+      ]
+    },
+    { "Key": "step11", "Step": "11", "Title": "Turn off content indexing on C:", "SkipIfDone": "Turn off content indexing",
+      "Details": [
+        "This PC > right-click C: > Properties > untick \"Allow files on this drive to have contents indexed in addition to file properties\" > Apply.",
+        "Choose \"Apply changes to drive C:\\, subfolders and files\" > OK.",
+        "When a file in use (like C:\\swapfile.sys) shows an error, click \"Ignore All\".",
+        "The post-install does this when the option on the System & Tweaks tab is ticked."
+      ]
+    },
+    { "Key": "discord", "Step": "12", "Title": "Discord settings", "Apps": ["Discord"], "Detect": ["%LOCALAPPDATA%\\Discord"],
+      "Details": [
+        "User Settings (gear next to your name):",
+        "",
+        "Data & Privacy: turn off \"Use data to improve Discord\", \"Use my Discord activity to personalize Sponsored Content\",",
+        "  \"Use data to personalize my Discord experience\" and \"Allow my voice to be recorded in Clips\".",
+        "Content & Social: Direct Message spam = Filter all, Message requests = off.",
+        "Notifications: Enable Desktop Notifications off, \"A Game I've played in the past receives an update\" off,",
+        "  \"Friends update their profile\" off, \"Someone reacts to my messages\" = Never, every Email option off,",
+        "  Allow playback and usage of /tts command off, Speak all messages out loud = Never.",
+        "Accessibility: Sync with computer on, Enable Reduced Motion on, Automatically play GIFs off,",
+        "  Play animated emoji off, Stickers = Never animate.",
+        "Voice & Video > Advanced: Stream Info Overlay off, Diagnostic Audio Recording off, Debug Logging off.",
+        "Chat: Automatically convert emoticons to emoji off, Stickers in Autocomplete off.",
+        "Advanced: Hardware Acceleration ON (needed so Discord does not lag when you are in a lot of servers),",
+        "  Show Game Library off, Application Test Mode off.",
+        "Activity Privacy: Share my activity ON (needed to show your OBS streaming status to others),",
+        "  \"Automatically share my activity when joining a server\" = Do not share.",
+        "Game Overlay: Enable Overlay off, Enable Legacy Overlay off.",
+        "In any message box: right-click > untick Spellcheck."
+      ]
+    },
+    { "Key": "spotify", "Step": "12", "Title": "Spotify settings", "Apps": ["Spotify"], "Detect": ["%APPDATA%\\Spotify"],
+      "Details": [
+        "Settings (your profile picture > Settings):",
+        "",
+        "Audio quality: Streaming quality Very high, Download Very high, Auto adjust quality off.",
+        "Display: \"Show the now-playing panel on click of play\", \"Show announcements about new releases\",",
+        "  \"Show desktop overlay when using media keys\" and \"See what your friends are playing\" all off.",
+        "Videos and Canvas: Music videos, Canvas and Other videos off.",
+        "Listening activity: off. Profile: Recently played artists and Followers and following off.",
+        "Playback: Crossfade off, Smart Shuffle off, Normalize volume off, Mono audio off, Equalizer off.",
+        "Startup and window behaviour: \"Open Spotify automatically after you log into the computer\" = No.",
+        "Compatibility: Enable hardware acceleration on."
+      ]
+    },
+    { "Key": "steam", "Step": "12", "Title": "Steam settings (less GPU and network use)", "Apps": ["Steam"], "Detect": ["%ProgramFiles(x86)%\\Steam\\steam.exe"],
+      "Details": [
+        "Steam > Settings:",
+        "",
+        "Interface: Run Steam when my computer starts off, Start Steam in Big Picture Mode off,",
+        "  Enable smooth scrolling in web views off, Enable GPU accelerated rendering in web views off,",
+        "  hardware video decoding off, \"Notify me about additions or changes to my games...\" off.",
+        "Library: Low Bandwidth Mode on, Low Performance Mode on, Disable Community Content on,",
+        "  \"Ready to Play should include streamable games\" off, Steam Deck compatibility information off.",
+        "In Game: Enable the Steam Overlay while in-game off (turn it on if you use it),",
+        "  Use the Big Picture Overlay when using a controller off, Show performance monitor off, Steam Networking = Never.",
+        "Controller: Guide button focuses Steam off, Steam Input for Xbox / Switch Pro / generic controllers off,",
+        "  PlayStation Controller Support = Not Enabled, Guide Button Chords off (leave on if you play with a controller).",
+        "Remote Play: Enable Remote Play off.",
+        "Broadcast: Privacy setting = Broadcasting disabled."
+      ]
+    },
+    { "Key": "epic", "Step": "12", "Title": "Epic Games Launcher settings", "Apps": ["Epic Games Launcher"], "Detect": ["%ProgramFiles(x86)%\\Epic Games\\Launcher", "%ProgramFiles%\\Epic Games\\Launcher"],
+      "Details": [
+        "Epic Games Launcher > your profile > Settings:",
+        "- Minimize To System Tray off, Run When My Computer Starts off, Enable Debug Logging off,",
+        "  Hide Game Library off, Enable Cloud Saves on, Use Proxy off.",
+        "- Desktop notifications: Free Game, News and Special Offer, Chat and Game Invitation notifications all off."
+      ]
+    },
+    { "Key": "obs", "Step": "12", "Title": "OBS Studio settings for streaming / recording", "Apps": ["OBS Studio"], "Detect": ["%ProgramFiles%\\obs-studio"], "Url": "https://r1ch.net/projects/twitchtest",
+      "Details": [
+        "OBS > Settings (the guide author's setup; the Open button starts TwitchTest to find your best streaming server):",
+        "",
+        "General: \"Automatically check for updates on startup\" off, all confirmation dialogs off,",
+        "  \"Automatically start replay buffer when streaming\" on, source snapping on.",
+        "Stream: Service Twitch, Server Auto, Enhanced Broadcasting off, \"Ignore streaming service setting recommendations\" on.",
+        "Video: Base 1920x1080, Output 1792x1008, Downscale Filter Lanczos, Integer FPS 90.",
+        "Advanced: Process Priority Normal, Renderer Direct3D 11, Color Format NV12, Color Space Rec. 709, Color Range Limited,",
+        "  Automatically Reconnect on (Retry Delay 1 s, Maximum Retries 27), IP Family IPv4 Only,",
+        "  Dynamic bitrate off, network optimizations on, TCP pacing on, Browser Source Hardware Acceleration on,",
+        "  Hotkey Focus Behavior = Never disable hotkeys.",
+        "",
+        "Output (Output Mode: Advanced) > Streaming:",
+        "  Audio Encoder FFmpeg AAC, Video Encoder NVIDIA NVENC H.264, Rescale Output off,",
+        "  Rate Control CBR, Bitrate 7500 Kbps, Keyframe interval 2 s, Preset P5: Slow (Good Quality), Tuning High Quality,",
+        "  Multipass Two Passes (Full Resolution), Profile high, Look-ahead off, Adaptive Quantization on, B-Frames 2.",
+        "Output > Recording:",
+        "  Recording Format Hybrid MP4, Video Encoder NVIDIA NVENC HEVC (or AV1 if your editing software supports it:",
+        "  better quality and smaller files), Audio Encoder FFmpeg PCM (32-bit float), Audio Track 1,",
+        "  Rate Control Constant QP, CQ 20, Keyframe interval 2 s, Preset P5: Slow, Tuning High Quality,",
+        "  Multipass Two Passes (Full Resolution), Profile main, Look-ahead off, Adaptive Quantization on,",
+        "  B-Frames 2, B-Frame as Reference Disabled, Split Encode Auto."
+      ]
+    },
+    { "Key": "exitlag", "Step": "12", "Title": "ExitLag settings", "Apps": ["ExitLag"], "Detect": ["%ProgramFiles%\\ExitLag", "%ProgramFiles(x86)%\\ExitLag"],
+      "Details": [
+        "Disable the ExitLag service (it is useless). In an administrator Command Prompt:",
+        "    sc config ExitLagPmService start= disabled",
+        "(the post-install does this if ExitLag was already installed when it ran)",
+        "",
+        "ExitLag settings:",
+        "- Alerts: \"Receive an alert when a connection starts\" off, \"Receive server unavailable alerts\" off.",
+        "- Real-time optimization (Beta) off, Smart optimization on, Use dual routes on,",
+        "  Optimization accuracy level High, Route analysis protocol ICMP, IP version IPv4.",
+        "- Hardware data monitoring off, Redirection method Automatic.",
+        "- Do not use anything from \"FPS boost\": it has no effect and some of it sets parameters wrong."
+      ]
+    },
+    { "Key": "chrome", "Step": "13", "Title": "Google Chrome settings", "Browser": "chrome", "Url": "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+      "Details": [
+        "chrome://settings (the Open button opens uBlock Origin Lite, the adblock the guide uses):",
+        "- System: \"Continue running background apps when Google Chrome is closed\" off, graphics acceleration on,",
+        "  \"Show system notifications about Chrome features and tips\" off, On-device AI off.",
+        "- Accessibility: Live Caption, Live Translate and the other switches off.",
+        "- Downloads: Ask where to save each file off, Show downloads when they're done on.",
+        "- Languages: Spell check off.",
+        "- Performance: Performance issue alerts off, Inactive tabs appearance on, Memory Saver on (Balanced), Preload pages off.",
+        "- Privacy and security > Ad privacy: Ad topics, Site-suggested ads and Ad measurement off."
+      ]
+    },
+    { "Key": "brave", "Step": "13", "Title": "Brave settings", "Browser": "brave",
+      "Details": [
+        "brave://settings:",
+        "- Appearance: Show home button off, Show bookmarks bar = Only on the new tab page, Leo AI Assistant suggestions off,",
+        "  wide address bar on, Always show full URLs on, rounded corners off.",
+        "- Social media blocking: Facebook logins, X embedded tweets and LinkedIn embedded posts off.",
+        "- Privacy and security: WebRTC IP handling policy = Disable non-proxied UDP, Use Google services for push messaging off,",
+        "  Auto-redirect AMP pages and tracking URLs on, language fingerprinting protection on, Block Microsoft Recall on,",
+        "  Send a \"Do Not Track\" request on.",
+        "- Data collection: P3A, daily usage ping and diagnostic reports off.",
+        "- Leo: Show Leo icon in the sidebar off, Leo in the context menu off, Tab Focus Mode off, Store my conversation history off.",
+        "- Search engine: Brave (normal and private), Improve search suggestions off, Web Discovery Project off.",
+        "- Extensions: Allow Google login for extensions off, Media Router off, Widevine off (turn it on for Netflix / Spotify web).",
+        "- Languages: Spell check off.",
+        "- Downloads: Ask where to save each file off, Show downloads when they're done on.",
+        "- Accessibility: all off.",
+        "- System: background apps off, graphics acceleration on, \"Warn me before closing window with multiple tabs\" off,",
+        "  full screen Esc reminder off, Brave VPN WireGuard and tray icon off, Memory Saver on (Balanced)."
+      ]
+    },
+    { "Key": "firefox", "Step": "13", "Title": "Firefox settings", "Browser": "firefox", "Url": "https://addons.mozilla.org/firefox/addon/ublock-origin/",
+      "Details": [
+        "about:preferences (the Open button opens uBlock Origin; the guide also uses Tabliss for the new tab page):",
+        "- Tabs: open links in tabs on, switch to new tabs immediately off, Ctrl+Tab recent order off, tab previews in taskbar off,",
+        "  AI tab group suggestions off.",
+        "- Show sidebar off. Website contrast > Override colors = Off. Spell check off.",
+        "- Firefox updates: \"Check for updates but let you choose to install them\".",
+        "- Performance: untick \"Use recommended performance settings\", keep hardware acceleration on.",
+        "- Browsing: autoscrolling, smooth scrolling, touch keyboard, cursor keys, underline links, search when typing,",
+        "  Picture-in-Picture, media control keys, extension and feature recommendations and link previews all off.",
+        "- Home: Firefox Home with only Web Search (Shortcuts, Support Firefox and Recent activity off).",
+        "- Privacy: Enhanced Tracking Protection = Strict, \"Tell websites not to sell or share my data\" on,",
+        "  data collection and crash reports off.",
+        "- Security: dangerous content blocking on, HTTPS-Only Mode in all windows.",
+        "- DNS over HTTPS: Max Protection with Cloudflare."
+      ]
+    }
   ]
 }

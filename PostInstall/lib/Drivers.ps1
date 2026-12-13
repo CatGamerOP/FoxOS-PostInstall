@@ -506,9 +506,20 @@ function Get-PackageHardwareIds {
     return [pscustomobject]@{ Ok = $true; Infs = @($infs) }
 }
 
-# ---------------------------------------------------------------- Microsoft Update Catalog
-# Used for Realtek Ethernet: Realtek's own download page sits behind a captcha, while the catalog lists
-# every Realtek network driver Microsoft distributes, searchable by hardware ID, as small INF-only .cab files.
+# ---------------------------------------------------------------- Realtek Ethernet
+# - realtek.com, for the 2.5G / 5G / 10G chips (RTL8125/8126/8127) on Windows 11: always the
+#   "Win11 Auto Installation Program (NetAdapterCx) - Not Support Power Saving" package, the FoxOS choice. Each
+#   download sits behind a captcha, so the script reads the public version list and, when the driver is needed,
+#   opens the download page for the user and picks the file up from the Downloads folder.
+# - the Microsoft Update Catalog for every other Realtek chip, Windows 10, or when realtek.com can't be read:
+#   every Realtek network driver Microsoft distributes, searchable by hardware ID, as small INF-only .cab files.
+# Realtek version numbers: NetAdapterCx 11.031.20 on the site = driver 1126.31.20.x for an RTL8126 (11 + the chip's
+# last two digits); NDIS 10.80.20 = 10.80.20.x. The third number is the build: 20 = "Not Support Power Saving",
+# 50 = with power saving. The fourth is the build date (1126.31.20.603 = June 3) and the site doesn't show it, so
+# when the first three numbers match, the site's update date is compared with the installed driver's date.
+$script:RealtekRebuildDays = 30   # site update this many days newer than the installed driver = a newer build
+
+$script:RealtekLanListUrl = 'https://www.realtek.com/Download/List?cate_id=584'
 
 $script:CatalogBase = 'https://www.catalog.update.microsoft.com'
 $script:Win11ReleaseBuilds = @{ '21H2' = 22000; 'Cobalt' = 22000; '22H2' = 22621; 'Nickel' = 22621; '23H2' = 22631; '24H2' = 26100; 'Germanium' = 26100; '25H2' = 26200 }
@@ -550,14 +561,83 @@ function Get-CatalogDownloadUrl {
     return $m.Groups[1].Value
 }
 
-# Newest catalog driver for each Realtek Ethernet chip in this PC. When a Realtek driver is installed,
-# stays on its driver line (NDIS 10.x or NetAdapterCx 11xx); a chip without one gets the newest.
-function Get-RealtekLanCatalogItems {
+# 'NDIS' or 'NetAdapterCx' for a Windows driver version, '' when unknown.
+function Get-RealtekDriverLine {
+    param([string]$Version)
+    $major = ($Version -split '\.')[0]
+    if ($major -eq '10') { return 'NDIS' }
+    if ($major -match '^11\d\d$') { return 'NetAdapterCx' }
+    return ''
+}
+
+# Build variant of a Realtek driver version: '20' (no power saving), '50' (power saving) or '' (older dated builds).
+function Get-RealtekVariant {
+    param([string]$Version)
+    $p = $Version -split '\.'
+    if ($p.Count -ge 3 -and $p[2] -in '20', '50') { return $p[2] }
+    return ''
+}
+
+# Chips that get Realtek's NetAdapterCx "Not Support Power Saving" driver from realtek.com.
+function Test-RealtekSiteChip {
+    param([string]$Dev, [int]$Build)
+    return ($Build -ge 22000 -and $Dev -match '^DEV_812[5-7]$')
+}
+
+# Windows rows of Realtek's Ethernet download page: description, version, date, size and download id.
+function Get-RealtekLanSiteRows {
+    $html = Get-WebText -Url $script:RealtekLanListUrl
+    $start = $html.IndexOf('>Windows</h2>')
+    if ($start -lt 0) { throw "the Realtek page has no Windows section" }
+    $end = $html.IndexOf('</table>', $start)
+    $table = $html.Substring($start, $(if ($end -gt $start) { $end - $start } else { $html.Length - $start }))
+    foreach ($m in [regex]::Matches($table, '(?s)<tr>(.*?)</tr>')) {
+        $id = [regex]::Match($m.Groups[1].Value, 'mode=first&amp;type=direct&amp;downloadid=(\d+)')
+        if (-not $id.Success) { continue }
+        $cells = @([regex]::Matches($m.Groups[1].Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object {
+                [Net.WebUtility]::HtmlDecode((($_.Groups[1].Value -replace '<[^>]+>', ' ') -replace '\s+', ' ').Trim()) })
+        if ($cells.Count -lt 5) { continue }
+        $date = $null
+        try { $date = [datetime]::ParseExact($cells[3], 'yyyy/MM/dd', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+        [pscustomobject]@{ Id = $id.Groups[1].Value; Description = $cells[1]; Version = $cells[2]; Date = $date; Size = $cells[4] }
+    }
+}
+
+# realtek.com's NetAdapterCx "Not Support Power Saving" driver for each RTL8125/8126/8127 chip (Windows 11).
+function Get-RealtekLanSiteItems {
     param([Parameter(Mandatory)]$Hw)
+    $build = [int](($Hw.OsBuild -split '\.')[0])
+    $chips = @($Hw.Devices | Where-Object { $_.Category -eq 'LAN' -and $_.PnpId -match '^PCI\\VEN_10EC&DEV_[0-9A-F]{4}' })
+    $groups = @($chips | Group-Object { ([regex]::Match($_.PnpId, 'DEV_[0-9A-F]{4}')).Value } | Where-Object { Test-RealtekSiteChip -Dev $_.Name -Build $build })
+    if (-not $groups) { return }
+    Write-Log 'Reading the Realtek Ethernet driver list on realtek.com...' 'Step'
+    try { $rows = @(Get-RealtekLanSiteRows) }
+    catch { Write-Log "Couldn't read realtek.com: $($_.Exception.Message) - using the Windows Update catalog instead." 'Warn'; return }
+    $row = $rows | Where-Object { $_.Description -match 'NetAdapterCx' -and $_.Description -match 'Not Support Power Saving' -and $_.Description -notmatch 'DASH' } |
+        Select-Object -First 1
+    if (-not $row) { Write-Log 'realtek.com lists no NetAdapterCx "Not Support Power Saving" driver - using the Windows Update catalog instead.' 'Warn'; return }
+    $p = $row.Version -split '\.'
+    if ($p.Count -lt 3) { Write-Log "Unexpected Realtek version number '$($row.Version)'." 'Warn'; return }
+    foreach ($g in $groups) {
+        $winVer = '{0}{1}.{2}.{3}' -f $p[0], $g.Name.Substring($g.Name.Length - 2), [int]$p[1], $p[2]
+        $it = New-DriverItem -Title 'Realtek Ethernet driver (NetAdapterCx, Not Support Power Saving, realtek.com)' -Version $winVer -Date $row.Date `
+            -Url "https://www.realtek.com/Download/ToDownload?mode=first&type=direct&downloadid=$($row.Id)" -Source 'realtek.com' -Category 'LAN' -Size $row.Size
+        $it.ChipVendor = 'Realtek'
+        $it.HardwareIds = @("PCI\VEN_10EC&$($g.Name)")
+        Write-Log ("realtek.com: {0} {1} = driver {2} for {3}" -f $row.Description, $row.Version, $winVer, $g.Name)
+        $it
+    }
+}
+
+# Newest catalog driver for each Realtek Ethernet chip realtek.com doesn't cover (-SkipHwIds). When a Realtek driver
+# is installed, stays on its driver line (NDIS 10.x or NetAdapterCx 11xx) and build; a chip without one gets the newest.
+function Get-RealtekLanCatalogItems {
+    param([Parameter(Mandatory)]$Hw, [string[]]$SkipHwIds = @())
     $build = [int](($Hw.OsBuild -split '\.')[0])
     $chips = @($Hw.Devices | Where-Object { $_.Category -eq 'LAN' -and $_.PnpId -match '^PCI\\VEN_10EC&DEV_[0-9A-F]{4}' })
     foreach ($g in ($chips | Group-Object { ([regex]::Match($_.PnpId, 'DEV_[0-9A-F]{4}')).Value })) {
         $hwid = "PCI\VEN_10EC&$($g.Name)"
+        if ($SkipHwIds -contains $hwid) { continue }
         Write-Log "Looking up Realtek Ethernet drivers for $hwid in the Windows Update catalog..." 'Step'
         try {
             $rows = @(Search-UpdateCatalog -Query "VEN_10EC&$($g.Name)" |
@@ -569,6 +649,12 @@ function Get-RealtekLanCatalogItems {
             $line = ($dev.DriverVersion -split '\.')[0]
             $rows = @($rows | Where-Object { ($_.Version -split '\.')[0] -eq $line })
             if (-not $rows) { Write-Log "The catalog has no driver on the installed Realtek driver line ($line.x) for $hwid." 'Warn'; continue }
+            # Keep the power-saving variant: a "no power saving" (x.x.20) driver isn't replaced by a x.x.50 one.
+            $variant = Get-RealtekVariant $dev.DriverVersion
+            if ($variant) {
+                $rows = @($rows | Where-Object { -not (Get-RealtekVariant $_.Version) -or (Get-RealtekVariant $_.Version) -eq $variant })
+                if (-not $rows) { Write-Log "The catalog has no $line.x.$variant driver for $hwid." 'Info'; continue }
+            }
         }
         $best = $rows | Sort-Object @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }, @{ e = { $_.Date }; Descending = $true } | Select-Object -First 1
         try { $url = Get-CatalogDownloadUrl -UpdateId $best.Id }
@@ -636,6 +722,17 @@ function Get-DriverOffer {
         }
         default {
             if (-not $Cand.Exact -or -not $Cand.Ver -or -not $d.DriverVersion) { return $null }
+            # realtek.com's NetAdapterCx "Not Support Power Saving" driver replaces an NDIS driver or a power-saving build.
+            if ($Cand.Item.Source -eq 'realtek.com' -and ((Get-RealtekDriverLine $d.DriverVersion) -ne 'NetAdapterCx' -or (Get-RealtekVariant $d.DriverVersion) -eq '50')) {
+                return @{ Tick = $true; Text = "switch $($d.DriverVersion) -> $($Cand.Ver) (NetAdapterCx, Not Support Power Saving)" }
+            }
+            # Same Realtek version on the site (it shows only three numbers): a newer build when the site's
+            # update is well after the installed driver's date.
+            if ($Cand.Item.Source -eq 'realtek.com' -and $Cand.Item.Date -and $d.DriverDate -and
+                ((@($d.DriverVersion -split '\.')[0..2]) -join '.') -eq $Cand.Ver -and
+                $Cand.Item.Date -gt ([datetime]$d.DriverDate).AddDays($script:RealtekRebuildDays)) {
+                return @{ Tick = $true; Text = ('newer build: {0} from {1:yyyy-MM-dd} -> {2} from {3:yyyy-MM-dd} on realtek.com' -f $d.DriverVersion, $d.DriverDate, $Cand.Ver, $Cand.Item.Date) }
+            }
             if (-not (Test-SameDriverLine $Cand.Ver $d.DriverVersion)) { return $null }
             if ((Compare-DriverVersion $Cand.Ver $d.DriverVersion) -le 0) { return $null }
             return @{ Tick = ($cat -ne 'Graphics'); Text = "update $($d.DriverVersion) -> $($Cand.Ver)" }
@@ -689,17 +786,20 @@ function Get-DriverCatalog {
 
     foreach ($l in @(Get-LocalDriverItems -Hw $Hw)) { if ($l) { $items.Add($l) } }
     if (-not $Offline) {
-        foreach ($c in @(Get-RealtekLanCatalogItems -Hw $Hw)) { if ($c) { $items.Add($c) } }
+        $rtSite = @(Get-RealtekLanSiteItems -Hw $Hw | Where-Object { $_ })
+        foreach ($c in $rtSite) { $items.Add($c) }
+        $rtSkip = @($rtSite | ForEach-Object { $_.HardwareIds })
+        foreach ($c in @(Get-RealtekLanCatalogItems -Hw $Hw -SkipHwIds $rtSkip)) { if ($c) { $items.Add($c) } }
     }
 
     $matched = @(Select-MatchingDrivers -Items $items -Hw $Hw -Status $status)
     if ($status.Ok) {
-        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog' })
+        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog', 'realtek.com' })
         $byChip = @($fromSite | Where-Object Match -eq 'chip maker').Count
         $status.Message = "{0} drivers on the {1} site for {2}; {3} of them fit this PC and are newer than what is installed{4}." -f $listed, $Hw.BoardVendor, $Hw.BoardProduct, $fromSite.Count,
             $(if ($byChip) { " ($byChip matched by chip maker: the package lists no hardware IDs or couldn't be read)" } else { '' })
     } elseif (-not $status.Message) {
-        $status.Message = 'Drivers from amd.com, the Windows Update catalog and the Desktop folder only.'
+        $status.Message = 'Drivers from amd.com, realtek.com, the Windows Update catalog and the Desktop folder only.'
     }
     $sorted = $matched | Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } }, @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $true }
     return [pscustomobject]@{ Items = @($sorted); Status = $status }
@@ -994,6 +1094,43 @@ function Get-DriverInstallPlan {
     return [pscustomobject]@{ Kind = 'None'; Path = ''; Args = "no installer or .inf found in $dir"; Folder = $dir }
 }
 
+function Get-DownloadsFolder {
+    try {
+        $p = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    } catch {}
+    return (Join-Path $env:USERPROFILE 'Downloads')
+}
+
+# Opens a download page the script can't download from by itself (captcha) and waits for the user's
+# browser to finish saving a .zip or .exe into the Downloads folder. Returns its path, or $null after the timeout.
+function Wait-UserDownload {
+    param([Parameter(Mandatory)][string]$PageUrl, [string]$What = 'the file', [int]$TimeoutMinutes = 10)
+    $dir = Get-DownloadsFolder
+    $since = (Get-Date).AddSeconds(-5)
+    Write-Log "$What is downloaded in your browser: the site asks you to solve a captcha first." 'Warn'
+    Write-Log "Download it into $dir - the script continues by itself once the file is there (waits up to $TimeoutMinutes min)." 'Warn'
+    try { Start-Process $PageUrl } catch { Write-Log "Could not open $PageUrl : $($_.Exception.Message)" 'Warn'; return $null }
+    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+        $f = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in '.zip', '.exe' -and $_.LastWriteTime -ge $since -and $_.Length -gt 0 } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $f) { continue }
+        # Still being written (Firefox keeps a .part file next to it; others lock it) - check again shortly.
+        if (Test-Path -LiteralPath ($f.FullName + '.part')) { continue }
+        try { $s = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); $s.Close() } catch { continue }
+        Start-Sleep -Seconds 2
+        $f.Refresh()
+        try { $s = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); $len = $s.Length; $s.Close() } catch { continue }
+        if ($len -ne $f.Length) { continue }
+        Write-Log "Found $($f.Name) ($([math]::Round($len / 1MB, 1)) MB)" 'Ok'
+        return $f.FullName
+    }
+    return $null
+}
+
 function Install-DriverItem {
     param([Parameter(Mandatory)]$Item, [switch]$Silent)
     $name = "Driver: $($Item.Title)"
@@ -1003,6 +1140,19 @@ function Install-DriverItem {
     try {
         if ($Item.Source -eq 'Desktop') {
             $file = $Item.Url
+        } elseif ($Item.Source -eq 'realtek.com') {
+            # realtek.com asks for a captcha before each download, so the user downloads it in the browser.
+            if ($script:IsDryRun) {
+                Write-Log "would open $($Item.Url) (Realtek asks for a captcha) and install the file you download" 'Dry'
+                Add-Result -Task $name -Status OK
+                return
+            }
+            $file = Wait-UserDownload -PageUrl $Item.Url -What "the Realtek Ethernet driver $($Item.Version)"
+            if (-not $file) {
+                Add-ManualStep -Title "Install the Realtek Ethernet driver $($Item.Version)" -Url $Item.Url -Note 'realtek.com asks for a captcha; run the downloaded Install program'
+                Add-Result -Task $name -Status Manual -Detail 'no download arrived in the Downloads folder - it is in the checklist'
+                return
+            }
         } else {
             $fileName = Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath))
             $file = Save-WebFile -Url $Item.Url -Destination (Join-Path $script:WorkRoot "Downloads\Drivers\$fileName") -Headers $Item.Headers

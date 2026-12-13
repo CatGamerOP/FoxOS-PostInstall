@@ -87,10 +87,11 @@ function Add-ManualStep {
     param(
         [Parameter(Mandatory)][string]$Title,
         [string]$Url = '',
-        [string]$Note = ''
+        [string]$Note = '',
+        [string]$Details = ''   # shown by the checklist's "How" button
     )
     if ($script:Manual | Where-Object { $_.Title -eq $Title }) { return }
-    $script:Manual.Add([pscustomobject]@{ Title = $Title; Url = $Url; Note = $Note })
+    $script:Manual.Add([pscustomobject]@{ Title = $Title; Url = $Url; Note = $Note; Details = $Details })
 }
 
 # ---------------------------------------------------------------- web
@@ -119,6 +120,7 @@ function Get-SafeFileName {
 }
 
 # Downloads a file with a simple console progress line. Returns the local path.
+# A broken download is kept as <file>.part and resumed on the next try when the server allows it.
 function Save-WebFile {
     param(
         [Parameter(Mandatory)][string]$Url,
@@ -134,12 +136,14 @@ function Save-WebFile {
 
     New-Item -ItemType Directory -Force -Path (Split-Path $Destination -Parent) | Out-Null
     $tmp = "$Destination.part"
+    $have = if (Test-Path -LiteralPath $tmp) { [long](Get-Item -LiteralPath $tmp).Length } else { 0L }
     Write-Log "Downloading $Url"
     $req = [Net.HttpWebRequest]::Create($Url)
     $req.UserAgent = $script:UA
     $req.AllowAutoRedirect = $true
     $req.Timeout = 60000
     $req.ReadWriteTimeout = 300000
+    if ($have -gt 0) { $req.AddRange([long]$have) }
     foreach ($k in $Headers.Keys) {
         switch ($k) {
             'Referer' { $req.Referer = $Headers[$k] }
@@ -149,15 +153,22 @@ function Save-WebFile {
     }
     $resp = $null; $in = $null; $out = $null
     try {
-        $resp = $req.GetResponse()
+        try { $resp = $req.GetResponse() }
+        catch [Net.WebException] {
+            # 416: the leftover .part doesn't fit the file any more - start over next time.
+            if ($have -gt 0 -and $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 416) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+            throw
+        }
         if (-not $AllowHtml -and $resp.ContentType -like 'text/html*') {
             throw "Server returned a web page instead of a file (the site may require a browser)."
         }
-        $total = $resp.ContentLength
+        $resume = $have -gt 0 -and [int]$resp.StatusCode -eq 206
+        if ($resume) { Write-Log ('Resuming the earlier download at {0:N1} MB' -f ($have / 1MB)) } else { $have = 0L }
+        $total = if ($resp.ContentLength -ge 0) { $have + $resp.ContentLength } else { -1L }
         $in = $resp.GetResponseStream()
-        $out = [IO.File]::Create($tmp)
+        $out = if ($resume) { [IO.File]::Open($tmp, [IO.FileMode]::Append, [IO.FileAccess]::Write) } else { [IO.File]::Create($tmp) }
         $buf = New-Object byte[] (1024 * 1024)
-        $done = 0L
+        $done = $have
         $sw = [Diagnostics.Stopwatch]::StartNew()
         while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
             $out.Write($buf, 0, $n)
@@ -169,6 +180,9 @@ function Save-WebFile {
             }
         }
         Write-Host ("`r      done  {0:N1} MB                    " -f ($done / 1MB))
+        if ($total -gt 0 -and $done -lt $total) {
+            throw ('The download stopped at {0:N1} of {1:N1} MB. Run it again to continue where it stopped.' -f ($done / 1MB), ($total / 1MB))
+        }
     } finally {
         if ($out) { $out.Close() }
         if ($in) { $in.Close() }

@@ -1,15 +1,32 @@
 # FoxOS Post-Install
 
+Made by **CatGamerOP** -
+[Discord](https://discord.gg/ERvwkMsVpz) |
+[Patreon](https://www.patreon.com/CatGamerOP) |
+[YouTube](https://www.youtube.com/@RealCatGamerOP) |
+[X/Twitter](https://x.com/itsCatGamer) |
+[TikTok](https://www.tiktok.com/@realcatgamerop)
+
 A script with a small window that does the FoxOS post-install guide (steps 3-14) for you:
 
 - finds your motherboard and installs its chipset driver, plus missing or outdated drivers (Intel ME, Serial IO, LAN,
-  Wi-Fi, Bluetooth...) that are made for a device in your PC and newer than what is installed
-- installs a browser, the NVIDIA driver without the NVIDIA app, and the NVIDIA Control Panel settings
+  Wi-Fi, Bluetooth...) that are made for a device in your PC and newer than what is installed. Realtek 2.5G/5G/10G
+  Ethernet gets Realtek's NetAdapterCx "Not Support Power Saving" driver from realtek.com, including newer builds
+  that keep the same version number (you click through its captcha, the script installs the file)
+- installs a browser, the FoxOS stripped NVIDIA driver (downloaded from the FoxOS Google Drive folder), NVIDIA Control
+  Panel and the FoxOS Main driver profile
 - sets the time zone
-- installs the apps you tick (Steam, Discord, Spotify, Epic Games...) with winget
+- installs the apps you tick (Steam, Discord, Spotify, Epic Games, MSI Afterburner beta...) with winget
 - installs OpenRGB and PawnIO
-- runs the browser, Discord and Spotify tweaks
-- ends with a checklist of what still needs you (logins, the Discord guide channels)
+- runs the browser, Discord and Spotify tweaks, applies the guide's MSI Afterburner settings and disables the
+  ExitLag service
+- updates the Microsoft Store apps and turns off content indexing on C:
+- ends with a checklist of what still needs you (logins, settings to change by hand, anything that failed). Each
+  settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers (SDIO,
+  monitor, Realtek audio), Microsoft Store and Notepad, Discord, Spotify, Steam, Epic Games, OBS, ExitLag, Chrome,
+  Brave and Firefox
+
+No Discord customer role is needed: everything from the customer channels is in the script. The window is black by default.
 
 ## Download
 

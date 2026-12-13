@@ -7,7 +7,10 @@
     2. Looks up the latest chipset driver (amd.com for AMD) and the board's drivers on the vendor site
        (ASUS, ASRock, Gigabyte; MSI and others get their support page opened).
     3. Shows a window where you pick what to do, then runs everything in order and logs it.
-    4. Ends with a checklist of the guide steps that still need you (Discord channels, logins).
+    4. Ends with a checklist of what still needs you (logins, anything that couldn't be done automatically).
+    Nothing needs the FoxOS Discord customer role: the NVIDIA driver comes from the public FoxOS Google Drive folder,
+    and the settings from the customer channels (steps 4.1, 5, 8, 10, 11, 12, 13) are in the checklist's How buttons.
+    Made by CatGamerOP - links are in the window header and in "Credits" in config\settings.json.
 
 .PARAMETER DryRun
     Detect, look up and show the window, but download and install nothing.
@@ -18,6 +21,9 @@
 .PARAMETER DesktopRoot
     Folder holding Browsers, 1. Drivers and 2. Tweaking. Found automatically when omitted.
 
+.PARAMETER Theme
+    Dark (black window, the default from config\settings.json) or Light.
+
 .EXAMPLE
     .\PostInstall.ps1 -DryRun
 #>
@@ -26,6 +32,7 @@ param(
     [switch]$DryRun,
     [string]$SelectionFile,
     [string]$DesktopRoot,
+    [ValidateSet('', 'Dark', 'Light')][string]$Theme = '',
     [string]$SnapshotDir
 )
 
@@ -41,6 +48,7 @@ if ($needRelaunch) {
     if ($DryRun) { $argList += '-DryRun' }
     if ($SelectionFile) { $argList += @('-SelectionFile', ('"{0}"' -f $SelectionFile)) }
     if ($DesktopRoot) { $argList += @('-DesktopRoot', ('"{0}"' -f $DesktopRoot)) }
+    if ($Theme) { $argList += @('-Theme', $Theme) }
     $sp = @{ FilePath = 'powershell.exe'; ArgumentList = ($argList -join ' ') }
     if (-not (Test-IsAdmin)) { $sp.Verb = 'RunAs' }
     try { Start-Process @sp } catch { Write-Host "Administrator rights are required: $($_.Exception.Message)" -ForegroundColor Red; Start-Sleep 5 }
@@ -58,6 +66,10 @@ $script:DesktopDir = Resolve-DesktopRoot -ScriptRoot $here -Override $DesktopRoo
 try { $Host.UI.RawUI.WindowTitle = $settings.Title } catch {}
 
 Write-Log $settings.Title 'Title'
+if ($settings.Credits.MadeBy) {
+    Write-Host "  Made by $($settings.Credits.MadeBy)" -ForegroundColor DarkYellow
+    foreach ($l in @($settings.Credits.Links)) { if ($l.Url) { Write-Host ('  {0,-10} {1}' -f $l.Name, $l.Url) -ForegroundColor DarkGray } }
+}
 Write-Log "Log file       : $($script:LogFile)"
 Write-Log "Desktop folder : $($script:DesktopDir)"
 if ($script:IsDryRun) { Write-Log 'DRY RUN - nothing will be downloaded or installed.' 'Dry' }
@@ -70,6 +82,13 @@ $hw = Get-HardwareInfo
 Write-HardwareSummary -Hw $hw
 
 $catalog = Get-DriverCatalog -Hw $hw -Offline:(-not $online)
+$nvDrivers = @()
+if ($hw.HasNvidia -and $online -and $settings.Nvidia.DriveFolderId) {
+    try {
+        $nvDrivers = @(Get-NvidiaDriveDrivers -FolderId $settings.Nvidia.DriveFolderId)
+        Write-Log ('FoxOS NVIDIA drivers on Google Drive: ' + $(if ($nvDrivers.Count) { (@($nvDrivers | ForEach-Object { $_.Label -replace '\s+\(.*$' }) -join ', ') } else { 'none found' }))
+    } catch { Write-Log "Couldn't list the FoxOS NVIDIA driver folder on Google Drive: $($_.Exception.Message)" 'Warn' }
+}
 $detectedTz = $null
 if ($online) {
     $detectedTz = Get-TimeZoneFromIp
@@ -78,13 +97,13 @@ if ($online) {
 
 # ---------------------------------------------------------------- choices
 
+Initialize-Gui -Theme $(if ($Theme) { $Theme } else { $settings.Theme })
 if ($SelectionFile) {
     $sel = Read-JsonFile $SelectionFile
     Write-Log "Using saved choices from $SelectionFile"
 } else {
-    Initialize-Gui
     Write-Log 'Waiting for your choices in the setup window...' 'Step'
-    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -SnapshotDir $SnapshotDir
+    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -SnapshotDir $SnapshotDir
     if (-not $sel) { Write-Log 'Cancelled - nothing was changed.' 'Warn'; Start-Sleep -Seconds 2; exit }
 }
 try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot 'Logs\last-selection.json') -Encoding UTF8 } catch {}
@@ -148,10 +167,19 @@ if ($sel.Rgb) {
     Invoke-Section 'OpenRGB and PawnIO (guide step 9)' { Install-OpenRgbAndPawnIo -Cfg $settings.Rgb }
 }
 
-if (($sel.BrowserTweaks -and $selectedBrowsers.Count) -or $sel.DiscordDebloat -or $sel.SpotifyDebloat) {
-    Invoke-Section 'Tweaks (guide steps 12 and 13)' {
+if (($sel.BrowserTweaks -and $selectedBrowsers.Count) -or $sel.DiscordDebloat -or $sel.SpotifyDebloat -or $sel.AfterburnerSettings -or $sel.ExitLagService) {
+    Invoke-Section 'Tweaks (guide steps 8, 12 and 13)' {
         if ($sel.BrowserTweaks) { foreach ($b in $selectedBrowsers) { Invoke-BrowserTweaks -Browser $b } }
         Invoke-AppDebloat -Settings $settings -Discord:([bool]$sel.DiscordDebloat) -Spotify:([bool]$sel.SpotifyDebloat)
+        if ($sel.AfterburnerSettings) { Set-AfterburnerSettings -Cfg $settings.Afterburner }
+        if ($sel.ExitLagService) { Disable-ExitLagService }
+    }
+}
+
+if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
+    Invoke-Section 'Windows (guide steps 10 and 11)' {
+        if ($sel.StoreUpdates -and $online) { Update-StoreApps }
+        if ($sel.DisableIndexing) { Disable-DriveIndexing -Drive $env:SystemDrive }
     }
 }
 
@@ -172,14 +200,23 @@ if ($sel.ShowChecklist) {
     foreach ($g in $settings.Guide) {
         if ($g.Only -eq 'nvidia' -and -not $hw.HasNvidia) { continue }
         if ($g.ShowAtEnd -eq $false -and -not ($g.Key -eq 'nvidia-driver' -and $nvidiaMissing)) { continue }
-        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $($g.Title)"; Url = $g.Url; Note = '' })
+        # App / browser settings only when that app was picked or is installed.
+        if ($g.Apps -or $g.Detect -or $g.Browser) {
+            $br = if ($g.Browser) { $settings.Browsers | Where-Object Key -eq $g.Browser | Select-Object -First 1 } else { $null }
+            $want = (@($g.Apps | Where-Object { $sel.Apps -contains $_ }).Count -gt 0) -or (Test-AnyPath $g.Detect) -or
+                ($g.Browser -and ($sel.Browsers -contains $g.Browser -or ($br -and (Test-AnyPath $br.DetectPaths))))
+            if (-not $want) { continue }
+        }
+        # Steps the post-install already did.
+        if ($g.SkipIfDone -and ($script:Results | Where-Object { $_.Status -eq 'OK' -and $_.Task -like "$($g.SkipIfDone)*" })) { continue }
+        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $($g.Title)"; Url = $g.Url; Note = ''; Details = (@($g.Details) -join "`n") })
     }
     foreach ($m in $script:Manual) { $checklist.Add($m) }
 }
 
 $action = 'Close'
 if ($SnapshotDir -or -not $SelectionFile) {
-    $action = Show-FinishWindow -Results $script:Results -ManualSteps $checklist -RebootNeeded $script:RebootNeeded -Title $settings.Title -LogFile $script:LogFile -SnapshotDir $SnapshotDir
+    $action = Show-FinishWindow -Results $script:Results -ManualSteps $checklist -RebootNeeded $script:RebootNeeded -Title $settings.Title -LogFile $script:LogFile -Credits $settings.Credits -SnapshotDir $SnapshotDir
 }
 
 if ($sel.Reboot -or $action -eq 'Restart') {

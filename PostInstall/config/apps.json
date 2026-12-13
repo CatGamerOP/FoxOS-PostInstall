@@ -55,7 +55,7 @@
   { "Category": "Utilities", "Name": "System Informer", "Id": "WinsiderSS.SystemInformer" },
   { "Category": "Utilities", "Name": "Visual Studio Code", "Id": "Microsoft.VisualStudioCode" },
 
-  { "Category": "Monitoring & Tuning", "Name": "MSI Afterburner", "Id": "Guru3D.Afterburner" },
+  { "Category": "Monitoring & Tuning", "Name": "MSI Afterburner (4.6.7 beta)", "Id": "Guru3D.Afterburner.Beta", "Default": true },
   { "Category": "Monitoring & Tuning", "Name": "HWiNFO", "Id": "REALiX.HWiNFO" },
   { "Category": "Monitoring & Tuning", "Name": "CPU-Z", "Id": "CPUID.CPU-Z" },
   { "Category": "Monitoring & Tuning", "Name": "GPU-Z", "Id": "TechPowerUp.GPU-Z" },

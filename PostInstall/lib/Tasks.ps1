@@ -123,12 +123,139 @@ function Test-NvidiaDriver {
     return [bool]$d
 }
 
+# Windows' NVIDIA driver version (e.g. 32.0.15.9135) as NVIDIA writes it (591.35).
+function ConvertTo-NvidiaVersion {
+    param([string]$DriverVersion)
+    $p = "$DriverVersion".Split('.')
+    if ($p.Count -lt 4 -or -not $p[2] -or -not $p[3]) { return '' }
+    $s = $p[2].Substring($p[2].Length - 1) + $p[3].PadLeft(4, '0')
+    return '{0}.{1}' -f $s.Substring(0, 3), $s.Substring(3)
+}
+
+# ---------------------------------------------------------------- Google Drive (public "anyone with the link" files)
+
+# Lists the files of a public Google Drive folder, without signing in. Returns Id, Name, Modified.
+function Get-GoogleDriveFolderFiles {
+    param([Parameter(Mandatory)][string]$FolderId)
+    $html = Get-WebText -Url "https://drive.google.com/embeddedfolderview?id=$FolderId" -TimeoutSec 20
+    $files = @()
+    foreach ($chunk in @($html -split '<div class="flip-entry" id="entry-' | Select-Object -Skip 1)) {
+        if ($chunk -notmatch '/file/d/') { continue }   # sub-folders
+        $id = $chunk.Substring(0, $chunk.IndexOf('"'))
+        $title = [regex]::Match($chunk, 'class="flip-entry-title">([^<]+)<').Groups[1].Value
+        $modified = [regex]::Match($chunk, 'class="flip-entry-last-modified"><div>([^<]*)<').Groups[1].Value
+        if ($id -and $title) { $files += [pscustomobject]@{ Id = $id; Name = [Net.WebUtility]::HtmlDecode($title); Modified = $modified } }
+    }
+    return $files
+}
+
+# The FoxOS NVIDIA drivers in the Google Drive folder: newest Game Ready driver first, Studio drivers last.
+function Get-NvidiaDriveDrivers {
+    param([Parameter(Mandatory)][string]$FolderId)
+    $list = foreach ($f in @(Get-GoogleDriveFolderFiles -FolderId $FolderId | Where-Object { $_.Name -match '\.exe$' })) {
+        $ver = [regex]::Match($f.Name, '(?<!\d)(\d{3}\.\d{2})(?!\d)').Groups[1].Value
+        $studio = $f.Name -match 'Studio'
+        $label = if ($ver) { '{0} {1}' -f $ver, $(if ($studio) { 'Studio' } else { 'Game Ready' }) } else { [IO.Path]::GetFileNameWithoutExtension($f.Name) }
+        if ($f.Modified) { $label += "   (uploaded $($f.Modified))" }
+        [pscustomobject]@{ Id = $f.Id; Name = $f.Name; Version = $ver; Studio = $studio; Label = $label }
+    }
+    return @($list | Sort-Object @{ e = { $_.Studio } }, @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true })
+}
+
+# Downloads a public Google Drive file. Files too big for Google's virus scan get a warning page first;
+# this confirms it the same way the page's "Download anyway" button does.
+function Save-GoogleDriveFile {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Destination)
+    if ((Test-Path -LiteralPath $Destination) -and (Get-Item -LiteralPath $Destination).Length -gt 0) {
+        Write-Log "Using cached download: $Destination"
+        return $Destination
+    }
+    if ($script:IsDryRun) { Write-Log "would download Google Drive file $Id to $Destination" 'Dry'; return $Destination }
+
+    $url = "https://drive.usercontent.google.com/download?id=$Id&export=download"
+    $html = $null
+    $req = [Net.HttpWebRequest]::Create($url)
+    $req.UserAgent = $script:UA
+    $req.Timeout = 60000
+    $resp = $req.GetResponse()
+    try {
+        if ($resp.ContentType -like 'text/html*') {
+            $sr = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+            $html = $sr.ReadToEnd()
+            $sr.Close()
+        }
+    } finally { $req.Abort(); $resp.Close() }
+
+    if ($html) {
+        $fields = [ordered]@{}
+        foreach ($m in [regex]::Matches($html, '<input type="hidden" name="([^"]+)" value="([^"]*)"')) { $fields[$m.Groups[1].Value] = [Net.WebUtility]::HtmlDecode($m.Groups[2].Value) }
+        $action = [Net.WebUtility]::HtmlDecode([regex]::Match($html, '<form[^>]+action="([^"]+)"').Groups[1].Value)
+        if (-not $fields.Contains('id') -or $action -notmatch '^https://drive\.(usercontent\.)?google\.com/') {
+            if ($html -match 'Too many users|quota') { throw "Google Drive's download limit for this file is used up for now (too many downloads today)." }
+            throw 'Google Drive returned a page instead of the file.'
+        }
+        $url = $action + '?' + (@($fields.Keys | ForEach-Object { '{0}={1}' -f $_, [Uri]::EscapeDataString($fields[$_]) }) -join '&')
+    }
+    return Save-WebFile -Url $url -Destination $Destination
+}
+
+# Waits while an NVIDIA installer started by a self-extracting package is still running.
+function Wait-NvidiaInstaller {
+    param([int]$TimeoutMinutes = 60)
+    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    $running = { @(Get-Process -Name 'setup', 'NVI2' -ErrorAction SilentlyContinue | Where-Object { $_.Company -match 'NVIDIA' -or $_.Path -match '\\NVIDIA\\' }) }
+    if (-not (& $running).Count) { return }
+    Write-Log 'Waiting for the NVIDIA installer to finish...'
+    while ((& $running).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
+}
+
 function Invoke-NvidiaSetup {
     param([Parameter(Mandatory)]$Options, [Parameter(Mandatory)]$Settings, [Parameter(Mandatory)]$Hw)
     $cfg = $Settings.Nvidia
-    $driverGuide = ($Settings.Guide | Where-Object Key -eq 'nvidia-driver' | Select-Object -First 1).Url
+    $folderUrl = "https://drive.google.com/drive/folders/$($cfg.DriveFolderId)"
 
     switch ($Options.DriverMethod) {
+        { $_ -in 'Drive', 'Guide' } {   # 'Guide' = the old Discord option in a saved selection
+            Write-Log 'NVIDIA driver from the FoxOS Google Drive folder' 'Step'
+            $pick = $null
+            if ($Options.DriveFileId) { $pick = [pscustomobject]@{ Id = $Options.DriveFileId; Name = $Options.DriveFileName } }
+            else {
+                try { $pick = @(Get-NvidiaDriveDrivers -FolderId $cfg.DriveFolderId) | Select-Object -First 1 }
+                catch { Write-Log "Couldn't list the Google Drive folder: $($_.Exception.Message)" 'Warn' }
+            }
+            $exe = $null
+            if ($pick) {
+                $dest = Join-Path $script:WorkRoot ('Downloads\NVIDIA\' + (Get-SafeFileName $pick.Name))
+                $free = (Get-PSDrive -Name $script:WorkRoot.Substring(0, 1) -ErrorAction SilentlyContinue).Free
+                if ($free -and $free -lt 4GB -and -not (Test-Path -LiteralPath $dest)) { Write-Log ('Only {0:N1} GB free on drive {1}: - the driver needs about 3 GB to download and unpack.' -f ($free / 1GB), $script:WorkRoot.Substring(0, 1)) 'Warn' }
+                Write-Log "Downloading $($pick.Name) from Google Drive (about 1 GB)..."
+                try { $exe = Save-GoogleDriveFile -Id $pick.Id -Destination $dest }
+                catch { Write-Log "Google Drive download failed: $($_.Exception.Message)" 'Error' }
+            }
+            if ($exe) {
+                if (-not $script:IsDryRun) {
+                    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+                    Write-Log "SHA256 $hash  $exe"
+                    Write-Host ''
+                    Write-Host '  The NVIDIA driver installer is opening. Leave "NVIDIA App" UNticked (unless you clip with it)' -ForegroundColor Yellow
+                    Write-Host '  and finish the install. This script continues when the installer is closed.' -ForegroundColor Yellow
+                    Write-Host ''
+                }
+                $code = Invoke-Program -FilePath $exe -TimeoutMinutes 90
+                if (-not $script:IsDryRun) { Wait-NvidiaInstaller }
+                Add-Result -Task "NVIDIA driver ($([IO.Path]::GetFileNameWithoutExtension($pick.Name)))" -Status OK -Detail $(if ($null -eq $code) { 'installer still running' } else { "installer closed (exit code $code)" })
+            } else {
+                Open-Url $folderUrl
+                if (-not $script:IsDryRun) {
+                    Write-Host ''
+                    Write-Host "  The FoxOS NVIDIA driver folder was opened in your browser instead." -ForegroundColor Yellow
+                    Write-Host '  Download the newest driver there (sign in to Google if it says the download limit is reached),' -ForegroundColor Yellow
+                    Write-Host '  run it, and leave "NVIDIA App" unticked unless you clip with it.' -ForegroundColor Yellow
+                    Read-Host '  Press Enter here once the driver is installed'
+                }
+                Add-Result -Task 'NVIDIA driver (Google Drive)' -Status Manual -Detail 'downloaded in the browser - the automatic download failed'
+            }
+        }
         'NVCleanstall' {
             Write-Log 'NVIDIA driver via NVCleanstall' 'Step'
             $exe = Find-DesktopFile -Filter 'NVCleanstall*.exe'
@@ -144,17 +271,6 @@ function Invoke-NvidiaSetup {
             Write-Host ''
             $code = Invoke-Program -FilePath $exe -TimeoutMinutes 90
             Add-Result -Task 'NVIDIA driver (NVCleanstall)' -Status OK -Detail 'NVCleanstall closed'
-        }
-        'Guide' {
-            Write-Log 'NVIDIA driver from the FoxOS Discord channel' 'Step'
-            Open-Url $driverGuide
-            if (-not $script:IsDryRun) {
-                Write-Host ''
-                Write-Host '  The FoxOS NVIDIA driver channel was opened in your browser.' -ForegroundColor Yellow
-                Write-Host '  Download and install the driver from there (without the NVIDIA App unless you clip).' -ForegroundColor Yellow
-                Read-Host '  Press Enter here once the driver is installed'
-            }
-            Add-Result -Task 'NVIDIA driver (FoxOS channel)' -Status OK -Detail 'installed by user'
         }
     }
 
@@ -302,4 +418,137 @@ function Invoke-AppDebloat {
             if (Invoke-DesktopScript -Path $bat) { Add-Result -Task 'Spotify debloat' -Status OK } else { Add-Result -Task 'Spotify debloat' -Status Failed }
         }
     }
+}
+
+# ---------------------------------------------------------------- guide steps 8, 10, 11 and ExitLag
+
+# Sets key=value lines inside one [Section] of an INI file, adding the section or keys when missing.
+function Set-IniValues {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)]$Values)
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $Path) { foreach ($l in [IO.File]::ReadAllLines($Path)) { $lines.Add($l) } }
+    $start = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].Trim() -ieq "[$Section]") { $start = $i; break } }
+    if ($start -lt 0) { if ($lines.Count) { $lines.Add('') }; $lines.Add("[$Section]"); $start = $lines.Count - 1 }
+    $end = $lines.Count
+    for ($i = $start + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[') { $end = $i; break } }
+    while ($end -gt $start + 1 -and -not $lines[$end - 1].Trim()) { $end-- }   # new keys go before the blank line
+    $pairs = if ($Values -is [hashtable]) { $Values.GetEnumerator() } else { $Values.PSObject.Properties }
+    foreach ($p in $pairs) {
+        $line = '{0}={1}' -f $p.Name, $p.Value
+        $found = $false
+        for ($i = $start + 1; $i -lt $end; $i++) {
+            if ($lines[$i] -match ('^\s*' + [regex]::Escape($p.Name) + '\s*=')) { $lines[$i] = $line; $found = $true; break }
+        }
+        if (-not $found) { $lines.Insert($end, $line); $end++ }
+    }
+    $dir = [IO.Path]::GetDirectoryName($Path)
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    [IO.File]::WriteAllLines($Path, $lines.ToArray())
+}
+
+# Guide step 8: the MSI Afterburner options from the guide (no autostart, voltage control unlocked, no update checks...).
+function Set-AfterburnerSettings {
+    param([Parameter(Mandatory)]$Cfg)
+    $task = 'MSI Afterburner settings (guide step 8)'
+    $dir = @("${env:ProgramFiles(x86)}\MSI Afterburner", "$env:ProgramFiles\MSI Afterburner") |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'MSIAfterburner.exe') } | Select-Object -First 1
+    if (-not $dir) {
+        if ($script:IsDryRun) { Write-Log 'would apply the guide settings to MSI Afterburner (after it is installed)' 'Dry'; Add-Result -Task $task -Status OK; return }
+        Add-Result -Task $task -Status Skipped -Detail 'MSI Afterburner is not installed (tick it on the Apps tab)'
+        return
+    }
+    $file = Join-Path $dir 'Profiles\MSIAfterburner.cfg'
+    if ($script:IsDryRun) { Write-Log "would set $(@($Cfg.Settings.PSObject.Properties).Count) options in $file" 'Dry'; Add-Result -Task $task -Status OK; return }
+    # Afterburner writes its settings back when it closes, so it must not be running.
+    $running = Get-Process -Name 'MSIAfterburner' -ErrorAction SilentlyContinue
+    if ($running) { Write-Log 'Closing MSI Afterburner to change its settings...'; $running | Stop-Process -Force; Start-Sleep -Seconds 2 }
+    try {
+        Set-IniValues -Path $file -Section 'Settings' -Values $Cfg.Settings
+        Add-Result -Task $task -Status OK -Detail $(if ($running) { 'Afterburner was closed - start it again' } else { '' })
+    } catch { Add-Result -Task $task -Status Failed -Detail $_.Exception.Message }
+}
+
+# Guide step 10: ask the Microsoft Store to look for and install app updates, then open its update page.
+function Update-StoreApps {
+    $task = 'Microsoft Store app updates (guide step 10)'
+    if ($script:IsDryRun) { Write-Log 'would start a Microsoft Store update scan and open Library > Updates' 'Dry'; Add-Result -Task $task -Status OK; return }
+    try {
+        $mdm = Get-CimInstance -Namespace 'root\cimv2\mdm\dmmap' -ClassName 'MDM_EnterpriseModernAppManagement_AppManagement01' -ErrorAction Stop
+        $r = $mdm | Invoke-CimMethod -MethodName UpdateScanMethod -ErrorAction Stop
+        if ($r.ReturnValue -and $r.ReturnValue -ne 0) { throw "the Store returned $($r.ReturnValue)" }
+        Add-Result -Task $task -Status OK -Detail 'the Store installs the updates in the background; check Library > "Get updates" once more'
+    } catch {
+        Add-Result -Task $task -Status Manual -Detail "couldn't start it automatically: $($_.Exception.Message)"
+    }
+    try { Start-Process 'ms-windows-store://downloadsandupdates' } catch {}
+}
+
+# Guide step 11: untick "Allow files on this drive to have contents indexed" for the drive, its folders and files.
+# Files in use (pagefile, swapfile...) are skipped like "Ignore All" in Explorer.
+function Disable-DriveIndexing {
+    param([string]$Drive = $env:SystemDrive)
+    $task = "Turn off content indexing on $Drive (guide step 11)"
+    if ($script:IsDryRun) { Write-Log "would untick 'Allow files on this drive to have contents indexed' for $Drive and everything on it" 'Dry'; Add-Result -Task $task -Status OK; return }
+    try {
+        $vol = Get-CimInstance -ClassName Win32_Volume -Filter ("DriveLetter='{0}'" -f $Drive.TrimEnd('\')) -ErrorAction Stop
+        if ($vol -and $vol.IndexingEnabled) { Set-CimInstance -InputObject $vol -Property @{ IndexingEnabled = $false } -ErrorAction Stop }
+    } catch { Write-Log "Couldn't change the drive's indexing option: $($_.Exception.Message)" 'Warn' }
+    if (-not ('PostInstall.NoIndex' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.IO;
+namespace PostInstall {
+    public static class NoIndex {
+        // Adds the "not content indexed" attribute to every folder and file under root. Returns { changed, failed }.
+        public static long[] Apply(string root) {
+            long changed = 0, failed = 0;
+            var dirs = new Stack<string>();
+            dirs.Push(root);
+            while (dirs.Count > 0) {
+                string dir = dirs.Pop();
+                IEnumerator<string> en;
+                try { en = Directory.EnumerateFileSystemEntries(dir).GetEnumerator(); } catch { failed++; continue; }
+                while (true) {
+                    string path;
+                    try { if (!en.MoveNext()) break; path = en.Current; } catch { failed++; break; }
+                    try {
+                        FileAttributes a = File.GetAttributes(path);
+                        if ((a & FileAttributes.NotContentIndexed) == 0) {
+                            File.SetAttributes(path, a | FileAttributes.NotContentIndexed);
+                            changed++;
+                        }
+                        if ((a & FileAttributes.Directory) != 0 && (a & FileAttributes.ReparsePoint) == 0) dirs.Push(path);
+                    } catch { failed++; }
+                }
+            }
+            return new long[] { changed, failed };
+        }
+    }
+}
+'@
+    }
+    Write-Log "Marking every file on $Drive as not indexed (a few minutes on a full drive)..." 'Step'
+    try {
+        $root = $Drive.TrimEnd('\') + '\'
+        $r = [PostInstall.NoIndex]::Apply($root)
+        Add-Result -Task $task -Status OK -Detail ('{0:N0} files and folders changed, {1:N0} in use or protected were skipped' -f $r[0], $r[1])
+    } catch { Add-Result -Task $task -Status Failed -Detail $_.Exception.Message }
+}
+
+# ExitLag: its ExitLagPmService service isn't needed (ExitLag channel of the guide).
+function Disable-ExitLagService {
+    $task = 'ExitLag: disable ExitLagPmService'
+    $svc = Get-Service -Name 'ExitLagPmService' -ErrorAction SilentlyContinue
+    if (-not $svc) {
+        if ($script:IsDryRun) { Write-Log 'would disable the ExitLagPmService service if ExitLag is installed' 'Dry' }
+        Add-Result -Task $task -Status Skipped -Detail 'ExitLag not installed yet - the checklist has the command for later'
+        return
+    }
+    if ($script:IsDryRun) { Write-Log 'would run: sc config ExitLagPmService start= disabled' 'Dry'; Add-Result -Task $task -Status OK; return }
+    try {
+        & sc.exe config ExitLagPmService start= disabled | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "sc.exe exit code $LASTEXITCODE" }
+        if ($svc.Status -eq 'Running') { Stop-Service -Name 'ExitLagPmService' -Force -ErrorAction SilentlyContinue }
+        Add-Result -Task $task -Status OK
+    } catch { Add-Result -Task $task -Status Failed -Detail $_.Exception.Message }
 }
