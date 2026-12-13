@@ -102,8 +102,12 @@ if ($SelectionFile) {
     $sel = Read-JsonFile $SelectionFile
     Write-Log "Using saved choices from $SelectionFile"
 } else {
+    $installedApps = @(Get-InstalledApps -Apps $apps)
+    if ($installedApps) { Write-Log ('Already installed (left unticked): ' + ($installedApps -join ', ')) }
+    $rgbInstalled = Get-RgbToolsInstalled
+    if ($rgbInstalled.OpenRgb -and $rgbInstalled.PawnIo) { Write-Log 'OpenRGB and PawnIO are already installed - step 9 left unticked' }
     Write-Log 'Waiting for your choices in the setup window...' 'Step'
-    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -SnapshotDir $SnapshotDir
+    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
     if (-not $sel) { Write-Log 'Cancelled - nothing was changed.' 'Warn'; Start-Sleep -Seconds 2; exit }
 }
 try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot 'Logs\last-selection.json') -Encoding UTF8 } catch {}
@@ -117,6 +121,7 @@ function Invoke-Section {
 # ---------------------------------------------------------------- run
 
 $started = Get-Date
+Remove-StalePortableShortcut -Apps $apps
 $selectedApps = @($apps | Where-Object { $sel.Apps -contains $_.Name })
 $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contains $_.Key })
 $selectedDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url } |
@@ -197,13 +202,14 @@ $checklist = New-Object System.Collections.Generic.List[object]
 if ($sel.ShowChecklist) {
     if ($settings.PostInstallGuideUrl) { $checklist.Add([pscustomobject]@{ Title = 'FoxOS Post Install Guide (full guide)'; Url = $settings.PostInstallGuideUrl; Note = '' }) }
     $nvidiaMissing = $hw.HasNvidia -and -not $script:IsDryRun -and -not (Test-NvidiaDriver)
+    $haveApps = @(Get-InstalledApps -Apps $apps)   # read again: also counts what was just installed, wherever it went
     foreach ($g in $settings.Guide) {
         if ($g.Only -eq 'nvidia' -and -not $hw.HasNvidia) { continue }
         if ($g.ShowAtEnd -eq $false -and -not ($g.Key -eq 'nvidia-driver' -and $nvidiaMissing)) { continue }
         # App / browser settings only when that app was picked or is installed.
         if ($g.Apps -or $g.Detect -or $g.Browser) {
             $br = if ($g.Browser) { $settings.Browsers | Where-Object Key -eq $g.Browser | Select-Object -First 1 } else { $null }
-            $want = (@($g.Apps | Where-Object { $sel.Apps -contains $_ }).Count -gt 0) -or (Test-AnyPath $g.Detect) -or
+            $want = (@($g.Apps | Where-Object { $sel.Apps -contains $_ -or $haveApps -contains $_ }).Count -gt 0) -or (Test-AnyPath $g.Detect) -or
                 ($g.Browser -and ($sel.Browsers -contains $g.Browser -or ($br -and (Test-AnyPath $br.DetectPaths))))
             if (-not $want) { continue }
         }

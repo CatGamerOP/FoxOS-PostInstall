@@ -7,6 +7,24 @@ $script:PciVendors = @{
     '11AB' = 'Marvell'; '1B21' = 'ASMedia'; '1B4B' = 'Marvell'; '144D' = 'Samsung'
 }
 $script:UsbVendors = @{ '8087' = 'Intel'; '0E8D' = 'MediaTek'; '0BDA' = 'Realtek'; '0CF3' = 'Qualcomm'; '0489' = 'Foxconn'; '13D3' = 'AzureWave' }
+# Logitech G mice that Onboard Memory Manager supports, by the USB PID Windows sees: the mouse's own PID over its cable,
+# or the LIGHTSPEED receiver it ships with. An allowlist: a mouse missing here only isn't pre-ticked, while a wrong
+# entry would pre-tick OMM for an office mouse or a keyboard. Receivers that also ship with keyboards are left out
+# (C547; C53D/C541/C545 are keyboard receivers), since every receiver shows a mouse in Windows whatever is paired.
+# Sources: Linux hid-logitech-dj/-hidpp, libratbag, Solaar, usb.ids, Logitech spec pages and OMM release notes.
+$script:LogitechGMice = @{
+    'C07D' = 'G502 Proteus Core'; 'C07E' = 'G402'; 'C07F' = 'G302'; 'C080' = 'G303'; 'C081' = 'G900'
+    'C082' = 'G403 Wireless'; 'C083' = 'G403'; 'C084' = 'G102/G203'; 'C085' = 'PRO'; 'C086' = 'G903'; 'C087' = 'G703'
+    'C088' = 'PRO Wireless'; 'C08B' = 'G502 HERO'; 'C08C' = 'PRO HERO'; 'C08D' = 'G502 LIGHTSPEED'; 'C08E' = 'MX518'
+    'C08F' = 'G403 HERO'; 'C090' = 'G703 HERO'; 'C091' = 'G903 HERO'; 'C092' = 'G102/G203 LIGHTSYNC'
+    'C094' = 'PRO X SUPERLIGHT'; 'C09A' = 'PRO 2 LIGHTSPEED'; 'C09B' = 'PRO X SUPERLIGHT 2'; 'C09D' = 'G102/G203 LIGHTSYNC'
+    'C09F' = 'PRO X SUPERLIGHT 2c'; 'C0A0' = 'PRO X SUPERLIGHT 2 DEX'; 'C0A7' = 'G304 X'; 'C0A8' = 'PRO X2 SUPERSTRIKE'
+    'C332' = 'G502 Proteus Spectrum'
+    'C539' = 'LIGHTSPEED receiver (G703/G903/G403/G502/PRO Wireless/G603/G604)'; 'C53A' = 'POWERPLAY mat'
+    'C53F' = 'LIGHTSPEED receiver (G305/G304)'; 'C543' = 'LIGHTSPEED receiver (PRO 2)'
+    'C54D' = 'LIGHTSPEED receiver (PRO X SUPERLIGHT 2/2c/DEX, PRO X2)'
+    # PRO X3 SUPERSTRIKE (cable C0A9, receiver C54F) needs OMM 2.7.4428+, but winget only has 2.6.1749 so far.
+}
 
 function Get-BoardVendor {
     param([string]$Manufacturer)
@@ -173,10 +191,15 @@ function Get-HardwareInfo {
             State          = $state
             DriverProvider = $provider
             DriverVersion  = if ($drv) { [string]$drv.DriverVersion } else { '' }
-            DriverDate     = if ($drv -and $drv.DriverDate) { ([datetime]$drv.DriverDate).Date } else { $null }
         }
     }
     $devices = @($devices)
+
+    # Logitech G mice on USB (by cable or through their receiver) that Onboard Memory Manager supports.
+    $logiMice = @($pnp | Where-Object { $_.PNPClass -eq 'Mouse' -and $_.ConfigManagerErrorCode -eq 0 } | ForEach-Object {
+            if ([string]$_.PNPDeviceID -match '^HID\\VID_046D&PID_([0-9A-F]{4})' -and $script:LogitechGMice.ContainsKey($Matches[1])) {
+                $script:LogitechGMice[$Matches[1]]
+            } } | Select-Object -Unique)
 
     # Intel ME driver present?
     $meiOk = [bool]($pnp | Where-Object { $_.Name -match 'Management Engine Interface|Intel\(R\) MEI' -and $_.ConfigManagerErrorCode -eq 0 })
@@ -210,6 +233,8 @@ function Get-HardwareInfo {
         Devices           = $devices
         MissingDevices    = $missing
         MeiInstalled      = $meiOk
+        LogitechGMice     = $logiMice
+        HasLogitechGMouse = $logiMice.Count -gt 0
     }
 }
 
@@ -220,6 +245,7 @@ function Write-HardwareSummary {
     foreach ($g in $Hw.Gpus) { Write-Log ("GPU         : {0}  [{1}]" -f $g.Name, $(if ($g.HasVendorDriver) { "driver $($g.DriverVersion)" } else { 'no vendor driver' })) }
     foreach ($n in $Hw.NetDevices) { Write-Log ("{0,-12}: {1} ({2}, driver by {3})" -f $n.Category, $n.Name, $n.Vendor, $(if ($n.DriverProvider) { $n.DriverProvider } else { 'none' })) }
     Write-Log "Windows     : $($Hw.OsCaption) build $($Hw.OsBuild), RAM $($Hw.RamGB) GB"
+    if ($Hw.HasLogitechGMouse) { Write-Log ("Mouse       : Logitech {0}" -f ($Hw.LogitechGMice -join ', ')) }
     if ($Hw.MissingDevices.Count) {
         Write-Log "$($Hw.MissingDevices.Count) device(s) without a working driver:" 'Warn'
         foreach ($m in $Hw.MissingDevices) { Write-Log ("  [{0}] {1} - {2} (code {3})" -f $m.Category, $m.Name, $m.HardwareId, $m.ErrorCode) 'Warn' }

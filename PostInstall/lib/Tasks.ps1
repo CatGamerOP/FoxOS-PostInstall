@@ -334,6 +334,100 @@ function Invoke-NvidiaSetup {
 
 # ---------------------------------------------------------------- apps
 
+# Names of the apps in apps.json that are already installed, so the Apps tab leaves them unticked.
+# Looked up in Programs and Features (machine and user): "Match" (a regex) if the app has one, otherwise
+# its name without the part in brackets, alone or followed by a version / bracket ("Discord", "Vesktop 1.6.8",
+# "HWiNFO64", "7-Zip 26.05 (x64)", "ExitLag version 5.23.0") - not by more words, so "Medal of Honor" is not
+# Medal and "Discord Canary" is not Discord. "MinVersion": older versions don't count (the guide needs the
+# Afterburner 4.6.7 beta). "Appx" matches Store apps, "Detect" checks paths.
+# Missing an installed app only leaves it ticked (winget then skips it); a wrong match would untick it.
+function Get-InstalledApps {
+    param([Parameter(Mandatory)]$Apps)
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $entries = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } |
+        ForEach-Object { [pscustomobject]@{ Name = [string]$_.DisplayName; Version = "$($_.DisplayVersion) $($_.DisplayName)" } })
+    $appx = $null
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($a in @($Apps)) {
+        $rx = if ($a.Match) { [string]$a.Match } else {
+            '^' + [regex]::Escape(($a.Name -replace '\s*\(.*\)\s*$', '').Trim()) + '(?:$|\s*[\d(]|\s+v\d|\s+version\b)'
+        }
+        $hits = @($entries | Where-Object { $_.Name -match $rx })
+        if ($a.MinVersion) {
+            $min = [version]$a.MinVersion
+            $hits = @($hits | Where-Object {
+                    $m = [regex]::Match($_.Version, '\d+(\.\d+){1,3}')
+                    $m.Success -and ([version]$m.Value) -ge $min })
+        }
+        $hit = $hits.Count -gt 0
+        if (-not $hit -and $a.Appx) {
+            if ($null -eq $appx) { $appx = @(Get-AppxPackage -ErrorAction SilentlyContinue | ForEach-Object Name) }
+            $hit = @($appx -match $a.Appx).Count -gt 0
+        }
+        if (-not $hit -and $a.Detect) { $hit = Test-AnyPath $a.Detect }
+        if ($hit) { $found.Add([string]$a.Name) }
+    }
+    return $found.ToArray()
+}
+
+# Start menu name for an app: its name without the bracketed part, e.g. "Logitech Onboard Memory Manager".
+function Get-AppShortName {
+    param([string]$Name)
+    return ($Name -replace '\s*\(.*\)\s*$', '').Trim()
+}
+
+# winget installs a portable app as a bare exe in its Packages folder, with no Start menu entry.
+# This finds that exe (machine or user scope) and adds a Start menu shortcut for it.
+function Add-PortableShortcut {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Name)
+    $title = Get-AppShortName $Name
+    if ($script:IsDryRun) { Write-Log "would add a Start menu shortcut for $title" 'Dry'; return }
+    # Newer winget keeps the downloaded name (OnboardMemoryManager_2.6.1749.exe) and adds a hard link named after
+    # the command (OnboardMemoryManager.exe); that one keeps its name across upgrades, so it wins.
+    $hint = ($Id -split '\.')[-1]
+    $exe = @("$env:ProgramFiles\WinGet\Packages", "$env:LOCALAPPDATA\Microsoft\WinGet\Packages") |
+        Where-Object { Test-Path -LiteralPath $_ } |
+        ForEach-Object { Get-ChildItem -LiteralPath $_ -Directory -Filter "${Id}_*" -ErrorAction SilentlyContinue } |
+        ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter *.exe -File -Recurse -ErrorAction SilentlyContinue } |
+        Sort-Object @{ Expression = { $_.BaseName -eq $hint }; Descending = $true },
+                    @{ Expression = { $_.Name -like "$hint*" }; Descending = $true },
+                    @{ Expression = 'Length'; Descending = $true },
+                    @{ Expression = { $_.Name.Length }; Descending = $false } |
+        Select-Object -First 1
+    if (-not $exe) { Write-Log "No Start menu shortcut for ${title}: its exe isn't in winget's Packages folder" 'Warn'; return }
+    $menu = if ($exe.FullName -like "$env:ProgramFiles\*") { 'CommonPrograms' } else { 'Programs' }
+    $lnk = Join-Path ([Environment]::GetFolderPath($menu)) "$title.lnk"
+    try {
+        $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+        $sc.TargetPath = $exe.FullName
+        $sc.WorkingDirectory = $exe.DirectoryName
+        $sc.Save()
+        Write-Log "Start menu shortcut: $lnk -> $($exe.FullName)"
+    } catch {
+        Write-Log "Start menu shortcut for $title failed: $($_.Exception.Message)" 'Warn'
+    }
+}
+
+# Uninstalling a portable app (Settings > Apps or winget) deletes its folder but not the shortcut made above.
+# Each run removes such a shortcut once its exe is gone - only ours: one that points into that package's folder.
+function Remove-StalePortableShortcut {
+    param([Parameter(Mandatory)]$Apps)
+    foreach ($a in @($Apps | Where-Object { $_.Portable -and $_.Id })) {
+        $title = Get-AppShortName $a.Name
+        foreach ($menu in 'CommonPrograms', 'Programs') {
+            $lnk = Join-Path ([Environment]::GetFolderPath($menu)) "$title.lnk"
+            if (-not (Test-Path -LiteralPath $lnk)) { continue }
+            try { $target = [string](New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath } catch { continue }
+            if (-not $target -or $target -notlike "*\WinGet\Packages\$($a.Id)_*" -or (Test-Path -LiteralPath $target)) { continue }
+            if ($script:IsDryRun) { Write-Log "would remove the Start menu shortcut for $title (the app is uninstalled)" 'Dry'; continue }
+            Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+            Write-Log "Removed the Start menu shortcut for ${title}: the app is uninstalled"
+        }
+    }
+}
+
 function Install-SelectedApps {
     param([Parameter(Mandatory)]$Apps)
     foreach ($a in $Apps) {
@@ -343,7 +437,8 @@ function Install-SelectedApps {
             continue
         }
         $src = if ($a.Source) { $a.Source } else { 'winget' }
-        $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -AsUser:([bool]$a.AsUser)
+        $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -AsUser:([bool]$a.AsUser) -Scope ([string]$a.Scope)
+        if ($ok -and $a.Portable) { Add-PortableShortcut -Id $a.Id -Name $a.Name }
         if (-not $ok -and $a.Url) { Add-ManualStep -Title "Install $($a.Name) manually" -Url $a.Url }
         if ($ok -and $a.After) { Add-ManualStep -Title $a.After -Url $a.AfterUrl }
     }
@@ -351,17 +446,27 @@ function Install-SelectedApps {
 
 # ---------------------------------------------------------------- OpenRGB + PawnIO
 
+# Are OpenRGB and PawnIO installed already? By their Programs and Features name or their files.
+# (OpenRGB carries its own PawnIOLib.dll, so PawnIO is checked in its own folder.)
+function Get-RgbToolsInstalled {
+    $found = @(Get-InstalledApps -Apps @(
+            [pscustomobject]@{ Name = 'OpenRGB'; Detect = @('%ProgramFiles%\OpenRGB\OpenRGB.exe', '%ProgramFiles(x86)%\OpenRGB\OpenRGB.exe') }
+            [pscustomobject]@{ Name = 'PawnIO'; Detect = @('%ProgramFiles%\PawnIO\PawnIOUtil.exe') }))
+    return [pscustomobject]@{ OpenRgb = $found -contains 'OpenRGB'; PawnIo = $found -contains 'PawnIO' }
+}
+
 function Install-OpenRgbAndPawnIo {
     param([Parameter(Mandatory)]$Cfg)
+    $have = Get-RgbToolsInstalled
     # PawnIO first: OpenRGB uses it for SMBus (RAM / motherboard RGB) access.
-    if (-not (Install-WingetPackage -Id $Cfg.PawnIoWingetId -Name 'PawnIO')) {
+    if ($have.PawnIo) {
+        Add-Result -Task 'PawnIO' -Status Skipped -Detail 'already installed'
+    } elseif (-not (Install-WingetPackage -Id $Cfg.PawnIoWingetId -Name 'PawnIO')) {
         Add-ManualStep -Title 'Install PawnIO' -Url $Cfg.PawnIoUrl
     }
 
     Write-Log 'OpenRGB' 'Step'
-    if (Test-AnyPath @('%ProgramFiles%\OpenRGB\OpenRGB.exe', '%ProgramFiles(x86)%\OpenRGB\OpenRGB.exe')) {
-        Add-Result -Task 'OpenRGB' -Status Skipped -Detail 'already installed'; return
-    }
+    if ($have.OpenRgb) { Add-Result -Task 'OpenRGB' -Status Skipped -Detail 'already installed'; return }
     try {
         $html = Get-WebText -Url $Cfg.OpenRgbReleasesUrl
         $rx = 'https://[^"''<> ]+/release_(?<v>[\d.]+)/OpenRGB_[\d.]+_Windows_64_[0-9a-f]+\.msi'

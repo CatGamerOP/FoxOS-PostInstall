@@ -16,7 +16,8 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
 
 1. Detects motherboard, CPU, GPU, network adapters and devices without drivers.
 2. Looks up drivers:
-   - AMD boards: latest AMD Chipset Software from amd.com.
+   - AMD boards: latest AMD Chipset Software from amd.com (the link for your Windows version; today Windows 10
+     and 11 get the same file, which installs the W11x64 drivers on Windows 11).
    - ASUS, ASRock: the board's Windows 11 x64 driver list from the vendor site. Utilities and extras (APP Shop, OC tools, NPU...) are dropped.
    - Gigabyte, MSI, others: the board's support page is offered instead (their sites block automated requests).
    - Only drivers made for a device in this PC are listed. For each package the script reads just the .inf files inside
@@ -28,15 +29,20 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
        (NetAdapterCx) - Not Support Power Saving". The script reads Realtek's public version list (11.031.20 there =
        driver 1126.31.20.x on an RTL8126). It's offered when it's newer than the installed driver, and also when the
        installed driver is NDIS (10.x) or a power-saving build (x.x.50), to switch to it. The site shows only the first
-       three parts of the version; the fourth is the build date (1126.31.20.603 = June 3). So when the numbers match,
-       the site's date is compared with the installed driver's date: a site release more than 30 days newer is offered
-       as a newer build. realtek.com asks for a captcha
-       before every download, so the script opens the download page, you download it in your browser, and the script
-       picks the file up from your Downloads folder (waits up to 10 minutes, otherwise it goes to the checklist) and
-       installs it.
+       three parts of the version (the fourth is the build date), and its update date is the package's: the
+       11.031.20 package dated 2026/10/05 still holds the June 3 build (1126.31.20.603), so a release with the same
+       three numbers is not offered again. realtek.com asks for a captcha before every download, so the script opens
+       the download page, you download it in your browser, and the script picks the file up from your Downloads folder
+       (waits up to 10 minutes, otherwise it goes to the checklist). Realtek's setup program is not run: the zip holds
+       a self-extracting .exe, which the script unpacks with Windows' own tar.exe (or 7-Zip if installed), then it
+       installs the .inf files from WIN11\64 with pnputil. Only if it can't be unpacked does Realtek's installer open.
      - Other Realtek chips, Windows 10, or when realtek.com can't be read: the newest driver for the chip's hardware ID
        from the Microsoft Update Catalog, on the installed driver line (NDIS 10.x or NetAdapterCx 11xx) and build.
        Catalog drivers are small .cab files the script downloads and installs with pnputil by itself.
+   - After installing, the script checks the driver each device uses now and reports what really happened: the new
+     version, "Skipped - nothing newer in the package" when the package held the driver already installed, or Failed
+     when Windows refused a driver you picked (a Realtek power-saving -> no power saving switch of the same build,
+     a vendor driver for a device on Windows' generic one); then the checklist has the Device Manager steps.
    - Only drivers newer than what is installed are offered. Compared: the installed driver version of each device
      against the version in the package's .inf (or the catalog's), the chipset software version in Programs and Features
      (AMD Chipset Software / Intel Chipset Device Software), and the Intel ME driver version. A package whose real
@@ -49,10 +55,25 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
    newest Game Ready driver first. The chosen one is downloaded (resumes if the connection drops), then its installer
    opens. It's ticked when there's no NVIDIA driver or the Drive has a newer one than installed. If Google refuses the
    download (its daily download limit for a popular file), the folder opens in the browser instead.
+   Apps tab: apps that are already installed (Programs and Features, Store apps) are marked "(installed)" and left
+   unticked, also by the Defaults button.
+   Logitech: Onboard Memory Manager is listed next to G HUB as the lighter option. It saves DPI, polling rate and
+   buttons on the mouse itself, so nothing runs in the background afterwards (lighting, macros and firmware updates
+   still need G HUB). It's ticked when a Logitech G mouse it supports is plugged in: by its USB ID over the cable, or by
+   the LIGHTSPEED receiver it ships with (list in `lib\Hardware.ps1`). Receivers that also come with keyboards (C547,
+   used by the PRO X SUPERLIGHT, G502 X and G309) don't count, since a receiver shows up as a mouse even with only a
+   keyboard paired. Of those mice only the PRO X SUPERLIGHT is found, when it's plugged in by its cable; for the
+   others tick it yourself. Office mice (M/MX series, Unifying, Bolt) and Bluetooth don't count either. The PRO X3
+   SUPERSTRIKE isn't pre-ticked yet: it needs OMM 2.7, and winget still has 2.6. It isn't ticked when G HUB is already installed, since
+   the two shouldn't run at the same time. It's a portable app, so it's installed for all users in
+   `C:\Program Files\WinGet\Packages` and gets a Start menu shortcut, which a later run removes again if the app
+   was uninstalled.
    Browser tweaks and the Discord / Spotify debloat scripts are ticked by default (skipped if the app isn't installed).
    Also on the System & Tweaks tab, ticked by default:
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
      itself is on the Apps tab). Afterburner is closed first if it's running.
+   - guide step 9: OpenRGB (latest release from openrgb.org, winget if that fails) and PawnIO. Whichever is already
+     installed is skipped, and when both are, the step is left unticked and marked "(both installed)".
    - guide step 10: asks the Microsoft Store to install app updates (MDM update scan) and opens Library > Updates.
    - guide step 11: unticks "Allow files on this drive to have contents indexed" for C: and marks every folder and file
      as not indexed. Files in use are skipped, like "Ignore All" in Explorer. Takes a few minutes on a full drive.
@@ -61,7 +82,13 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
    the settings changed by hand: their **How** button lists them). Nothing needs the FoxOS Discord customer role.
 
 Driver packages: known installers run silently (AMD chipset `/S`, Intel `SetupChipset`/`SetupME`/`SetupSerialIO -s`, Intel Wi-Fi/BT `-q`);
-LAN/Wi-Fi/BT/audio/Serial IO packages with .inf files go through `pnputil`; anything else opens its installer for the user.
+LAN/Wi-Fi/BT/audio/Serial IO packages with .inf files go through `pnputil`, also when the .inf files are inside a
+self-extracting .exe (unpacked with tar.exe or 7-Zip, never run). Only the folders for this PC are used: no WinPE / WDS
+copies, no other processor's (32-bit, ARM64), and when the package has a folder per Windows version (WIN10, WIN11,
+Win11X64...) only this version's, plus folders without a version in their name.
+Anything else opens its installer for the user.
+An AMD or Intel chipset installer that ends with an unknown exit code still counts as done when Programs and Features
+shows the new version (AMD Chipset Software's `/S` returned 2 after installing every driver).
 
 ## Options
 
@@ -77,6 +104,13 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
 ## Editing
 
 - `config\apps.json` - the app list (name, category, winget id, Default = pre-ticked, After = reminder shown at the end).
+  "Already installed" is found by the app's name in Programs and Features (the part before any brackets); add
+  `Match` (a regex for that name) when it's listed differently, `MinVersion` when older versions don't count, `Appx`
+  for the Store version, or `Detect` (paths). The name only counts alone or followed by a version or bracket, so
+  "Medal of Honor" isn't Medal and "Discord Canary" isn't Discord.
+  `TickIf` pre-ticks an app when that hardware flag is set (`HasLogitechGMouse`), unless the app named in `NotWith` is
+  installed. `Scope` (`machine` / `user`) is passed to winget, and `Portable` adds a Start menu shortcut for a portable
+  package (winget doesn't make one).
 - `config\settings.json` - window theme, credits and links, browsers (local installer filter, silent args, winget
   fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths), MSI Afterburner settings, OpenRGB/PawnIO,
   Discord/Spotify debloat scripts, and the `Guide` checklist. Each checklist step has Step, Title, Url (the Open button)

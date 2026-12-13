@@ -179,9 +179,23 @@ function New-CheckBox {
     $c.Checked = $Checked
     $c.Tag = $Tag
     $c.AutoSize = $true
-    if ($MaxWidth -gt 0) { $c.MaximumSize = New-Object Drawing.Size($MaxWidth, 0) }
     $c.Font = $script:FontUi
     $c.Margin = New-Object Windows.Forms.Padding((S 3), (S 3), (S 3), (S 3))
+    if ($MaxWidth -gt 0) {
+        $one = $c.GetPreferredSize([Drawing.Size]::Empty)
+        if ($one.Width -gt $MaxWidth) {
+            # An auto-sized check box cuts a long label off instead of wrapping it, so size it for the wrapped text.
+            $glyph = $one.Width - [Windows.Forms.TextRenderer]::MeasureText($Text, $c.Font, [Drawing.Size]::Empty, [Windows.Forms.TextFormatFlags]::NoPrefix).Width
+            $wrapAt = New-Object Drawing.Size([math]::Max(($MaxWidth - $glyph), (S 60)), 0)
+            $textH = [Windows.Forms.TextRenderer]::MeasureText($Text, $c.Font, $wrapAt, [Windows.Forms.TextFormatFlags]'WordBreak, NoPrefix').Height
+            $c.AutoSize = $false
+            $c.Size = New-Object Drawing.Size($MaxWidth, ($textH + $one.Height - $c.Font.Height))
+            $c.CheckAlign = 'TopLeft'
+            $c.TextAlign = 'TopLeft'
+        } else {
+            $c.MaximumSize = New-Object Drawing.Size($MaxWidth, 0)   # (on a fixed size, a 0 height here would squash it to 0)
+        }
+    }
     return $c
 }
 
@@ -319,6 +333,21 @@ function New-ScrollPage {
 
 # ---------------------------------------------------------------- selection window
 
+# Why an app with "TickIf" got ticked, by the hardware flag it names: the text, and the hardware field listing what was found.
+$script:TickIfReasons = @{ HasLogitechGMouse = @{ Text = 'a Logitech G mouse it supports is plugged in'; Found = 'LogitechGMice' } }
+
+# Ticked at the start and by "Defaults": Default apps, and TickIf apps when that hardware flag is set
+# and their NotWith app isn't installed. Apps that are already installed never are.
+function Test-AppPreTicked {
+    param($App, $Hw, [string[]]$InstalledApps = @())
+    if ($InstalledApps -contains $App.Name) { return $false }
+    if ($App.Default) { return $true }
+    if ($App.TickIf -and $Hw -and [bool]$Hw.($App.TickIf)) {
+        return -not ($App.NotWith -and $InstalledApps -contains $App.NotWith)
+    }
+    return $false
+}
+
 function Show-PostInstallGui {
     param(
         [Parameter(Mandatory)]$Hw,
@@ -328,6 +357,8 @@ function Show-PostInstallGui {
         $DetectedTimeZone,
         [bool]$Online = $true,
         $NvidiaDrivers = @(),   # Get-NvidiaDriveDrivers: the FoxOS drivers on Google Drive
+        [string[]]$InstalledApps = @(),   # Get-InstalledApps: shown as installed and left unticked
+        $RgbInstalled = $null,  # Get-RgbToolsInstalled: step 9 is left unticked when OpenRGB and PawnIO both are
         [string]$SnapshotDir    # testing aid: save a PNG of every tab and close instead of waiting for the user
     )
     $wide = 940   # usable content width in unscaled pixels
@@ -548,7 +579,7 @@ function Show-PostInstallGui {
     $appPage.Padding = New-Object Windows.Forms.Padding((S 8))
     $appTop = New-Flow -Direction 'LeftToRight' -Wrap $true
     $appTop.Dock = 'Top'
-    $appTop.Controls.Add((New-Label -Text 'Guide step 7 - tick the apps you use. They install silently with winget; log into them afterwards. * = opens the download page instead.' -MaxWidth (S 640)))
+    $appTop.Controls.Add((New-Label -Text 'Guide step 7 - tick the apps you use. They install silently with winget; log into them afterwards. * = opens the download page instead. Apps that are already installed are marked and left unticked.' -MaxWidth (S 640)))
     $bDef = New-Button -Text 'Defaults' -Width 90
     $bClr = New-Button -Text 'Clear all' -Width 90
     $appTop.Controls.AddRange(@($bDef, $bClr))
@@ -563,9 +594,19 @@ function Show-PostInstallGui {
     foreach ($grpName in ($Apps | ForEach-Object Category | Select-Object -Unique)) {
         $grp, $in = New-Group -Text $grpName -Width $colW
         foreach ($a in ($Apps | Where-Object Category -eq $grpName)) {
+            $have = $InstalledApps -contains $a.Name
             $label = if ($a.Id) { $a.Name } else { "$($a.Name) *" }
-            $c = New-CheckBox -Text $label -Checked ([bool]$a.Default) -Tag $a -MaxWidth (S ($colW - 30))
+            if ($have) { $label += ' (installed)' }
+            $c = New-CheckBox -Text $label -Checked (Test-AppPreTicked -App $a -Hw $Hw -InstalledApps $InstalledApps) -Tag $a -MaxWidth (S ($colW - 30))
+            if ($have) { $c.ForeColor = Get-UiColor 'Dim' }
             $tipText = if ($a.Id) { "winget: $($a.Id)" } else { "Opens $($a.Url)" }
+            if ($have) { $tipText = "Already installed - leave it unticked. If ticked, winget skips it when it recognises it, otherwise it installs a second copy.`r`n$tipText" }
+            elseif ($a.TickIf -and [bool]$Hw.($a.TickIf)) {
+                $r = $script:TickIfReasons[$a.TickIf]
+                $why = if ($r) { $r.Text } else { "this PC has $($a.TickIf -replace '^Has')" }
+                if ($r -and $r.Found -and @($Hw.($r.Found)).Count) { $why += ' (' + (@($Hw.($r.Found)) -join ', ') + ')' }
+                $tipText = if ($c.Checked) { "Ticked because $why.`r`n$tipText" } else { "Not ticked although ${why}: $($a.NotWith) is installed.`r`n$tipText" }
+            }
             if ($a.Note) { $tipText += "`r`n$($a.Note)" }
             $tip.SetToolTip($c, $tipText)
             $in.Controls.Add($c)
@@ -573,7 +614,7 @@ function Show-PostInstallGui {
         }
         $appFlow.Controls.Add($grp)
     }
-    $bDef.Add_Click({ foreach ($c in $appChecks) { $c.Checked = [bool]$c.Tag.Default } })
+    $bDef.Add_Click({ foreach ($c in $appChecks) { $c.Checked = Test-AppPreTicked -App $c.Tag -Hw $Hw -InstalledApps $InstalledApps } })
     $bClr.Add_Click({ foreach ($c in $appChecks) { $c.Checked = $false } })
     $appPage.Controls.Add($appFlow)
     $appPage.Controls.Add($appTop)
@@ -604,7 +645,22 @@ function Show-PostInstallGui {
     $sysFlow.Controls.Add($grpTz)
 
     $grpRgb, $inRgb = New-Group -Text 'RGB (guide step 9)' -Width ($wide - 20)
-    $cbRgb = New-CheckBox -Text 'Install OpenRGB (latest release from openrgb.org) and PawnIO' -Checked $true
+    $rgbBoth = [bool]($RgbInstalled -and $RgbInstalled.OpenRgb -and $RgbInstalled.PawnIo)
+    $rgbText = 'Install OpenRGB (latest release from openrgb.org) and PawnIO'
+    $rgbTip = ''
+    if ($rgbBoth) {
+        $rgbText += ' (both installed)'
+        $rgbTip = 'OpenRGB and PawnIO are already installed, so this is left unticked. If ticked, both are skipped anyway.'
+    } elseif ($RgbInstalled -and $RgbInstalled.OpenRgb) {
+        $rgbText += ' (OpenRGB installed)'
+        $rgbTip = 'OpenRGB is already installed and is skipped - only PawnIO gets installed.'
+    } elseif ($RgbInstalled -and $RgbInstalled.PawnIo) {
+        $rgbText += ' (PawnIO installed)'
+        $rgbTip = 'PawnIO is already installed and is skipped - only OpenRGB gets installed.'
+    }
+    $cbRgb = New-CheckBox -Text $rgbText -Checked (-not $rgbBoth)
+    if ($rgbBoth) { $cbRgb.ForeColor = Get-UiColor 'Dim' }
+    if ($rgbTip) { $tip.SetToolTip($cbRgb, $rgbTip) }
     $inRgb.Controls.Add($cbRgb)
     $sysFlow.Controls.Add($grpRgb)
 

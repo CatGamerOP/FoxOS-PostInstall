@@ -7,9 +7,11 @@ $script:DriversLibDir = $PSScriptRoot
 $script:DriverCategoryOrder = @('Chipset', 'ME', 'SerialIO', 'HID', 'LAN', 'WLAN', 'Bluetooth', 'Audio', 'USB', 'Storage', 'Graphics', 'Utility', 'Other')
 
 # Silent switches for installers we know. First match wins, so specific installers come before wrappers.
+# Program: its name in Programs and Features. When the installer returns an unknown exit code, the
+# installed version there decides (AMD Chipset Software's /S returned 2 after installing every driver).
 $script:KnownInstallers = @(
-    @{ Pattern = '^amd_chipset_software.*\.exe$';      Args = '/S' }
-    @{ Pattern = '^SetupChipset\.exe$';                Args = '-s -norestart' }
+    @{ Pattern = '^amd_chipset_software.*\.exe$';      Args = '/S';             Program = '^AMD Chipset Software$' }
+    @{ Pattern = '^SetupChipset\.exe$';                Args = '-s -norestart';  Program = '^Intel\(R\) Chipset Device Software$' }
     @{ Pattern = '^SetupME\.exe$';                     Args = '-s' }            # no -norestart switch in this installer
     @{ Pattern = '^Setup_?SerialIO.*\.exe$';           Args = '-s' }
     @{ Pattern = '^WiFi-[\d.]+-Driver64.*\.exe$';      Args = '-q' }
@@ -89,6 +91,7 @@ function New-DriverItem {
         Devices     = @()
         HardwareIds = @()   # set when the source already says which hardware IDs the driver is for
         Installed   = ''
+        Targets     = @()   # devices it is offered for (PnpId, Name, Version and State before, Switch), checked after installing
     }
 }
 
@@ -97,12 +100,24 @@ function New-DriverItem {
 function Get-AmdChipsetDriver {
     $page = 'https://www.amd.com/en/support/downloads/drivers.html/chipsets/am5/b650.html'
     $html = Get-WebText -Url $page
-    $hits = [regex]::Matches($html, 'https://drivers\.amd\.com/drivers/amd_chipset_software_([\d.]+)\.exe') |
-        Sort-Object { ConvertTo-SortableVersion $_.Groups[1].Value } -Descending
+    $rx = 'https://drivers\.amd\.com/drivers/amd_chipset_software_([\d.]+)\.exe'
+    # The page has one section per Windows version (today both link the same file). Take the link from
+    # this PC's section; any chipset link on the page if the layout changes.
+    $os = if ([Environment]::OSVersion.Version.Build -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+    $hits = @()
+    $i = $html.IndexOf("$os - 64-Bit Edition")
+    if ($i -ge 0) {
+        $next = [regex]::Match($html.Substring($i + 1), 'Windows \d+ - 64-Bit Edition')
+        $part = if ($next.Success) { $html.Substring($i, $next.Index + 1) } else { $html.Substring($i) }
+        $hits = @([regex]::Matches($part, $rx))
+    }
+    if (-not $hits) { $os = ''; $hits = @([regex]::Matches($html, $rx)) }
+    $hits = @($hits | Sort-Object { ConvertTo-SortableVersion $_.Groups[1].Value } -Descending)
     if (-not $hits) { throw 'No chipset download link found on amd.com' }
     $ver = $hits[0].Groups[1].Value
+    $for = if ($os) { " for $os" } else { '' }
     # drivers.amd.com only serves files to requests that come from amd.com.
-    New-DriverItem -Title "AMD Chipset Software $ver (latest from amd.com)" -Version $ver -Url $hits[0].Value `
+    New-DriverItem -Title "AMD Chipset Software $ver (latest$for from amd.com)" -Version $ver -Url $hits[0].Value `
         -Source 'amd.com' -Headers @{ Referer = 'https://www.amd.com/' } -Category 'Chipset'
 }
 
@@ -515,9 +530,9 @@ function Get-PackageHardwareIds {
 #   every Realtek network driver Microsoft distributes, searchable by hardware ID, as small INF-only .cab files.
 # Realtek version numbers: NetAdapterCx 11.031.20 on the site = driver 1126.31.20.x for an RTL8126 (11 + the chip's
 # last two digits); NDIS 10.80.20 = 10.80.20.x. The third number is the build: 20 = "Not Support Power Saving",
-# 50 = with power saving. The fourth is the build date (1126.31.20.603 = June 3) and the site doesn't show it, so
-# when the first three numbers match, the site's update date is compared with the installed driver's date.
-$script:RealtekRebuildDays = 30   # site update this many days newer than the installed driver = a newer build
+# 50 = with power saving. The fourth is the build date (1126.31.20.603 = June 3). The site doesn't show it, and
+# its update date is the package's, not the driver's: the 11.031.20 package dated 2026/10/05 holds the June 3
+# build (x.031.20.0603) for every chip. So only the first three numbers are compared.
 
 $script:RealtekLanListUrl = 'https://www.realtek.com/Download/List?cate_id=584'
 
@@ -724,14 +739,7 @@ function Get-DriverOffer {
             if (-not $Cand.Exact -or -not $Cand.Ver -or -not $d.DriverVersion) { return $null }
             # realtek.com's NetAdapterCx "Not Support Power Saving" driver replaces an NDIS driver or a power-saving build.
             if ($Cand.Item.Source -eq 'realtek.com' -and ((Get-RealtekDriverLine $d.DriverVersion) -ne 'NetAdapterCx' -or (Get-RealtekVariant $d.DriverVersion) -eq '50')) {
-                return @{ Tick = $true; Text = "switch $($d.DriverVersion) -> $($Cand.Ver) (NetAdapterCx, Not Support Power Saving)" }
-            }
-            # Same Realtek version on the site (it shows only three numbers): a newer build when the site's
-            # update is well after the installed driver's date.
-            if ($Cand.Item.Source -eq 'realtek.com' -and $Cand.Item.Date -and $d.DriverDate -and
-                ((@($d.DriverVersion -split '\.')[0..2]) -join '.') -eq $Cand.Ver -and
-                $Cand.Item.Date -gt ([datetime]$d.DriverDate).AddDays($script:RealtekRebuildDays)) {
-                return @{ Tick = $true; Text = ('newer build: {0} from {1:yyyy-MM-dd} -> {2} from {3:yyyy-MM-dd} on realtek.com' -f $d.DriverVersion, $d.DriverDate, $Cand.Ver, $Cand.Item.Date) }
+                return @{ Tick = $true; Switch = $true; Text = "switch $($d.DriverVersion) -> $($Cand.Ver) (NetAdapterCx, Not Support Power Saving)" }
             }
             if (-not (Test-SameDriverLine $Cand.Ver $d.DriverVersion)) { return $null }
             if ((Compare-DriverVersion $Cand.Ver $d.DriverVersion) -le 0) { return $null }
@@ -868,6 +876,7 @@ function Select-MatchingDrivers {
             $me = $meDevs[0]
             $mePick.Match = 'ME controller'
             $mePick.Devices = @($meDevs | ForEach-Object Name)
+            $mePick.Targets = @([pscustomobject]@{ PnpId = $me.PnpId; Name = $me.Name; Version = $me.DriverVersion; State = $me.State; Switch = $false })
             $mePick.Installed = Get-InstalledText $me
             $offer = Get-DriverOffer ([pscustomobject]@{ Item = $mePick; Device = $me; Exact = $true; Ver = $mePick.Version })
             if ($offer) {
@@ -965,7 +974,7 @@ function Select-MatchingDrivers {
         $hits = $byItem[$it.Id].ToArray()   # @() on a List kept in a hashtable throws in PowerShell 5.1
         $offers = @(foreach ($h in $hits) {
                 $o = Get-DriverOffer $h
-                if ($o) { [pscustomobject]@{ Hit = $h; Tick = $o.Tick; Text = $o.Text } }
+                if ($o) { [pscustomobject]@{ Hit = $h; Tick = $o.Tick; Text = $o.Text; Switch = [bool]$o.Switch } }
             })
         if (-not $offers) {
             $d = ($hits | Sort-Object @{ e = { $stateOrder[$_.Device.State] } } | Select-Object -First 1).Device
@@ -977,6 +986,7 @@ function Select-MatchingDrivers {
             @{ e = { if ($_.Hit.Device.PnpId -match '^(PCI|USB|HDAUDIO|ACPI)\\') { 0 } else { 1 } } })
         $main = $offers[0]
         $it.Devices = @($offers | ForEach-Object { $_.Hit.Device.Name } | Select-Object -Unique)
+        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Switch = $_.Switch } })
         $more = if ($it.Devices.Count -gt 1) { " (+$($it.Devices.Count - 1) more)" } else { '' }
         $it.Reason = "$($main.Hit.Device.Name)$more - $($main.Text)"
         $it.Installed = Get-InstalledText $main.Hit.Device
@@ -1023,6 +1033,62 @@ function Expand-DriverArchive {
     return $dest
 }
 
+# Self-extracting installers (realtek.com's Install_PCIE_Win11_*.exe is a 7-Zip archive around Setup.exe and
+# the WIN11\64 .inf files) are unpacked without running them: Windows' own tar.exe (bsdtar reads 7z on
+# Windows 11), else 7-Zip if installed. Returns the folder when it holds .inf files, otherwise $null.
+function Expand-SelfExtractingExe {
+    param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Destination)
+    $tools = New-Object System.Collections.Generic.List[object]
+    $tar = Join-Path $env:windir 'System32\tar.exe'
+    if (Test-Path -LiteralPath $tar) { $tools.Add(@($tar, ('-xf "{0}" -C "{1}"' -f $Exe, $Destination))) }
+    foreach ($z in @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe")) {
+        if (Test-Path -LiteralPath $z) { $tools.Add(@($z, ('x -y "-o{1}" "{0}"' -f $Exe, $Destination))); break }
+    }
+    foreach ($t in $tools) {
+        if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue }
+        New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+        $code = Invoke-Program -FilePath $t[0] -Arguments $t[1] -Hidden -TimeoutMinutes 5
+        if ($code -eq 0 -and (Get-ChildItem -LiteralPath $Destination -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue)) {
+            Write-Log "Unpacked $([IO.Path]::GetFileName($Exe)) with $([IO.Path]::GetFileName($t[0]))"
+            return $Destination
+        }
+    }
+    if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue }
+    return $null
+}
+
+# The folders whose .inf files are for this PC: not the Windows PE / WDS copies, not another processor's
+# (32-bit, ARM64) when this one's or unmarked ones are there, and only this Windows version's folder when the
+# package has one per version (realtek.com: WIN11\64, not WIN11\WinPE). Returns full folder paths.
+function Select-DriverInfFolders {
+    param([Parameter(Mandatory)][string]$Root)
+    $infs = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'autorun.inf' })
+    $rel = { param($f) '\' + $f.DirectoryName.Substring($Root.TrimEnd('\').Length).Trim('\') + '\' }
+    $keep = @($infs | Where-Object { (& $rel $_) -notmatch '(?i)\\(WinPE|WDS)[^\\]*\\|\\PE\\' })
+    # Processor in the folder names (x86, Win10_32, Win10X86, 32bit / ARM64 / x64, amd64, Win64...), deepest wins.
+    $mine = if ("$env:PROCESSOR_ARCHITEW6432$env:PROCESSOR_ARCHITECTURE" -match 'ARM64') { 'arm' } else { '64' }
+    $arch = { param($f)
+        $t = ''
+        foreach ($seg in ((& $rel $f).Trim('\') -split '\\')) {
+            if ($seg -match '(?i)arm64|aarch64|(^|[^a-z])arm($|[^a-z])') { $t = 'arm' }
+            elseif ($seg -match '(?i)x86|i386|32[ _-]?bit|(^|[^\d])32($|[^\d])') { $t = '32' }
+            elseif ($seg -match '(?i)x64|amd64|64[ _-]?bit|(^|[^\d])64($|[^\d])') { $t = '64' }
+        }
+        $t }
+    $ours = @($keep | Where-Object { $a = & $arch $_; -not $a -or $a -eq $mine })
+    if ($ours) { $keep = $ours }
+    # Folders named for a Windows version (WIN11, Win10_64, Win11X64, Windows 8.1...; not Win32 / Win64), deepest
+    # wins: when this version has one, drop the other versions' and keep folders without a version in their name.
+    $os = if ([Environment]::OSVersion.Version.Build -ge 22000) { '11' } else { '10' }
+    $label = { param($f)
+        $m = @([regex]::Matches((& $rel $f), '(?i)\\(?:Win|Windows)[ _-]?(7|8\.1|8|1\d)(?![\d.])'))
+        if ($m.Count) { $m[$m.Count - 1].Groups[1].Value } else { '' } }
+    if (@($keep | Where-Object { (& $label $_) -eq $os }).Count) {
+        $keep = @($keep | Where-Object { $l = & $label $_; -not $l -or $l -eq $os })
+    }
+    return @($keep | ForEach-Object { $_.DirectoryName } | Select-Object -Unique)
+}
+
 function Find-KnownInstaller {
     param([Parameter(Mandatory)][string]$Folder)
     $exes = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Include *.exe -ErrorAction SilentlyContinue)
@@ -1039,15 +1105,26 @@ function Get-KnownInstallerArgs {
     return $null
 }
 
-function Install-InfFolder {
-    param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Name)
-    $code = Invoke-Program -FilePath "$env:windir\System32\pnputil.exe" -Arguments ('/add-driver "{0}\*.inf" /subdirs /install' -f $Folder) -Hidden -TimeoutMinutes 15
-    switch ($code) {
-        0       { Add-Result -Task $Name -Status OK -Detail 'installed with pnputil' }
-        3010    { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'installed, reboot required' }
-        259     { Add-Result -Task $Name -Status OK -Detail 'added to driver store (no device needed an update)' }
-        default { Add-Result -Task $Name -Status Failed -Detail "pnputil exit code $code" }
-    }
+function Get-KnownInstallerProgram {
+    param([string]$FileName)
+    foreach ($k in $script:KnownInstallers) { if ($FileName -match $k.Pattern) { return $k.Program } }
+    return $null
+}
+
+# pnputil /add-driver /install for the .inf files of each folder (Select-DriverInfFolders), one result.
+function Install-InfFolders {
+    param([Parameter(Mandatory)][string[]]$Folders, [Parameter(Mandatory)][string]$Name)
+    $codes = @(foreach ($f in $Folders) {
+            Invoke-Program -FilePath "$env:windir\System32\pnputil.exe" -Arguments ('/add-driver "{0}\*.inf" /install' -f $f) -Hidden -TimeoutMinutes 15
+        })
+    # $null = pnputil still running after the timeout.
+    $bad = @($codes | Where-Object { $null -eq $_ -or $_ -notin 0, 3010, 259 })
+    $what = if (-not $bad.Count) { '' } elseif ($null -eq $bad[0]) { 'pnputil still running after 15 min' } else { "pnputil exit code $($bad[0])" }
+    $note = if ($bad.Count -and $bad.Count -lt $codes.Count) { "; $what for $($bad.Count) of $($codes.Count) folders" } else { '' }
+    if ($bad.Count -eq $codes.Count) { Add-Result -Task $Name -Status Failed -Detail $what }
+    elseif ($codes -contains 3010) { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail "installed, reboot required$note" }
+    elseif ($codes -contains 0) { Add-Result -Task $Name -Status OK -Detail "installed with pnputil$note" }
+    else { Add-Result -Task $Name -Status OK -Detail "added to driver store (no device needed an update)$note" }
 }
 
 function Complete-InstallerResult {
@@ -1060,8 +1137,16 @@ function Complete-InstallerResult {
     }
 }
 
-# Decides how a downloaded driver package gets installed. Extracts zips; runs nothing.
-# Returns Kind = Exe | Msi | Inf | Interactive | None, plus Path/Args (Exe, Msi, Interactive) or Folder (Inf).
+function New-InfPlan {
+    param([string]$Root, [string[]]$Folders)
+    $n = @($Folders | ForEach-Object { Get-ChildItem -LiteralPath $_ -File -Filter *.inf -ErrorAction SilentlyContinue }).Count
+    $where = ($Folders | ForEach-Object { $r = $_.Substring($Root.TrimEnd('\').Length).Trim('\'); if ($r) { $r } else { '.' } }) -join ', '
+    return [pscustomobject]@{ Kind = 'Inf'; Path = ''; Args = "$n .inf file(s) in $where"; Folder = $Root; Folders = $Folders }
+}
+
+# Decides how a downloaded driver package gets installed. Extracts zips and, for network / audio / ... drivers,
+# self-extracting installers (with tar.exe or 7-Zip); runs no installer.
+# Returns Kind = Exe | Msi | Inf | Interactive | None, plus Path/Args (Exe, Msi, Interactive) or Folders (Inf).
 function Get-DriverInstallPlan {
     param([Parameter(Mandatory)][string]$File, [string]$Category, [switch]$Silent)
     $ext = [IO.Path]::GetExtension($File).ToLowerInvariant()
@@ -1069,6 +1154,15 @@ function Get-DriverInstallPlan {
         '.exe' {
             $a = Get-KnownInstallerArgs -FileName ([IO.Path]::GetFileName($File))
             if ($a) { return [pscustomobject]@{ Kind = 'Exe'; Path = $File; Args = $(if ($Silent) { $a } else { '' }); Folder = '' } }
+            # Network, audio... drivers: the .inf files inside a self-extracting installer, without its setup program.
+            if ($script:PreferInfCategories -contains $Category) {
+                $name = [IO.Path]::GetFileNameWithoutExtension($File) -replace '[^\w.\-]', '_'
+                $dir = Expand-SelfExtractingExe -Exe $File -Destination (Join-Path $script:WorkRoot "Extract\$name")
+                if ($dir) {
+                    $folders = @(Select-DriverInfFolders -Root $dir)
+                    if ($folders) { return (New-InfPlan -Root $dir -Folders $folders) }
+                }
+            }
             return [pscustomobject]@{ Kind = 'Interactive'; Path = $File; Args = ''; Folder = '' }
         }
         '.msi' { return [pscustomobject]@{ Kind = 'Msi'; Path = $File; Args = $(if ($Silent) { '/qn /norestart' } else { '/norestart' }); Folder = '' } }
@@ -1079,10 +1173,18 @@ function Get-DriverInstallPlan {
 
     $dir = Expand-DriverArchive -Zip $File
     $known = Find-KnownInstaller -Folder $dir
-    $infs = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'autorun.inf' })
+    $folders = @(Select-DriverInfFolders -Root $dir)
+    # A zip with only a self-extracting installer inside (realtek.com): unpack that too.
+    if (-not $folders -and -not $known -and $script:PreferInfCategories -contains $Category) {
+        $exes = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.exe -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 3)
+        foreach ($e in $exes) {
+            $sub = Expand-SelfExtractingExe -Exe $e.FullName -Destination (Join-Path $e.DirectoryName ($e.BaseName + '_unpacked'))
+            if ($sub) { $folders = @(Select-DriverInfFolders -Root $sub); if ($folders) { $dir = $sub; break } }
+        }
+    }
 
-    if ($infs -and ($script:PreferInfCategories -contains $Category -or -not $known)) {
-        return [pscustomobject]@{ Kind = 'Inf'; Path = ''; Args = "$($infs.Count) .inf file(s)"; Folder = $dir }
+    if ($folders -and ($script:PreferInfCategories -contains $Category -or -not $known)) {
+        return (New-InfPlan -Root $dir -Folders $folders)
     }
     if ($known) {
         return [pscustomobject]@{ Kind = 'Exe'; Path = $known.Path; Args = $(if ($Silent) { $known.Args } else { '' }); Folder = $dir }
@@ -1131,6 +1233,49 @@ function Wait-UserDownload {
     return $null
 }
 
+# Driver version a device uses right now ('' if it has none).
+function Get-DeviceDriverVersion {
+    param([string]$PnpId)
+    try { return [string](Get-PnpDeviceProperty -InstanceId $PnpId -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction Stop).Data } catch { return '' }
+}
+
+# After an installer reported success: did the devices the driver was offered for get it? Windows keeps the
+# current driver when the package's is not newer - realtek.com's 11.031.20 package installed fine but held
+# the 1126.31.20.603 the network card already used. Returns @{ Status; Detail; Manual } for the result
+# (Manual: steps for the checklist when Windows refused a driver the user asked for).
+function Get-DriverInstallCheck {
+    param([Parameter(Mandatory)]$Item, [switch]$RebootPending)
+    Start-Sleep -Seconds 2
+    $changed = @(); $kept = @()
+    foreach ($t in @($Item.Targets)) {
+        $now = Get-DeviceDriverVersion $t.PnpId
+        $row = [pscustomobject]@{ Name = $t.Name; Before = $t.Version; Now = $now; State = $t.State; Switch = [bool]$t.Switch }
+        if ($now -and $now -ne $t.Version) { $changed += $row } else { $kept += $row }
+    }
+    $more = { param($list) if ($list.Count -gt 1) { " (+$($list.Count - 1) more)" } else { '' } }
+    if ($changed) {
+        $c = $changed[0]
+        $from = if ($c.Before) { $c.Before } else { 'no driver' }
+        return @{ Status = 'OK'; Detail = ('{0}: {1} -> {2}{3}' -f $c.Name, $from, $c.Now, (& $more $changed)) }
+    }
+    $k = $kept[0]
+    $now = if ($k.Now) { $k.Now } else { 'no driver' }
+    if ($RebootPending) { return @{ Status = 'OK'; Detail = "reboot required - $($k.Name) shows $now until then" } }
+    # An update whose package held nothing newer: fine. A switch (other driver line or build) or a device on
+    # Windows' generic driver / no driver that kept it: the change the user asked for did not happen.
+    if ($k.State -eq 'Vendor' -and -not $k.Switch -and $k.Now -and $Item.Version -and
+        (Test-SameDriverLine $Item.Version $k.Now) -and (Compare-DriverVersion $Item.Version $k.Now) -le 0) {
+        return @{ Status = 'Skipped'; Detail = "nothing newer in the package - $($k.Name) keeps $now$(& $more $kept)" }
+    }
+    $why = if ($k.Switch) { 'Windows ranks the installed build higher' } elseif (-not $k.Now) { "Windows didn't install it" } else { 'Windows kept its driver' }
+    $kept1 = if ($k.Now) { "Windows kept $($k.Now) on $($k.Name)." } else { "Windows didn't install the driver on $($k.Name)." }
+    $manual = ("{0} To use the driver you picked ({2}):`n" +
+        "1. Open Device Manager and double-click {1}.`n" +
+        "2. Driver tab > Update Driver > Browse my computer for drivers > Let me pick from a list of available drivers.`n" +
+        "3. Pick the {2} entry (untick 'Show compatible hardware' if it isn't listed) and click Next.") -f $kept1, $k.Name, $Item.Version
+    return @{ Status = 'Failed'; Detail = "the installer finished, but $($k.Name) still has $now$(& $more $kept) - $why"; Manual = $manual }
+}
+
 function Install-DriverItem {
     param([Parameter(Mandatory)]$Item, [switch]$Silent)
     $name = "Driver: $($Item.Title)"
@@ -1164,12 +1309,25 @@ function Install-DriverItem {
         }
 
         $plan = Get-DriverInstallPlan -File $file -Category $Item.Category -Silent:$Silent
+        $resultsBefore = $script:Results.Count
         switch ($plan.Kind) {
             'Inf' {
-                Install-InfFolder -Folder $plan.Folder -Name $name
+                Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
+                Install-InfFolders -Folders $plan.Folders -Name $name
             }
             'Exe' {
-                Complete-InstallerResult -Name $name -Code (Invoke-Program -FilePath $plan.Path -Arguments $plan.Args -TimeoutMinutes 20) -Interactive:(-not $plan.Args)
+                $code = Invoke-Program -FilePath $plan.Path -Arguments $plan.Args -TimeoutMinutes 20
+                # An unknown exit code is not always a failure: if Programs and Features now shows this
+                # version (or newer), the install worked.
+                $prog = Get-KnownInstallerProgram -FileName ([IO.Path]::GetFileName($plan.Path))
+                $now = ''
+                if ($null -ne $code -and $code -notin 0, 3010, 1641 -and $prog -and $Item.Version) { $now = Get-InstalledProgramVersion -NamePattern $prog }
+                if ($now -and (ConvertTo-SortableVersion $now) -ge (ConvertTo-SortableVersion $Item.Version)) {
+                    Write-Log "The installer returned exit code $code, but version $now is installed now - counted as done." 'Info'
+                    Add-Result -Task $name -Status OK -Detail "version $now installed (installer exit code $code)"
+                } else {
+                    Complete-InstallerResult -Name $name -Code $code -Interactive:(-not $plan.Args)
+                }
             }
             'Msi' {
                 Complete-InstallerResult -Name $name -Code (Invoke-Program -FilePath "$env:windir\System32\msiexec.exe" -Arguments ('/i "{0}" {1}' -f $plan.Path, $plan.Args) -TimeoutMinutes 20)
@@ -1181,6 +1339,14 @@ function Install-DriverItem {
             default {
                 Add-Result -Task $name -Status Failed -Detail $plan.Args
             }
+        }
+        $last = $script:Results.Count - 1
+        if (-not $script:IsDryRun -and $last -ge $resultsBefore -and $script:Results[$last].Status -eq 'OK' -and @($Item.Targets).Count) {
+            Write-Log 'Checking which driver the device uses now...'
+            $check = Get-DriverInstallCheck -Item $Item -RebootPending:($script:Results[$last].Detail -match 'reboot')
+            $script:Results.RemoveAt($last)
+            Add-Result -Task $name -Status $check.Status -Detail $check.Detail
+            if ($check.Manual) { Add-ManualStep -Title "Pick the driver by hand: $($Item.Title)" -Url 'devmgmt.msc' -Details $check.Manual }
         }
     } catch {
         Add-Result -Task $name -Status Failed -Detail $_.Exception.Message

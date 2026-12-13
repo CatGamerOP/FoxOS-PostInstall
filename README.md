@@ -11,13 +11,15 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
 
 - finds your motherboard and installs its chipset driver, plus missing or outdated drivers (Intel ME, Serial IO, LAN,
   Wi-Fi, Bluetooth...) that are made for a device in your PC and newer than what is installed. Realtek 2.5G/5G/10G
-  Ethernet gets Realtek's NetAdapterCx "Not Support Power Saving" driver from realtek.com, including newer builds
-  that keep the same version number (you click through its captcha, the script installs the file)
+  Ethernet gets Realtek's NetAdapterCx "Not Support Power Saving" driver from realtek.com (you click through its
+  captcha; the script unpacks the download and installs the WIN11\64 .inf files, without Realtek's setup program)
 - installs a browser, the FoxOS stripped NVIDIA driver (downloaded from the FoxOS Google Drive folder), NVIDIA Control
   Panel and the FoxOS Main driver profile
 - sets the time zone
-- installs the apps you tick (Steam, Discord, Spotify, Epic Games, MSI Afterburner beta...) with winget
-- installs OpenRGB and PawnIO
+- installs the apps you tick (Steam, Discord, Spotify, Epic Games, MSI Afterburner beta...) with winget; apps that are
+  already installed are marked and left unticked. For Logitech G mice there's Onboard Memory Manager (ticked when
+  a supported G mouse is plugged in) as a lighter alternative to G HUB
+- installs OpenRGB and PawnIO (skipped when they're already installed)
 - runs the browser, Discord and Spotify tweaks, applies the guide's MSI Afterburner settings and disables the
   ExitLag service
 - updates the Microsoft Store apps and turns off content indexing on C:
