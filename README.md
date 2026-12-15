@@ -18,14 +18,15 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
 - sets the time zone
 - installs the apps you tick (Steam, Discord, Spotify, Epic Games, MSI Afterburner beta...) with winget; apps that are
   already installed are marked and left unticked. For Logitech G mice there's Onboard Memory Manager (ticked when
-  a supported G mouse is plugged in) as a lighter alternative to G HUB
+  a supported G mouse is plugged in) as a lighter alternative to G HUB, and Samsung Magician is ticked when the PC
+  has a Samsung SSD
 - installs OpenRGB and PawnIO (skipped when they're already installed)
 - runs the browser, Discord and Spotify tweaks, applies the guide's MSI Afterburner settings and disables the
   ExitLag service
 - updates the Microsoft Store apps and turns off content indexing on C:
 - ends with a checklist of what still needs you (logins, settings to change by hand, anything that failed). Each
-  settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers (SDIO,
-  monitor, Realtek audio), Microsoft Store and Notepad, Discord, Spotify, Steam, Epic Games, OBS, ExitLag, Chrome,
+  settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers
+  (motherboard, monitor, Realtek audio), Microsoft Store and Notepad, Discord, Spotify, Steam, Epic Games, OBS, ExitLag, Chrome,
   Brave and Firefox
 
 No Discord customer role is needed: everything from the customer channels is in the script. The window is black by default.

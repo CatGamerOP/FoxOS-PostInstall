@@ -62,5 +62,6 @@
   { "Category": "Monitoring & Tuning", "Name": "GPU-Z", "Id": "TechPowerUp.GPU-Z", "Match": "^(TechPowerUp )?GPU-Z" },
   { "Category": "Monitoring & Tuning", "Name": "CrystalDiskInfo", "Id": "CrystalDewWorld.CrystalDiskInfo" },
   { "Category": "Monitoring & Tuning", "Name": "CrystalDiskMark", "Id": "CrystalDewWorld.CrystalDiskMark" },
+  { "Category": "Monitoring & Tuning", "Name": "Samsung Magician (Samsung SSDs)", "Id": "XPDDT99J9GKB5C", "Source": "msstore", "TickIf": "HasSamsungSsd", "Url": "https://www.guru3d.com/download/download-samsung-magician-4-5/", "Note": "Samsung's SSD tool: firmware updates, drive health and benchmarks. Installed from Samsung's listing in the Microsoft Store." },
   { "Category": "Monitoring & Tuning", "Name": "Display Driver Uninstaller", "Id": "Wagnardsoft.DisplayDriverUninstaller" }
 ]

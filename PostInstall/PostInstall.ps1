@@ -215,7 +215,8 @@ if ($sel.ShowChecklist) {
         }
         # Steps the post-install already did.
         if ($g.SkipIfDone -and ($script:Results | Where-Object { $_.Status -eq 'OK' -and $_.Task -like "$($g.SkipIfDone)*" })) { continue }
-        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $($g.Title)"; Url = $g.Url; Note = ''; Details = (@($g.Details) -join "`n") })
+        $url = if ($g.Url -eq '{BoardSupportUrl}') { $catalog.Status.SupportUrl } else { $g.Url }   # this board's support page, when known
+        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $($g.Title)"; Url = $url; Note = ''; Details = (@($g.Details) -join "`n") })
     }
     foreach ($m in $script:Manual) { $checklist.Add($m) }
 }

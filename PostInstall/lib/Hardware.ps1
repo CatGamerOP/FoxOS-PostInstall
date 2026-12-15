@@ -201,6 +201,15 @@ function Get-HardwareInfo {
                 $script:LogitechGMice[$Matches[1]]
             } } | Select-Object -Unique)
 
+    # Samsung SSDs that Samsung Magician supports: retail drives call themselves "Samsung SSD 990 PRO 2TB" (SATA and NVMe;
+    # "NVMe Samsung SSD 970 SCSI Disk Device" with Samsung's own NVMe driver) or "Samsung PSSD T7" / "Samsung Portable
+    # SSD T5" (USB). OEM drives in laptops and prebuilts ("SAMSUNG MZVL2512...", "SAMSUNG SSD PM851...") aren't
+    # supported by Magician, so they don't count.
+    $samsungSsds = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue |
+        Where-Object { [string]$_.Model -match '^\s*(?:NVMe\s+)?Samsung\s+(?:SSD|PSSD|Portable\s+SSD)\b(?!\s+[PSC]M\d)' } |
+        ForEach-Object { ([string]$_.Model -replace '^\s*NVMe\s+', '' -replace '\s+(SCSI\s+Disk|USB(\s+Disk)?)\s+Device$', '').Trim() } |
+        Select-Object -Unique)
+
     # Intel ME driver present?
     $meiOk = [bool]($pnp | Where-Object { $_.Name -match 'Management Engine Interface|Intel\(R\) MEI' -and $_.ConfigManagerErrorCode -eq 0 })
 
@@ -235,6 +244,8 @@ function Get-HardwareInfo {
         MeiInstalled      = $meiOk
         LogitechGMice     = $logiMice
         HasLogitechGMouse = $logiMice.Count -gt 0
+        SamsungSsds       = $samsungSsds
+        HasSamsungSsd     = $samsungSsds.Count -gt 0
     }
 }
 
@@ -245,6 +256,7 @@ function Write-HardwareSummary {
     foreach ($g in $Hw.Gpus) { Write-Log ("GPU         : {0}  [{1}]" -f $g.Name, $(if ($g.HasVendorDriver) { "driver $($g.DriverVersion)" } else { 'no vendor driver' })) }
     foreach ($n in $Hw.NetDevices) { Write-Log ("{0,-12}: {1} ({2}, driver by {3})" -f $n.Category, $n.Name, $n.Vendor, $(if ($n.DriverProvider) { $n.DriverProvider } else { 'none' })) }
     Write-Log "Windows     : $($Hw.OsCaption) build $($Hw.OsBuild), RAM $($Hw.RamGB) GB"
+    if ($Hw.HasSamsungSsd) { Write-Log ("Samsung SSD : {0}" -f ($Hw.SamsungSsds -join ', ')) }
     if ($Hw.HasLogitechGMouse) { Write-Log ("Mouse       : Logitech {0}" -f ($Hw.LogitechGMice -join ', ')) }
     if ($Hw.MissingDevices.Count) {
         Write-Log "$($Hw.MissingDevices.Count) device(s) without a working driver:" 'Warn'

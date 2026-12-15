@@ -68,6 +68,10 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
    the two shouldn't run at the same time. It's a portable app, so it's installed for all users in
    `C:\Program Files\WinGet\Packages` and gets a Start menu shortcut, which a later run removes again if the app
    was uninstalled.
+   Samsung Magician (firmware updates, drive health and benchmarks for Samsung SSDs) is ticked when the PC has a
+   Samsung SSD that Magician supports: a retail drive ("Samsung SSD 990 PRO...") or a T-series portable SSD; OEM
+   Samsung drives in laptops and prebuilts ("SAMSUNG MZVL...", "SAMSUNG SSD PM851...") don't count. It's installed silently from Samsung's
+   listing in the Microsoft Store; if that fails, the guru3d download page opens at the end.
    Browser tweaks and the Discord / Spotify debloat scripts are ticked by default (skipped if the app isn't installed).
    Also on the System & Tweaks tab, ticked by default:
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
@@ -108,12 +112,13 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
   `Match` (a regex for that name) when it's listed differently, `MinVersion` when older versions don't count, `Appx`
   for the Store version, or `Detect` (paths). The name only counts alone or followed by a version or bracket, so
   "Medal of Honor" isn't Medal and "Discord Canary" isn't Discord.
-  `TickIf` pre-ticks an app when that hardware flag is set (`HasLogitechGMouse`), unless the app named in `NotWith` is
-  installed. `Scope` (`machine` / `user`) is passed to winget, and `Portable` adds a Start menu shortcut for a portable
-  package (winget doesn't make one).
+  `TickIf` pre-ticks an app when that hardware flag is set (`HasLogitechGMouse`, `HasSamsungSsd`), unless the app
+  named in `NotWith` is installed. `Scope` (`machine` / `user`) is passed to winget, `Source` picks the winget source
+  (`msstore` for a Microsoft Store listing), and `Portable` adds a Start menu shortcut for a portable package (winget
+  doesn't make one).
 - `config\settings.json` - window theme, credits and links, browsers (local installer filter, silent args, winget
   fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths), MSI Afterburner settings, OpenRGB/PawnIO,
-  Discord/Spotify debloat scripts, and the `Guide` checklist. Each checklist step has Step, Title, Url (the Open button)
-  and Details (lines shown by the How button). `"Only": "nvidia"` limits one to NVIDIA PCs; `Apps`, `Detect` and
-  `Browser` show it only when that app or browser was picked or is installed; `SkipIfDone` hides it when the script
-  already did that task.
+  Discord/Spotify debloat scripts, and the `Guide` checklist. Each checklist step has Step, Title, Url (the Open button;
+  `{BoardSupportUrl}` = this motherboard's support page) and Details (lines shown by the How button).
+  `"Only": "nvidia"` limits one to NVIDIA PCs; `Apps`, `Detect` and `Browser` show it only when that app or browser
+  was picked or is installed; `SkipIfDone` hides it when the script already did that task.

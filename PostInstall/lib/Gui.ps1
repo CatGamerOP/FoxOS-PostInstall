@@ -334,7 +334,10 @@ function New-ScrollPage {
 # ---------------------------------------------------------------- selection window
 
 # Why an app with "TickIf" got ticked, by the hardware flag it names: the text, and the hardware field listing what was found.
-$script:TickIfReasons = @{ HasLogitechGMouse = @{ Text = 'a Logitech G mouse it supports is plugged in'; Found = 'LogitechGMice' } }
+$script:TickIfReasons = @{
+    HasLogitechGMouse = @{ Text = 'a Logitech G mouse it supports is plugged in'; Found = 'LogitechGMice' }
+    HasSamsungSsd     = @{ Text = 'this PC has a Samsung SSD'; Found = 'SamsungSsds' }
+}
 
 # Ticked at the start and by "Defaults": Default apps, and TickIf apps when that hardware flag is set
 # and their NotWith app isn't installed. Apps that are already installed never are.
