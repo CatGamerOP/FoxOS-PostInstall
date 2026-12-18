@@ -428,17 +428,48 @@ function Remove-StalePortableShortcut {
     }
 }
 
+# Apps that aren't in winget but publish their installer on GitHub (RustDesk): the latest release's file that
+# matches Asset, run silently - an .msi with msiexec /qn, an .exe only with the InstallArgs given for it.
+function Install-GitHubReleaseApp {
+    param([Parameter(Mandatory)]$App)
+    $name = $App.Name
+    Write-Log "Installing $name (latest release from github.com/$($App.GitHub))" 'Step'
+    if (@(Get-InstalledApps -Apps @($App)).Count) { Add-Result -Task $name -Status Skipped -Detail 'already installed'; return $true }
+    try {
+        $rel = Get-WebJson -Url "https://api.github.com/repos/$($App.GitHub)/releases/latest"
+        $asset = @($rel.assets | Where-Object { [string]$_.name -match $App.Asset }) | Select-Object -First 1
+        if (-not $asset) { throw "no installer matching '$($App.Asset)' in release $($rel.tag_name)" }
+        $isMsi = [string]$asset.name -match '\.msi$'
+        if (-not $isMsi -and -not $App.InstallArgs) { throw "no silent install arguments for $($asset.name)" }
+        Write-Log "Latest release: $($rel.tag_name) ($($asset.name))"
+        $file = Save-WebFile -Url $asset.browser_download_url -Destination (Join-Path $script:WorkRoot ('Downloads\' + $asset.name))
+        $code = if ($isMsi) {
+            Invoke-Program -FilePath "$env:windir\System32\msiexec.exe" -Arguments ('/i "{0}" /qn /norestart' -f $file) -TimeoutMinutes 10
+        } else {
+            Invoke-Program -FilePath $file -Arguments ([string]$App.InstallArgs) -TimeoutMinutes 10
+        }
+        Complete-InstallerResult -Name $name -Code $code
+        return ($code -in 0, 3010, 1641)
+    } catch {
+        Add-Result -Task $name -Status Failed -Detail $_.Exception.Message
+        return $false
+    }
+}
+
 function Install-SelectedApps {
     param([Parameter(Mandatory)]$Apps)
     foreach ($a in $Apps) {
-        if (-not $a.Id) {
+        if ($a.GitHub) {
+            $ok = Install-GitHubReleaseApp -App $a
+        } elseif ($a.Id) {
+            $src = if ($a.Source) { $a.Source } else { 'winget' }
+            $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -AsUser:([bool]$a.AsUser) -Scope ([string]$a.Scope)
+            if ($ok -and $a.Portable) { Add-PortableShortcut -Id $a.Id -Name $a.Name }
+        } else {
             Add-Result -Task $a.Name -Status Manual -Detail 'no silent installer - download page opens at the end'
             Add-ManualStep -Title "Install $($a.Name)" -Url $a.Url -Note $a.Note
             continue
         }
-        $src = if ($a.Source) { $a.Source } else { 'winget' }
-        $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -AsUser:([bool]$a.AsUser) -Scope ([string]$a.Scope)
-        if ($ok -and $a.Portable) { Add-PortableShortcut -Id $a.Id -Name $a.Name }
         if (-not $ok -and $a.Url) { Add-ManualStep -Title "Install $($a.Name) manually" -Url $a.Url }
         if ($ok -and $a.After) { Add-ManualStep -Title $a.After -Url $a.AfterUrl }
     }

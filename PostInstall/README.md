@@ -72,6 +72,8 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
    Samsung SSD that Magician supports: a retail drive ("Samsung SSD 990 PRO...") or a T-series portable SSD; OEM
    Samsung drives in laptops and prebuilts ("SAMSUNG MZVL...", "SAMSUNG SSD PM851...") don't count. It's installed silently from Samsung's
    listing in the Microsoft Store; if that fails, the guru3d download page opens at the end.
+   Remote Desktop: AnyDesk, RustDesk, Parsec and TeamViewer, none ticked by default. RustDesk isn't in winget, so its
+   latest .msi comes from RustDesk's GitHub releases and is installed silently.
    Browser tweaks and the Discord / Spotify debloat scripts are ticked by default (skipped if the app isn't installed).
    Also on the System & Tweaks tab, ticked by default:
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
@@ -115,7 +117,9 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
   `TickIf` pre-ticks an app when that hardware flag is set (`HasLogitechGMouse`, `HasSamsungSsd`), unless the app
   named in `NotWith` is installed. `Scope` (`machine` / `user`) is passed to winget, `Source` picks the winget source
   (`msstore` for a Microsoft Store listing), and `Portable` adds a Start menu shortcut for a portable package (winget
-  doesn't make one).
+  doesn't make one). An app that isn't in winget can use `GitHub` (`owner/repo`) and `Asset` (a regex for the file
+  name) instead of `Id`: the latest release's matching file is installed - an .msi silently, an .exe only with
+  `InstallArgs`.
 - `config\settings.json` - window theme, credits and links, browsers (local installer filter, silent args, winget
   fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths), MSI Afterburner settings, OpenRGB/PawnIO,
   Discord/Spotify debloat scripts, and the `Guide` checklist. Each checklist step has Step, Title, Url (the Open button;

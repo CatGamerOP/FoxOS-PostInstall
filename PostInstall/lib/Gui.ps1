@@ -598,11 +598,11 @@ function Show-PostInstallGui {
         $grp, $in = New-Group -Text $grpName -Width $colW
         foreach ($a in ($Apps | Where-Object Category -eq $grpName)) {
             $have = $InstalledApps -contains $a.Name
-            $label = if ($a.Id) { $a.Name } else { "$($a.Name) *" }
+            $label = if ($a.Id -or $a.GitHub) { $a.Name } else { "$($a.Name) *" }
             if ($have) { $label += ' (installed)' }
             $c = New-CheckBox -Text $label -Checked (Test-AppPreTicked -App $a -Hw $Hw -InstalledApps $InstalledApps) -Tag $a -MaxWidth (S ($colW - 30))
             if ($have) { $c.ForeColor = Get-UiColor 'Dim' }
-            $tipText = if ($a.Id) { "winget: $($a.Id)" } else { "Opens $($a.Url)" }
+            $tipText = if ($a.Id) { "winget: $($a.Id)" } elseif ($a.GitHub) { "Latest release from github.com/$($a.GitHub)" } else { "Opens $($a.Url)" }
             if ($have) { $tipText = "Already installed - leave it unticked. If ticked, winget skips it when it recognises it, otherwise it installs a second copy.`r`n$tipText" }
             elseif ($a.TickIf -and [bool]$Hw.($a.TickIf)) {
                 $r = $script:TickIfReasons[$a.TickIf]

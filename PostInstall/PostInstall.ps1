@@ -127,7 +127,7 @@ $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contain
 $selectedDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url } |
     Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } })
 
-$needsWinget = $selectedApps.Count -or $selectedBrowsers.Count -or $sel.Rgb -or $sel.Nvidia.App
+$needsWinget = @($selectedApps | Where-Object Id).Count -or $selectedBrowsers.Count -or $sel.Rgb -or $sel.Nvidia.App   # GitHub / link-only apps don't use winget
 if ($online -and $needsWinget) {
     Invoke-Section 'Preparing winget' {
         if (Initialize-Winget) { Write-Log "winget: $(Get-WingetPath)" 'Ok' }

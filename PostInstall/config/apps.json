@@ -43,6 +43,11 @@
   { "Category": "Networking", "Name": "Mullvad VPN", "Id": "MullvadVPN.MullvadVPN" },
   { "Category": "Networking", "Name": "qBittorrent", "Id": "qBittorrent.qBittorrent" },
 
+  { "Category": "Remote Desktop", "Name": "AnyDesk", "Id": "AnyDesk.AnyDesk", "Note": "Remote desktop: control this PC from another one, or help someone else. Runs a service in the background. Only let people you know connect." },
+  { "Category": "Remote Desktop", "Name": "RustDesk (open source)", "GitHub": "rustdesk/rustdesk", "Asset": "^rustdesk-[\\d.]+-x86_64\\.msi$", "Url": "https://github.com/rustdesk/rustdesk/releases/latest", "Note": "Free, open-source AnyDesk alternative. Not in winget, so the latest .msi comes from RustDesk's GitHub releases. Runs a service in the background. Only let people you know connect." },
+  { "Category": "Remote Desktop", "Name": "Parsec (low latency, for games)", "Id": "Parsec.Parsec", "Note": "Low-latency remote desktop made for games: play on this PC from another device, or with friends." },
+  { "Category": "Remote Desktop", "Name": "TeamViewer", "Id": "TeamViewer.TeamViewer", "Note": "Remote desktop. Runs a service in the background. Only let people you know connect." },
+
   { "Category": "Utilities", "Name": "7-Zip", "Id": "7zip.7zip" },
   { "Category": "Utilities", "Name": "NanaZip", "Id": "M2Team.NanaZip", "Appx": "NanaZip" },
   { "Category": "Utilities", "Name": "Notepad++", "Id": "Notepad++.Notepad++" },
