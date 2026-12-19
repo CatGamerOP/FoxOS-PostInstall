@@ -199,6 +199,23 @@ function Save-GoogleDriveFile {
     return Save-WebFile -Url $url -Destination $Destination
 }
 
+# NVCleanstall.exe: the copy on the Desktop, else the installed one (Programs and Features, then the default folder).
+function Find-NVCleanstall {
+    $exe = Find-DesktopFile -Filter 'NVCleanstall*.exe'
+    if ($exe) { return $exe }
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $dirs = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^NVCleanstall' } |
+            ForEach-Object { [string]$_.InstallLocation }) + @("$env:ProgramFiles\NVCleanstall", "${env:ProgramFiles(x86)}\NVCleanstall")
+    foreach ($d in $dirs) {
+        if (-not $d.Trim('" ')) { continue }
+        $p = Join-Path $d.Trim('" ') 'NVCleanstall.exe'
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return $null
+}
+
 # Waits while an NVIDIA installer started by a self-extracting package is still running.
 function Wait-NvidiaInstaller {
     param([int]$TimeoutMinutes = 60)
@@ -258,9 +275,17 @@ function Invoke-NvidiaSetup {
         }
         'NVCleanstall' {
             Write-Log 'NVIDIA driver via NVCleanstall' 'Step'
-            $exe = Find-DesktopFile -Filter 'NVCleanstall*.exe'
+            $exe = Find-NVCleanstall
+            if (-not $exe -and $cfg.NVCleanstallWingetId) {
+                Write-Log 'NVCleanstall is not on the Desktop or installed - installing it with winget.'
+                if (Install-WingetPackage -Id $cfg.NVCleanstallWingetId -Name 'NVCleanstall') {
+                    $exe = Find-NVCleanstall
+                    if (-not $exe -and $script:IsDryRun) { $exe = Join-Path $env:ProgramFiles 'NVCleanstall\NVCleanstall.exe' }
+                    elseif (-not $script:IsDryRun) { Start-Sleep -Seconds 3 }   # in case its installer opens it: see it below
+                }
+            }
             if (-not $exe) {
-                Add-Result -Task 'NVIDIA driver' -Status Manual -Detail 'NVCleanstall.exe not found on the Desktop'
+                Add-Result -Task 'NVIDIA driver' -Status Manual -Detail 'NVCleanstall is not on the Desktop and could not be installed'
                 Add-ManualStep -Title 'Install the NVIDIA driver with NVCleanstall' -Url $cfg.NVCleanstallUrl
                 break
             }
@@ -269,7 +294,14 @@ function Invoke-NvidiaSetup {
             Write-Host '  leave "NVIDIA App" UNticked (unless you clip with it) and click Install.' -ForegroundColor Yellow
             Write-Host '  This script continues when NVCleanstall is closed.' -ForegroundColor Yellow
             Write-Host ''
-            $code = Invoke-Program -FilePath $exe -TimeoutMinutes 90
+            # Its installer may have opened it already.
+            $open = @(Get-Process -Name 'NVCleanstall' -ErrorAction SilentlyContinue)
+            if ($open.Count -and -not $script:IsDryRun) {
+                Write-Log 'NVCleanstall is already open - waiting for it to close.'
+                $open | Wait-Process -Timeout 5400 -ErrorAction SilentlyContinue
+            } else {
+                $null = Invoke-Program -FilePath $exe -TimeoutMinutes 90
+            }
             Add-Result -Task 'NVIDIA driver (NVCleanstall)' -Status OK -Detail 'NVCleanstall closed'
         }
     }
@@ -299,12 +331,19 @@ function Invoke-NvidiaSetup {
         if (Get-AppxPackage -Name 'NVIDIACorp.NVIDIAControlPanel' -ErrorAction SilentlyContinue) {
             Add-Result -Task 'NVIDIA Control Panel' -Status Skipped -Detail 'already installed'
         } else {
+            # The appx in the Tweaking folder, else the same app from the Microsoft Store.
             $appx = Find-DesktopFile -Folder $cfg.ControlPanelFolder -Filter $cfg.ControlPanelFilter
-            if (-not $appx) { Add-Result -Task 'NVIDIA Control Panel' -Status Failed -Detail 'appx not found in the Tweaking folder' }
-            elseif ($script:IsDryRun) { Write-Log "would Add-AppxPackage $appx" 'Dry'; Add-Result -Task 'NVIDIA Control Panel' -Status OK -Detail 'dry run' }
-            else {
-                try { Add-AppxPackage -Path $appx -ErrorAction Stop; Add-Result -Task 'NVIDIA Control Panel' -Status OK }
-                catch { Add-Result -Task 'NVIDIA Control Panel' -Status Failed -Detail $_.Exception.Message }
+            $done = $false
+            if ($appx -and $script:IsDryRun) { Write-Log "would Add-AppxPackage $appx" 'Dry'; Add-Result -Task 'NVIDIA Control Panel' -Status OK -Detail 'dry run'; $done = $true }
+            elseif ($appx) {
+                try { Add-AppxPackage -Path $appx -ErrorAction Stop; Add-Result -Task 'NVIDIA Control Panel' -Status OK; $done = $true }
+                catch { Write-Log "Couldn't install $([IO.Path]::GetFileName($appx)): $($_.Exception.Message)" 'Warn' }
+            }
+            if (-not $done) {
+                if (-not $appx) { Write-Log 'No NVIDIA Control Panel appx in the Tweaking folder - installing it from the Microsoft Store.' }
+                if (-not (Install-WingetPackage -Id $cfg.ControlPanelStoreId -Source 'msstore' -Name 'NVIDIA Control Panel')) {
+                    Add-ManualStep -Title 'Install the NVIDIA Control Panel from the Microsoft Store' -Url $cfg.ControlPanelStoreUrl
+                }
             }
         }
         # Same as "Enable NVIDIA Control Panel.bat": the panel needs this service.

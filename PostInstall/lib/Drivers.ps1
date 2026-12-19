@@ -535,6 +535,8 @@ function Get-PackageHardwareIds {
 # build (x.031.20.0603) for every chip. So only the first three numbers are compared.
 
 $script:RealtekLanListUrl = 'https://www.realtek.com/Download/List?cate_id=584'
+# Intel's Wi-Fi driver page (refuses scripts): the checklist link when the catalog package doesn't list a card.
+$script:IntelWifiDownloadUrl = 'https://www.intel.com/content/www/us/en/download/19351/intel-wireless-wi-fi-drivers-for-windows-10-and-windows-11.html'
 
 $script:CatalogBase = 'https://www.catalog.update.microsoft.com'
 $script:Win11ReleaseBuilds = @{ '21H2' = 22000; 'Cobalt' = 22000; '22H2' = 22621; 'Nickel' = 22621; '23H2' = 22631; '24H2' = 26100; 'Germanium' = 26100; '25H2' = 26200 }
@@ -574,6 +576,18 @@ function Get-CatalogDownloadUrl {
     $m = [regex]::Match($r.Content, "downloadInformation\[0\]\.files\[0\]\.url\s*=\s*'([^']+)'")
     if (-not $m.Success) { throw 'the catalog returned no download link' }
     return $m.Groups[1].Value
+}
+
+# Hardware IDs a catalog entry is published for (its details page), upper case. Microsoft publishes an entry for
+# a few card models (SUBSYS) only; the package's .inf files can list more. Empty when the page lists none.
+function Get-CatalogHardwareIds {
+    param([Parameter(Mandatory)][string]$UpdateId)
+    $html = Get-WebText -Url "$script:CatalogBase/ScopedViewInline.aspx?updateid=$UpdateId"
+    # One <div> per ID, up to the "Supported Update IDs" box.
+    $m = [regex]::Match($html, '(?s)id="driverhwIDs"[^>]*>(.*?)(?:id="ScopedViewHandler_labelSupportedUpdateIDs"|id="driverupdateIDs"|$)')
+    if (-not $m.Success) { return @() }
+    $text = [Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
+    return @([regex]::Matches($text, '(?i)\b[a-z0-9]+\\[^<\s"]+') | ForEach-Object { ConvertTo-MatchId $_.Value } | Select-Object -Unique)
 }
 
 # 'NDIS' or 'NetAdapterCx' for a Windows driver version, '' when unknown.
@@ -681,6 +695,67 @@ function Get-RealtekLanCatalogItems {
         $it.HardwareIds = @($hwid)
         $it
     }
+}
+
+# Newest Windows Update catalog driver for each Intel Wi-Fi chip (intel.com refuses scripts). A search shows at
+# most 25 rows and the plain chip search can miss the newest driver, so the chip is searched with and without
+# the Windows version. The search is fuzzy (an AX210 search also returns BE200 entries), so an entry is taken
+# only when its details page lists the chip. Microsoft publishes the Windows 11 entries for one or two card
+# models (SUBSYS) each, but the package is Intel's whole driver, whose .inf files list every card of the chip:
+# it is offered for the chip, and Install-DriverItem checks that the .inf files list the card before installing.
+function Get-IntelWifiCatalogItems {
+    param([Parameter(Mandatory)]$Hw)
+    $build = [int](($Hw.OsBuild -split '\.')[0])
+    $win = if ($build -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+    $chips = @($Hw.Devices | Where-Object { $_.Category -eq 'WLAN' -and $_.PnpId -match '^PCI\\VEN_8086&DEV_[0-9A-F]{4}' })
+    $byUrl = [ordered]@{}
+    foreach ($g in ($chips | Group-Object { ([regex]::Match($_.PnpId, 'DEV_[0-9A-F]{4}')).Value })) {
+        $chip = "PCI\VEN_8086&$($g.Name)"
+        Write-Log "Looking up Intel Wi-Fi drivers for $chip in the Windows Update catalog..." 'Step'
+        $seen = @{}
+        $rows = @(foreach ($q in "VEN_8086&$($g.Name) $win", "VEN_8086&$($g.Name)") {
+                try { $found = @(Search-UpdateCatalog -Query $q) }
+                catch { Write-Log "Windows Update catalog search failed: $($_.Exception.Message)" 'Warn'; continue }
+                foreach ($r in $found) { if (-not $seen.ContainsKey($r.Id)) { $seen[$r.Id] = $true; $r } }
+            })
+        # Older entries are titled "Intel - net - 18.33.17.1" with no version in the version column.
+        foreach ($r in $rows) { if ($r.Version -notmatch '^\d+(\.\d+)+$' -and $r.Title -match '\d+(\.\d+){2,}') { $r.Version = $Matches[0] } }
+        $rows = @($rows | Where-Object { $_.Title -match 'Intel' -and $_.Classification -match 'Network' -and $_.Version -match '^\d' -and
+                (Test-CatalogProductFits -Products $_.Products -Build $build) } |
+            Sort-Object @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }, @{ e = { $_.Date }; Descending = $true } |
+            Select-Object -First 10)
+        if (-not $rows) { Write-Log "The catalog has no Intel Wi-Fi driver for $chip on this Windows version." 'Warn'; continue }
+
+        $best = $null; $readable = $false; $errors = 0
+        foreach ($r in $rows) {
+            try { $ids = @(Get-CatalogHardwareIds -UpdateId $r.Id) }
+            catch {
+                Write-Log "Couldn't read the catalog details of $($r.Title): $($_.Exception.Message)" 'Warn'
+                $errors++
+                if ($errors -ge 2) { break }   # the details pages are down: don't wait for each
+                continue
+            }
+            if (-not $ids.Count) { continue }
+            $readable = $true
+            if (@($ids | Where-Object { $_ -eq $chip -or $_.StartsWith("$chip&") }).Count) { $best = $r; break }
+        }
+        if (-not $best -and -not $readable) {
+            Write-Log "Couldn't read which devices the catalog entries are for - taking the newest found for $chip." 'Warn'
+            $best = $rows[0]
+        }
+        if (-not $best) { Write-Log "None of the newest catalog entries found for $chip is for that chip." 'Warn'; continue }
+        try { $url = Get-CatalogDownloadUrl -UpdateId $best.Id }
+        catch { Write-Log "Couldn't get the catalog download link for Intel Wi-Fi $($best.Version): $($_.Exception.Message)" 'Warn'; continue }
+        Write-Log ("Windows Update catalog: Intel Wi-Fi driver {0} ({1}) for {2}" -f $best.Version, $(if ($best.Date) { $best.Date.ToString('yyyy-MM-dd') } else { 'no date' }), $chip)
+        # Two Wi-Fi chips with the same package: one item (the driver list is keyed by download link).
+        if ($byUrl.Contains($url)) { $byUrl[$url].HardwareIds = @($byUrl[$url].HardwareIds) + $chip; continue }
+        $it = New-DriverItem -Title 'Intel Wi-Fi driver (Windows Update catalog)' -Version $best.Version -Date $best.Date -Url $url `
+            -Source 'catalog' -Category 'WLAN' -Size $best.Size
+        $it.ChipVendor = 'Intel'
+        $it.HardwareIds = @($chip)
+        $byUrl[$url] = $it
+    }
+    $byUrl.Values
 }
 
 # ---------------------------------------------------------------- installed versions
@@ -798,6 +873,8 @@ function Get-DriverCatalog {
         foreach ($c in $rtSite) { $items.Add($c) }
         $rtSkip = @($rtSite | ForEach-Object { $_.HardwareIds })
         foreach ($c in @(Get-RealtekLanCatalogItems -Hw $Hw -SkipHwIds $rtSkip)) { if ($c) { $items.Add($c) } }
+        # Next to the Desktop's Intel Wi-Fi package, if there is one: the newer driver wins per card.
+        foreach ($c in @(Get-IntelWifiCatalogItems -Hw $Hw)) { if ($c) { $items.Add($c) } }
     }
 
     $matched = @(Select-MatchingDrivers -Items $items -Hw $Hw -Status $status)
@@ -986,7 +1063,7 @@ function Select-MatchingDrivers {
             @{ e = { if ($_.Hit.Device.PnpId -match '^(PCI|USB|HDAUDIO|ACPI)\\') { 0 } else { 1 } } })
         $main = $offers[0]
         $it.Devices = @($offers | ForEach-Object { $_.Hit.Device.Name } | Select-Object -Unique)
-        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Switch = $_.Switch } })
+        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Switch = $_.Switch; Ids = @($_.Hit.Device.Ids) } })
         $more = if ($it.Devices.Count -gt 1) { " (+$($it.Devices.Count - 1) more)" } else { '' }
         $it.Reason = "$($main.Hit.Device.Name)$more - $($main.Text)"
         $it.Installed = Get-InstalledText $main.Hit.Device
@@ -1125,6 +1202,23 @@ function Install-InfFolders {
     elseif ($codes -contains 3010) { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail "installed, reboot required$note" }
     elseif ($codes -contains 0) { Add-Result -Task $Name -Status OK -Detail "installed with pnputil$note" }
     else { Add-Result -Task $Name -Status OK -Detail "added to driver store (no device needed an update)$note" }
+}
+
+# The devices in -Targets that no .inf file in -Folders lists (by any of their hardware IDs). Catalog packages
+# are offered by chip, but an .inf lists card models (SUBSYS); pnputil would only add it to the driver store.
+function Get-UnlistedTargets {
+    param([Parameter(Mandatory)][string[]]$Folders, $Targets)
+    $listed = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($inf in @($Folders | ForEach-Object { Get-ChildItem -LiteralPath $_ -File -Filter *.inf -ErrorAction SilentlyContinue })) {
+        $text = ConvertFrom-InfBytes ([IO.File]::ReadAllBytes($inf.FullName))
+        if ($text -match $script:AddOnInfClassRx) { continue }
+        foreach ($id in (Get-InfHardwareIds $text)) { [void]$listed.Add($id) }
+    }
+    # Targets without IDs can't be checked: counted as listed.
+    return @(@($Targets) | Where-Object {
+            $ids = @($_.Ids | Where-Object { $_ })
+            $ids.Count -and -not @($ids | Where-Object { $listed.Contains((ConvertTo-MatchId $_)) }).Count
+        })
 }
 
 function Complete-InstallerResult {
@@ -1312,8 +1406,17 @@ function Install-DriverItem {
         $resultsBefore = $script:Results.Count
         switch ($plan.Kind) {
             'Inf' {
-                Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
-                Install-InfFolders -Folders $plan.Folders -Name $name
+                $unlisted = @(if ($Item.Source -eq 'catalog' -and @($Item.Targets).Count) { Get-UnlistedTargets -Folders $plan.Folders -Targets $Item.Targets })
+                if ($unlisted.Count -and $unlisted.Count -eq @($Item.Targets).Count) {
+                    $u = $unlisted[0]
+                    Add-Result -Task $name -Status Failed -Detail "the package's .inf files don't list $($u.Name) ($(@($u.Ids)[0])) - not installed"
+                    if ($Item.Category -eq 'WLAN' -and $Item.ChipVendor -eq 'Intel') {
+                        Add-ManualStep -Title 'Install the Intel Wi-Fi driver from intel.com' -Url $script:IntelWifiDownloadUrl -Note "the Windows Update package doesn't list $($u.Name)"
+                    }
+                } else {
+                    Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
+                    Install-InfFolders -Folders $plan.Folders -Name $name
+                }
             }
             'Exe' {
                 $code = Invoke-Program -FilePath $plan.Path -Arguments $plan.Args -TimeoutMinutes 20

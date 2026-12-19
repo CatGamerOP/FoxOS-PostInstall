@@ -12,9 +12,10 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
 - finds your motherboard and installs its chipset driver, plus missing or outdated drivers (Intel ME, Serial IO, LAN,
   Wi-Fi, Bluetooth...) that are made for a device in your PC and newer than what is installed. Realtek 2.5G/5G/10G
   Ethernet gets Realtek's NetAdapterCx "Not Support Power Saving" driver from realtek.com (you click through its
-  captcha; the script unpacks the download and installs the WIN11\64 .inf files, without Realtek's setup program)
-- installs a browser, the FoxOS stripped NVIDIA driver (downloaded from the FoxOS Google Drive folder), NVIDIA Control
-  Panel and the FoxOS Main driver profile
+  captcha; the script unpacks the download and installs the WIN11\64 .inf files, without Realtek's setup program).
+  Intel Wi-Fi gets the newest driver from the Desktop package or the Microsoft Update Catalog
+- installs a browser, the FoxOS stripped NVIDIA driver (downloaded from the FoxOS Google Drive folder) or NVCleanstall,
+  NVIDIA Control Panel and the FoxOS Main driver profile
 - sets the time zone
 - installs the apps you tick (Steam, Discord, Spotify, Epic Games, MSI Afterburner beta...) with winget; apps that are
   already installed are marked and left unticked. For Logitech G mice there's Onboard Memory Manager (ticked when
@@ -40,8 +41,9 @@ No Discord customer role is needed: everything from the customer channels is in 
 1. Right-click the downloaded zip > **Properties** > tick **Unblock** > **OK**. Otherwise Windows asks before it runs each file.
 2. Extract it. You get a `PostInstall` folder.
 3. Put that folder on the FoxOS Desktop, next to `Browsers`, `1. Drivers` and `2. Tweaking`. The script uses the files
-   in those folders (browser installers, NVIDIA tools, tweak scripts). Without them, browsers come from winget instead and
-   the steps that need those files are skipped or left for you.
+   in those folders (browser installers, NVIDIA tools, tweak scripts). Without them, browsers and NVCleanstall come
+   from winget, NVIDIA Control Panel from the Microsoft Store and the Intel Wi-Fi driver from the Microsoft Update
+   Catalog; the steps that need the other files (the NVIDIA profile, tweak scripts) are skipped or left for you.
 4. Double-click **Start Post-Install.bat** and allow administrator rights.
 5. Tick what you want in the window and press **Start**. A log is kept in `C:\ProgramData\FoxOS-PostInstall\Logs`.
 

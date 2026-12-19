@@ -544,7 +544,7 @@ function Show-PostInstallGui {
         else { [void]$nv.DriveList.Items.Add("Couldn't list the folder - it opens in your browser instead") }
         $nv.DriveList.SelectedIndex = 0
         Set-UiCombo $nv.DriveList
-        $nv.NVCleanstall = New-RadioButton -Text 'NVCleanstall from the Desktop - builds the newest driver without the NVIDIA App'
+        $nv.NVCleanstall = New-RadioButton -Text 'NVCleanstall (from the Desktop, or installed with winget) - builds the newest driver without the NVIDIA App'
         $nv.Skip = New-RadioButton -Text "Don't install a driver now"
         $in.Controls.AddRange(@($nv.Drive, $nv.DriveList, $nv.NVCleanstall, $nv.Skip))
 
@@ -563,7 +563,7 @@ function Show-PostInstallGui {
 
         $grp2, $in2 = New-Group -Text 'After the driver is installed' -Width ($wide - 20)
         $nvcpInstalled = [bool](Get-AppxPackage -Name 'NVIDIACorp.NVIDIAControlPanel' -ErrorAction SilentlyContinue)
-        $nv.Cp = New-CheckBox -Text ('Install NVIDIA Control Panel from the Tweaking folder and enable its service' + $(if ($nvcpInstalled) { ' (already installed)' } else { '' })) -Checked (-not $nvcpInstalled)
+        $nv.Cp = New-CheckBox -Text ('Install NVIDIA Control Panel (Tweaking folder, else Microsoft Store) and enable its service' + $(if ($nvcpInstalled) { ' (already installed)' } else { '' })) -Checked (-not $nvcpInstalled)
         $nv.Profile = New-CheckBox -Text 'Import the "FoxOS Main" profile with NVIDIA Profile Inspector (the 3D settings of guide step 4.1)' -Checked $true
         $nv.App = New-CheckBox -Text 'Install the NVIDIA App (only if you clip/record with it - it adds background load)' -Checked $false
         $in2.Controls.AddRange(@($nv.Cp, $nv.Profile, $nv.App))

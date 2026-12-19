@@ -39,6 +39,14 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
      - Other Realtek chips, Windows 10, or when realtek.com can't be read: the newest driver for the chip's hardware ID
        from the Microsoft Update Catalog, on the installed driver line (NDIS 10.x or NetAdapterCx 11xx) and build.
        Catalog drivers are small .cab files the script downloads and installs with pnputil by itself.
+   - Intel Wi-Fi: Intel's own package from `1. Drivers\Intel WiFi` on the Desktop when it's there, and the newest
+     driver for the chip from the Microsoft Update Catalog (intel.com refuses scripts); the newer one wins per card.
+     The catalog search is fuzzy and shows at most 25 rows, so the chip is searched with and without the Windows
+     version, and an entry is used only when its details page lists the chip. The catalog is usually about one Intel
+     release behind intel.com.
+   - Catalog drivers are offered per chip, but an .inf lists card models (SUBSYS). So before pnputil runs, the script
+     checks that the downloaded .inf files list your device. If they don't, nothing is installed and the result says
+     so (for Intel Wi-Fi the checklist then links Intel's Wi-Fi driver page).
    - After installing, the script checks the driver each device uses now and reports what really happened: the new
      version, "Skipped - nothing newer in the package" when the package held the driver already installed, or Failed
      when Windows refused a driver you picked (a Realtek power-saving -> no power saving switch of the same build,
@@ -55,6 +63,9 @@ The user double-clicks **Start Post-Install.bat** (it asks for administrator rig
    newest Game Ready driver first. The chosen one is downloaded (resumes if the connection drops), then its installer
    opens. It's ticked when there's no NVIDIA driver or the Drive has a newer one than installed. If Google refuses the
    download (its daily download limit for a popular file), the folder opens in the browser instead.
+   NVCleanstall (the other driver option) runs from the Desktop when it's there, else from where it's installed;
+   if it's neither, winget installs it (`TechPowerUp.NVCleanstall`). NVIDIA Control Panel: the appx from
+   `2. Tweaking\GPU\NVIDIA`, else (or if that fails) the same app from the Microsoft Store (`9NF8H0H7WMLT`).
    Apps tab: apps that are already installed (Programs and Features, Store apps) are marked "(installed)" and left
    unticked, also by the Defaults button.
    Logitech: Onboard Memory Manager is listed next to G HUB as the lighter option. It saves DPI, polling rate and
@@ -121,7 +132,8 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
   name) instead of `Id`: the latest release's matching file is installed - an .msi silently, an .exe only with
   `InstallArgs`.
 - `config\settings.json` - window theme, credits and links, browsers (local installer filter, silent args, winget
-  fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths), MSI Afterburner settings, OpenRGB/PawnIO,
+  fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths, the NVCleanstall winget ID and the NVIDIA Control
+  Panel's Store ID), MSI Afterburner settings, OpenRGB/PawnIO,
   Discord/Spotify debloat scripts, and the `Guide` checklist. Each checklist step has Step, Title, Url (the Open button;
   `{BoardSupportUrl}` = this motherboard's support page) and Details (lines shown by the How button).
   `"Only": "nvidia"` limits one to NVIDIA PCs; `Apps`, `Detect` and `Browser` show it only when that app or browser

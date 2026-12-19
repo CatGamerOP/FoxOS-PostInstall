@@ -92,8 +92,11 @@
   "Nvidia": {
     "DriveFolderId": "1tAamiBrxpW5SwtS5GfS2c_jWUtm_VNJd",
     "NVCleanstallUrl": "https://www.techpowerup.com/download/techpowerup-nvcleanstall/",
+    "NVCleanstallWingetId": "TechPowerUp.NVCleanstall",
     "ControlPanelFolder": "2. Tweaking\\GPU\\NVIDIA",
     "ControlPanelFilter": "*NVIDIAControlPanel*.appx",
+    "ControlPanelStoreId": "9NF8H0H7WMLT",
+    "ControlPanelStoreUrl": "https://apps.microsoft.com/detail/9NF8H0H7WMLT",
     "ProfileInspector": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\nvidiaProfileInspector.exe",
     "ProfileFile": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\FoxOS Main.nip",
     "NvidiaAppStoreId": "XP8CLZL93F5Z4P",
