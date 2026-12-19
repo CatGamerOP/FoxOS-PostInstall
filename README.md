@@ -40,12 +40,20 @@ No Discord customer role is needed: everything from the customer channels is in 
 
 1. Right-click the downloaded zip > **Properties** > tick **Unblock** > **OK**. Otherwise Windows asks before it runs each file.
 2. Extract it. You get a `PostInstall` folder.
-3. Put that folder on the FoxOS Desktop, next to `Browsers`, `1. Drivers` and `2. Tweaking`. The script uses the files
-   in those folders (browser installers, NVIDIA tools, tweak scripts). Without them, browsers and NVCleanstall come
-   from winget, NVIDIA Control Panel from the Microsoft Store and the Intel Wi-Fi driver from the Microsoft Update
-   Catalog; the steps that need the other files (the NVIDIA profile, tweak scripts) are skipped or left for you.
-4. Double-click **Start Post-Install.bat** and allow administrator rights.
-5. Tick what you want in the window and press **Start**. A log is kept in `C:\ProgramData\FoxOS-PostInstall\Logs`.
+3. Double-click **Install to Program Files.bat** and allow administrator rights. It installs the app to
+   `C:\Program Files\FoxOS Post-Install`, puts a **FoxOS Post-Install** shortcut on the Desktop and opens it. From then
+   on, use the shortcut; the extracted folder can be deleted. The installed app updates itself from the latest release
+   here whenever it starts.
+   (Or, without installing: double-click **Start Post-Install.bat** in the folder. That copy doesn't update itself.)
+4. Tick what you want in the window and press **Start**. A log is kept in `C:\ProgramData\FoxOS-PostInstall\Logs`.
+
+It finds the FoxOS Desktop folders (`Browsers`, `1. Drivers`, `2. Tweaking`) by itself and uses their files (browser
+installers, NVIDIA tools, tweak scripts). Without them, browsers and NVCleanstall come from winget, NVIDIA Control
+Panel from the Microsoft Store and the Intel Wi-Fi driver from the Microsoft Update Catalog; the steps that need the
+other files (the NVIDIA profile, tweak scripts) are skipped or left for you.
+
+For a FoxOS image: run `Install.ps1 -ImageRoot "<folder copied over C:\>"` to put the app in that folder's
+`Program Files` and the shortcut on its `Users\Public\Desktop` (every user's Desktop).
 
 To see what it would do without installing anything, open a Command Prompt in the folder and run:
 

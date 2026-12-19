@@ -2,6 +2,11 @@
   "Title": "FoxOS Post-Install",
   "Theme": "Dark",
   "WorkFolder": "%ProgramData%\\FoxOS-PostInstall",
+  "Update": {
+    "Enabled": true,
+    "Repo": "CatGamerOP/FoxOS-PostInstall",
+    "Asset": "FoxOS-PostInstall.zip"
+  },
   "PostInstallGuideUrl": "https://docs.google.com/document/d/1d2pkrOhoqkvWGceQyF1jOZgYI4pudwDspdR-lGTCfac/edit?usp=sharing",
 
   "Credits": {

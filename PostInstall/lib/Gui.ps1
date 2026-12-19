@@ -7,6 +7,7 @@ Add-Type -AssemblyName System.Drawing
 
 $script:UiScale = 1.0
 $script:ThemeName = 'Dark'
+$script:AppIconPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'FoxOS.ico'
 
 # Colors of each theme as "R,G,B". Get-UiColor <role> returns them.
 $script:Palettes = @{
@@ -20,6 +21,15 @@ $script:Palettes = @{
         Fore = '0,0,0'; Dim = '105,105,105'; Good = '0,100,0'; Warn = '200,105,0'; Bad = '178,34,34'
         Header = '32,34,40'; HeaderFore = '255,255,255'; HeaderDim = '220,220,220'; TabHover = '50,53,62'
     }
+}
+
+# Window icon: the FoxOS logo (FoxOS.ico next to PostInstall.ps1), else the Windows Installer icon.
+function Set-UiIcon {
+    param($Form)
+    try {
+        if (Test-Path -LiteralPath $script:AppIconPath) { $Form.Icon = New-Object Drawing.Icon($script:AppIconPath) }
+        else { $Form.Icon = [Drawing.Icon]::ExtractAssociatedIcon("$env:windir\System32\msiexec.exe") }
+    } catch {}
 }
 
 function Get-UiColor {
@@ -374,7 +384,7 @@ function Show-PostInstallGui {
     $form.Size = New-Object Drawing.Size((S 1010), (S 760))
     $form.MinimumSize = New-Object Drawing.Size((S 820), (S 600))
     $form.StartPosition = 'CenterScreen'
-    try { $form.Icon = [Drawing.Icon]::ExtractAssociatedIcon("$env:windir\System32\msiexec.exe") } catch {}
+    Set-UiIcon $form
     Set-UiWindow $form
 
     # Header
@@ -858,6 +868,7 @@ function Show-FinishWindow {
     $form.Size = New-Object Drawing.Size((S 940), (S 720))
     $form.StartPosition = 'CenterScreen'
     $form.TopMost = $true
+    Set-UiIcon $form
     Set-UiWindow $form
 
     $layout = New-Object Windows.Forms.TableLayoutPanel

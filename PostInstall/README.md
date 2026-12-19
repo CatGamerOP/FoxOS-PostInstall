@@ -7,10 +7,34 @@ Automates the FoxOS post-install guide (steps 3-14): drivers, browser, NVIDIA, t
 
 ## Deploy
 
-Copy this whole `PostInstall` folder onto the FoxOS Desktop, next to `Browsers`, `1. Drivers` and `2. Tweaking`
-(in an image: `Users\Default\Desktop`, e.g. renamed to `0. Post-Install`). The script finds the Desktop folder by itself.
+Installed (recommended): the app lives in `C:\Program Files\FoxOS Post-Install` and the Desktop has one
+**FoxOS Post-Install** shortcut (FoxOS logo, asks for administrator rights). The installed copy updates itself.
+- On a PC: double-click **Install to Program Files.bat** in the extracted folder. It copies the folder there, puts the
+  shortcut on the Desktop of every user (Public Desktop) and opens the app.
+- In a FoxOS image: `Install.ps1 -ImageRoot "<folder copied over C:\ when the image is built>"`. The app goes to
+  `<folder>\Program Files\FoxOS Post-Install` and the shortcut to `<folder>\Users\Public\Desktop` (every user's
+  Desktop), pointing at `C:\Program Files\FoxOS Post-Install`. (On the build PC the shortcut shows no icon, since
+  that path doesn't exist there yet.) Running `Install.ps1 -NoStart` from the installed folder later just recreates the
+  shortcut, e.g. from a first-logon script.
 
-The user double-clicks **Start Post-Install.bat** (it asks for administrator rights).
+Portable: copy the whole `PostInstall` folder anywhere (e.g. the FoxOS Desktop) and double-click **Start
+Post-Install.bat**. A portable copy doesn't update itself.
+
+Wherever it runs from, the script finds the FoxOS Desktop folder (`Browsers`, `1. Drivers`, `2. Tweaking`) by itself:
+next to its own folder, the user's Desktop (also the signed-in user's when elevated with another admin account), the
+Public Desktop or `C:\Users\Default\Desktop`.
+
+### Updates
+
+When an installed copy (in Program Files) starts and is online, it asks GitHub for the latest release
+(`Update` in `config\settings.json`: `Repo`, `Asset`, `Enabled`). If the release tag is newer than `version.txt`, it:
+1. downloads `FoxOS-PostInstall.zip` next to its folder, checks the SHA-256 that GitHub lists for it, and unpacks it
+2. backs up its own files, copies the new ones over them and writes the tag into `version.txt`
+3. starts the new version in the same window.
+
+If anything fails, the old files are put back and this version runs. Files that only exist in the installed folder
+are kept. Bump `version.txt` together with each release tag. `-NoUpdate` skips the check, and a dry run only logs
+what it would do.
 
 ## What it does
 
@@ -114,6 +138,9 @@ PostInstall.ps1 -DryRun                     # detect, look up and show the windo
 PostInstall.ps1 -SelectionFile <json>       # skip the window, reuse Logs\last-selection.json from an earlier run
 PostInstall.ps1 -DesktopRoot <folder>       # folder holding Browsers / 1. Drivers / 2. Tweaking
 PostInstall.ps1 -Theme Light                # light window instead of the black one
+PostInstall.ps1 -NoUpdate                   # don't check GitHub for a newer version (installed copies only)
+Install.ps1 [-NoStart]                      # install to Program Files + Desktop shortcut, then open it
+Install.ps1 -ImageRoot <folder>             # the same into a FoxOS image folder (copied over C:\)
 ```
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
@@ -131,7 +158,7 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
   doesn't make one). An app that isn't in winget can use `GitHub` (`owner/repo`) and `Asset` (a regex for the file
   name) instead of `Id`: the latest release's matching file is installed - an .msi silently, an .exe only with
   `InstallArgs`.
-- `config\settings.json` - window theme, credits and links, browsers (local installer filter, silent args, winget
+- `config\settings.json` - window theme, self-update (`Update`), credits and links, browsers (local installer filter, silent args, winget
   fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths, the NVCleanstall winget ID and the NVIDIA Control
   Panel's Store ID), MSI Afterburner settings, OpenRGB/PawnIO,
   Discord/Spotify debloat scripts, and the `Guide` checklist. Each checklist step has Step, Title, Url (the Open button;

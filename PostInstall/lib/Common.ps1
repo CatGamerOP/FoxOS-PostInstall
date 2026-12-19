@@ -271,6 +271,23 @@ function Open-Url {
 
 # ---------------------------------------------------------------- desktop folder
 
+# Desktop of the user signed in at the console, '' when unknown. When a standard user elevates with another
+# admin account, this process's own Desktop is that admin's.
+function Get-ConsoleUserDesktop {
+    try {
+        $user = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName
+        if (-not $user) { return '' }
+        $sid = (New-Object Security.Principal.NTAccount($user)).Translate([Security.Principal.SecurityIdentifier]).Value
+        $profileDir = [string](Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath
+        if (-not $profileDir) { return '' }
+        # Their own Desktop setting (it can be moved); unexpanded, since %USERPROFILE% here is this process's.
+        $key = Get-Item -LiteralPath "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" -ErrorAction SilentlyContinue
+        $raw = if ($key) { [string]$key.GetValue('Desktop', '', 'DoNotExpandEnvironmentNames') } else { '' }
+        if ($raw) { return [Environment]::ExpandEnvironmentVariables(($raw -ireplace '%USERPROFILE%', $profileDir)) }
+        return (Join-Path $profileDir 'Desktop')
+    } catch { return '' }
+}
+
 # Finds the FoxOS desktop folder (the one that holds Browsers, 1. Drivers, 2. Tweaking ...).
 function Resolve-DesktopRoot {
     param([string]$ScriptRoot, [string]$Override)
@@ -279,6 +296,7 @@ function Resolve-DesktopRoot {
         (Split-Path $ScriptRoot -Parent),
         $ScriptRoot,
         [Environment]::GetFolderPath('Desktop'),
+        (Get-ConsoleUserDesktop),
         (Join-Path $env:PUBLIC 'Desktop'),
         (Join-Path $env:SystemDrive 'Users\Default\Desktop')
     ) | Where-Object { $_ }

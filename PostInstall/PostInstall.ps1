@@ -15,6 +15,9 @@
 .PARAMETER DryRun
     Detect, look up and show the window, but download and install nothing.
 
+.PARAMETER NoUpdate
+    Don't check GitHub for a newer version. (An installed copy in Program Files updates itself when it starts.)
+
 .PARAMETER SelectionFile
     Skip the window and reuse the choices saved by an earlier run (Logs\last-selection.json in the work folder).
 
@@ -30,6 +33,7 @@
 [CmdletBinding()]
 param(
     [switch]$DryRun,
+    [switch]$NoUpdate,
     [string]$SelectionFile,
     [string]$DesktopRoot,
     [ValidateSet('', 'Dark', 'Light')][string]$Theme = '',
@@ -38,7 +42,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot
-foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui') { . (Join-Path $here "lib\$lib.ps1") }
+foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup') { . (Join-Path $here "lib\$lib.ps1") }
 
 # ---------------------------------------------------------------- elevation / STA
 
@@ -46,6 +50,7 @@ $needRelaunch = -not (Test-IsAdmin) -or [Threading.Thread]::CurrentThread.GetApa
 if ($needRelaunch) {
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
     if ($DryRun) { $argList += '-DryRun' }
+    if ($NoUpdate) { $argList += '-NoUpdate' }
     if ($SelectionFile) { $argList += @('-SelectionFile', ('"{0}"' -f $SelectionFile)) }
     if ($DesktopRoot) { $argList += @('-DesktopRoot', ('"{0}"' -f $DesktopRoot)) }
     if ($Theme) { $argList += @('-Theme', $Theme) }
@@ -70,12 +75,32 @@ if ($settings.Credits.MadeBy) {
     Write-Host "  Made by $($settings.Credits.MadeBy)" -ForegroundColor DarkYellow
     foreach ($l in @($settings.Credits.Links)) { if ($l.Url) { Write-Host ('  {0,-10} {1}' -f $l.Name, $l.Url) -ForegroundColor DarkGray } }
 }
+Write-Log "Version        : $((Get-AppVersion -AppDir $here).ToString(3))"
 Write-Log "Log file       : $($script:LogFile)"
 Write-Log "Desktop folder : $($script:DesktopDir)"
 if ($script:IsDryRun) { Write-Log 'DRY RUN - nothing will be downloaded or installed.' 'Dry' }
 
 $online = Test-Internet
 if ($online) { Write-Log 'Internet connection OK' 'Ok' } else { Write-Log 'No internet connection - online steps will fail. Connect and run again for drivers and apps.' 'Error' }
+
+# ---------------------------------------------------------------- self-update
+
+# An installed copy (Program Files) replaces itself with a newer GitHub release, then runs that in this window.
+if ($online -and -not $NoUpdate -and $settings.Update.Enabled) {
+    if (-not (Test-UpdatableInstall -AppDir $here)) {
+        Write-Log 'Not installed in Program Files - this copy does not update itself.'
+    } elseif (Update-PostInstallApp -AppDir $here -Config $settings.Update) {
+        Write-Log 'Starting the new version...' 'Step'
+        $fwd = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', (Join-Path $here 'PostInstall.ps1'), '-NoUpdate')
+        if ($DryRun) { $fwd += '-DryRun' }
+        if ($SelectionFile) { $fwd += @('-SelectionFile', $SelectionFile) }
+        if ($DesktopRoot) { $fwd += @('-DesktopRoot', $DesktopRoot) }
+        if ($Theme) { $fwd += @('-Theme', $Theme) }
+        if ($SnapshotDir) { $fwd += @('-SnapshotDir', $SnapshotDir) }
+        & (Join-Path $PSHOME 'powershell.exe') @fwd
+        exit $LASTEXITCODE
+    }
+}
 
 Write-Log 'Detecting hardware...' 'Step'
 $hw = Get-HardwareInfo
