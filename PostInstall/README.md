@@ -113,8 +113,12 @@ what it would do.
    Also on the System & Tweaks tab, ticked by default:
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
      itself is on the Apps tab). Afterburner is closed first if it's running.
-   - guide step 9: OpenRGB (latest release from openrgb.org, winget if that fails) and PawnIO. Whichever is already
-     installed is skipped, and when both are, the step is left unticked and marked "(both installed)".
+   - guide step 9: OpenRGB (latest release from openrgb.org, winget if that fails) and PawnIO. OpenRGB is installed
+     without its background Windows service (MSI property `INSTALLLEVEL=1`; OpenRGB 1.1 otherwise adds an "OpenRGB"
+     service that starts with Windows), and if that service exists anyway it's stopped and set to Disabled. OpenRGB
+     then runs only when it's opened - as administrator for RAM and motherboard RGB. Whichever app is already installed
+     is skipped; when both are, the step is left unticked and marked "(both installed)", unless the OpenRGB service is
+     on - then it's ticked to turn the service off.
    - guide step 10: asks the Microsoft Store to install app updates (MDM update scan) and opens Library > Updates.
    - guide step 11: unticks "Allow files on this drive to have contents indexed" for C: and marks every folder and file
      as not indexed. Files in use are skipped, like "Ignore All" in Explorer. Takes a few minutes on a full drive.

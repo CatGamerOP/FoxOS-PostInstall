@@ -383,13 +383,15 @@ function Test-WingetInstalled {
 }
 
 # Installs one package. Returns $true on success (or already installed).
+# -Custom: extra installer arguments added to winget's own (winget --custom), e.g. MSI properties.
 function Install-WingetPackage {
     param(
         [Parameter(Mandatory)][string]$Id,
         [string]$Name = $Id,
         [string]$Source = 'winget',
         [switch]$AsUser,
-        [string]$Scope
+        [string]$Scope,
+        [string]$Custom
     )
     $w = Get-WingetPath
     if (-not $w) { Add-Result -Task $Name -Status Failed -Detail 'winget is not available'; return $false }
@@ -399,6 +401,7 @@ function Install-WingetPackage {
         '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
     if ($Source -eq 'winget') { $wargs += '--silent' }
     if ($Scope) { $wargs += @('--scope', $Scope) }
+    if ($Custom) { $wargs += @('--custom', $(if ($Custom -match '\s') { '"' + $Custom + '"' } else { $Custom })) }
 
     Write-Log "Installing $Name ($Id)" 'Step'
     if ($script:IsDryRun) { Write-Log ("would run: winget {0}{1}" -f ($wargs -join ' '), $(if ($AsUser) { ' (as non-elevated user)' } else { '' })) 'Dry'; Add-Result -Task $Name -Status OK -Detail 'dry run'; return $true }

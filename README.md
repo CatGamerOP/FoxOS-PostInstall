@@ -21,7 +21,8 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
   already installed are marked and left unticked. For Logitech G mice there's Onboard Memory Manager (ticked when
   a supported G mouse is plugged in) as a lighter alternative to G HUB, and Samsung Magician is ticked when the PC
   has a Samsung SSD. Remote desktop: AnyDesk, RustDesk, Parsec and TeamViewer
-- installs OpenRGB and PawnIO (skipped when they're already installed)
+- installs OpenRGB (without its background service, which is turned off if it's there) and PawnIO (skipped when
+  they're already installed)
 - runs the browser, Discord and Spotify tweaks, applies the guide's MSI Afterburner settings and disables the
   ExitLag service
 - updates the Microsoft Store apps and turns off content indexing on C:

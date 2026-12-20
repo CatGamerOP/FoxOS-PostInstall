@@ -130,7 +130,10 @@ if ($SelectionFile) {
     $installedApps = @(Get-InstalledApps -Apps $apps)
     if ($installedApps) { Write-Log ('Already installed (left unticked): ' + ($installedApps -join ', ')) }
     $rgbInstalled = Get-RgbToolsInstalled
-    if ($rgbInstalled.OpenRgb -and $rgbInstalled.PawnIo) { Write-Log 'OpenRGB and PawnIO are already installed - step 9 left unticked' }
+    if ($rgbInstalled.OpenRgb -and $rgbInstalled.PawnIo) {
+        if ($rgbInstalled.OpenRgbServiceOn) { Write-Log 'OpenRGB and PawnIO are already installed, but the OpenRGB service is on - step 9 ticked to turn it off' }
+        else { Write-Log 'OpenRGB and PawnIO are already installed - step 9 left unticked' }
+    }
     Write-Log 'Waiting for your choices in the setup window...' 'Step'
     $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
     if (-not $sel) { Write-Log 'Cancelled - nothing was changed.' 'Warn'; Start-Sleep -Seconds 2; exit }

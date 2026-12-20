@@ -516,13 +516,33 @@ function Install-SelectedApps {
 
 # ---------------------------------------------------------------- OpenRGB + PawnIO
 
+# OpenRGB 1.1's MSI also installs an "OpenRGB" Windows service that starts with Windows and runs as LocalSystem
+# (feature OpenRGBRegisterService, Level 2, and the MSI sets INSTALLLEVEL=2). FoxOS keeps RGB apps out of the
+# background: INSTALLLEVEL=1 installs only the app (feature OpenRGBApplication, Level 1), and a service that exists
+# anyway is stopped and disabled - not deleted. OpenRGB then runs only when it's opened (as administrator for RAM and
+# motherboard RGB, since PawnIO needs admin rights). Used for the openrgb.org MSI and for winget (same MSI).
+$script:OpenRgbMsiProperties = 'INSTALLLEVEL=1'
+
+# 'None' (no OpenRGB service), 'Off' (disabled and stopped) or 'On'.
+function Get-OpenRgbServiceState {
+    $s = Get-Service -Name 'OpenRGB' -ErrorAction SilentlyContinue
+    if (-not $s) { return 'None' }
+    if ([string]$s.StartType -eq 'Disabled' -and [string]$s.Status -eq 'Stopped') { return 'Off' }
+    return 'On'
+}
+
 # Are OpenRGB and PawnIO installed already? By their Programs and Features name or their files.
 # (OpenRGB carries its own PawnIOLib.dll, so PawnIO is checked in its own folder.)
+# OpenRgbServiceOn: OpenRGB's background service exists and isn't disabled and stopped.
 function Get-RgbToolsInstalled {
     $found = @(Get-InstalledApps -Apps @(
             [pscustomobject]@{ Name = 'OpenRGB'; Detect = @('%ProgramFiles%\OpenRGB\OpenRGB.exe', '%ProgramFiles(x86)%\OpenRGB\OpenRGB.exe') }
             [pscustomobject]@{ Name = 'PawnIO'; Detect = @('%ProgramFiles%\PawnIO\PawnIOUtil.exe') }))
-    return [pscustomobject]@{ OpenRgb = $found -contains 'OpenRGB'; PawnIo = $found -contains 'PawnIO' }
+    return [pscustomobject]@{
+        OpenRgb          = $found -contains 'OpenRGB'
+        PawnIo           = $found -contains 'PawnIO'
+        OpenRgbServiceOn = (Get-OpenRgbServiceState) -eq 'On'
+    }
 }
 
 function Install-OpenRgbAndPawnIo {
@@ -536,7 +556,14 @@ function Install-OpenRgbAndPawnIo {
     }
 
     Write-Log 'OpenRGB' 'Step'
-    if ($have.OpenRgb) { Add-Result -Task 'OpenRGB' -Status Skipped -Detail 'already installed'; return }
+    if ($have.OpenRgb) { Add-Result -Task 'OpenRGB' -Status Skipped -Detail 'already installed' }
+    else { Install-OpenRgb -Cfg $Cfg }
+    Disable-OpenRgbService
+}
+
+# Latest OpenRGB from openrgb.org (winget if that fails), without its background service ($script:OpenRgbMsiProperties).
+function Install-OpenRgb {
+    param([Parameter(Mandatory)]$Cfg)
     try {
         $html = Get-WebText -Url $Cfg.OpenRgbReleasesUrl
         $rx = 'https://[^"''<> ]+/release_(?<v>[\d.]+)/OpenRGB_[\d.]+_Windows_64_[0-9a-f]+\.msi'
@@ -544,14 +571,57 @@ function Install-OpenRgbAndPawnIo {
         if (-not $best) { throw 'no Windows installer link on the releases page' }
         Write-Log "Latest OpenRGB release: $($best.Groups['v'].Value)"
         $msi = Save-WebFile -Url $best.Value -Destination (Join-Path $script:WorkRoot ('Downloads\' + [IO.Path]::GetFileName($best.Value)))
-        $code = Invoke-Program -FilePath "$env:windir\System32\msiexec.exe" -Arguments ('/i "{0}" /qn /norestart' -f $msi) -TimeoutMinutes 10
+        $msiexec = "$env:windir\System32\msiexec.exe"
+        $code = Invoke-Program -FilePath $msiexec -Arguments ('/i "{0}" /qn /norestart {1}' -f $msi, $script:OpenRgbMsiProperties) -TimeoutMinutes 10
+        if (-not $script:IsDryRun -and ($code -in @(0, 3010, 1641)) -and -not (Get-RgbToolsInstalled).OpenRgb) {
+            # A later MSI with other feature levels could leave the app itself out: then every feature is installed
+            # and Disable-OpenRgbService turns the service off.
+            Write-Log "$($script:OpenRgbMsiProperties) didn't install OpenRGB itself - installing all of its features." 'Warn'
+            $code = Invoke-Program -FilePath $msiexec -Arguments ('/i "{0}" /qn /norestart ADDLOCAL=ALL' -f $msi) -TimeoutMinutes 10
+        }
         Complete-InstallerResult -Name "OpenRGB $($best.Groups['v'].Value)" -Code $code
     } catch {
         Write-Log "openrgb.org download failed ($($_.Exception.Message)) - trying winget." 'Warn'
-        if (-not (Install-WingetPackage -Id $Cfg.OpenRgbWingetId -Name 'OpenRGB')) {
+        if (-not (Install-WingetPackage -Id $Cfg.OpenRgbWingetId -Name 'OpenRGB' -Custom $script:OpenRgbMsiProperties)) {
             Add-ManualStep -Title 'Install OpenRGB' -Url $Cfg.OpenRgbReleasesUrl
         }
     }
+}
+
+# Stops OpenRGB's background service and sets it to Disabled (see $script:OpenRgbMsiProperties). Also when OpenRGB
+# was installed before. Nothing to do when there is no such service.
+function Disable-OpenRgbService {
+    $task = 'OpenRGB: background service'
+    $svc = Get-Service -Name 'OpenRGB' -ErrorAction SilentlyContinue
+    if (-not $svc) {
+        if ($script:IsDryRun) {
+            Write-Log 'would stop the OpenRGB service and set it to Disabled if one is installed' 'Dry'
+            Add-Result -Task $task -Status OK -Detail 'none installed'
+        } elseif ((Get-RgbToolsInstalled).OpenRgb) {
+            Add-Result -Task $task -Status OK -Detail 'none installed - OpenRGB runs only when you open it'
+        }
+        return
+    }
+    if ([string]$svc.StartType -eq 'Disabled' -and [string]$svc.Status -eq 'Stopped') {
+        Add-Result -Task $task -Status Skipped -Detail 'already disabled'
+        return
+    }
+    if ($script:IsDryRun) {
+        Write-Log 'would stop the OpenRGB service and set it to Disabled' 'Dry'
+        Add-Result -Task $task -Status OK -Detail 'stopped and disabled'
+        return
+    }
+    try {
+        Set-Service -Name 'OpenRGB' -StartupType Disabled -ErrorAction Stop
+        $detail = 'stopped and disabled'
+        if ([string]$svc.Status -ne 'Stopped') {
+            try {
+                if ([string]$svc.Status -ne 'StopPending') { $svc.Stop() }
+                $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+            } catch { $detail = 'disabled - it stops for good after a restart' }
+        }
+        Add-Result -Task $task -Status OK -Detail $detail
+    } catch { Add-Result -Task $task -Status Failed -Detail $_.Exception.Message }
 }
 
 # ---------------------------------------------------------------- app debloat scripts

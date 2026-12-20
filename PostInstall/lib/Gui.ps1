@@ -371,7 +371,7 @@ function Show-PostInstallGui {
         [bool]$Online = $true,
         $NvidiaDrivers = @(),   # Get-NvidiaDriveDrivers: the FoxOS drivers on Google Drive
         [string[]]$InstalledApps = @(),   # Get-InstalledApps: shown as installed and left unticked
-        $RgbInstalled = $null,  # Get-RgbToolsInstalled: step 9 is left unticked when OpenRGB and PawnIO both are
+        $RgbInstalled = $null,  # Get-RgbToolsInstalled: step 9 is left unticked when OpenRGB and PawnIO both are (and OpenRGB's service is off)
         [string]$SnapshotDir    # testing aid: save a PNG of every tab and close instead of waiting for the user
     )
     $wide = 940   # usable content width in unscaled pixels
@@ -659,20 +659,25 @@ function Show-PostInstallGui {
 
     $grpRgb, $inRgb = New-Group -Text 'RGB (guide step 9)' -Width ($wide - 20)
     $rgbBoth = [bool]($RgbInstalled -and $RgbInstalled.OpenRgb -and $RgbInstalled.PawnIo)
-    $rgbText = 'Install OpenRGB (latest release from openrgb.org) and PawnIO'
-    $rgbTip = ''
-    if ($rgbBoth) {
+    $rgbSvcOn = [bool]($RgbInstalled -and $RgbInstalled.OpenRgbServiceOn)
+    $rgbText = 'Install OpenRGB (latest release from openrgb.org, without its background service) and PawnIO'
+    $rgbTip = 'OpenRGB is installed without the Windows service that would run it in the background all the time; if that service exists, it is stopped and disabled. Open OpenRGB as administrator for RAM and motherboard RGB.'
+    if ($rgbBoth -and $rgbSvcOn) {
+        $rgbText += ' (both installed - turns off the OpenRGB service)'
+        $rgbTip = 'OpenRGB and PawnIO are already installed and are skipped, but OpenRGB''s background service is on. Ticked, so it gets stopped and disabled.'
+    } elseif ($rgbBoth) {
         $rgbText += ' (both installed)'
-        $rgbTip = 'OpenRGB and PawnIO are already installed, so this is left unticked. If ticked, both are skipped anyway.'
+        $rgbTip = 'OpenRGB and PawnIO are already installed and OpenRGB''s background service is off, so this is left unticked. If ticked, both are skipped anyway.'
     } elseif ($RgbInstalled -and $RgbInstalled.OpenRgb) {
         $rgbText += ' (OpenRGB installed)'
-        $rgbTip = 'OpenRGB is already installed and is skipped - only PawnIO gets installed.'
+        $rgbTip = 'OpenRGB is already installed and is skipped - only PawnIO gets installed. OpenRGB''s background service is stopped and disabled if it is on.'
     } elseif ($RgbInstalled -and $RgbInstalled.PawnIo) {
         $rgbText += ' (PawnIO installed)'
-        $rgbTip = 'PawnIO is already installed and is skipped - only OpenRGB gets installed.'
+        $rgbTip = 'PawnIO is already installed and is skipped - only OpenRGB gets installed, without its background service.'
     }
-    $cbRgb = New-CheckBox -Text $rgbText -Checked (-not $rgbBoth)
-    if ($rgbBoth) { $cbRgb.ForeColor = Get-UiColor 'Dim' }
+    $rgbTick = (-not $rgbBoth) -or $rgbSvcOn
+    $cbRgb = New-CheckBox -Text $rgbText -Checked $rgbTick
+    if (-not $rgbTick) { $cbRgb.ForeColor = Get-UiColor 'Dim' }
     if ($rgbTip) { $tip.SetToolTip($cbRgb, $rgbTip) }
     $inRgb.Controls.Add($cbRgb)
     $sysFlow.Controls.Add($grpRgb)
