@@ -4,7 +4,7 @@
   { "Category": "Communication", "Name": "Telegram", "Id": "Telegram.TelegramDesktop", "Match": "^Telegram Desktop" },
   { "Category": "Communication", "Name": "TeamSpeak 3", "Id": "TeamSpeakSystems.TeamSpeakClient", "Match": "^TeamSpeak 3 Client" },
 
-  { "Category": "Music & Media", "Name": "Spotify", "Id": "Spotify.Spotify", "Appx": "^SpotifyAB\\.SpotifyMusic$", "AsUser": true, "Url": "https://download.scdn.co/SpotifySetup.exe", "After": "Spotify: log in" },
+  { "Category": "Music & Media", "Name": "Spotify", "Download": "https://download.scdn.co/SpotifyFullSetupX64.exe", "InstallArgs": "/silent /skip-app-launch", "Signer": "^Spotify AB$", "AsUser": true, "Appx": "^SpotifyAB\\.SpotifyMusic$", "Url": "https://www.spotify.com/download/windows/", "After": "Spotify: log in" },
   { "Category": "Music & Media", "Name": "ImageGlass (photo viewer)", "Id": "DuongDieuPhap.ImageGlass", "After": "Set ImageGlass as the default photo viewer", "AfterUrl": "ms-settings:defaultapps" },
   { "Category": "Music & Media", "Name": "VLC media player", "Id": "VideoLAN.VLC" },
   { "Category": "Music & Media", "Name": "Audacity", "Id": "Audacity.Audacity" },
@@ -34,11 +34,11 @@
 
   { "Category": "Recording & Streaming", "Name": "OBS Studio", "Id": "OBSProject.OBSStudio" },
   { "Category": "Recording & Streaming", "Name": "Streamlabs Desktop", "Id": "Streamlabs.Streamlabs", "Match": "^Streamlabs (Desktop|OBS)" },
-  { "Category": "Recording & Streaming", "Name": "Medal (clipping)", "Id": "MedalB.V.Medal" },
+  { "Category": "Recording & Streaming", "Name": "Medal (clipping)", "Download": "https://install.medal.tv/", "InstallArgs": "--silent", "Signer": "^Medal B\\.V\\.$", "AsUser": true, "Url": "https://medal.tv/download" },
   { "Category": "Recording & Streaming", "Name": "Elgato Wave Link", "Id": "Elgato.WaveLink", "Appx": "^Elgato\\.WaveLink$" },
   { "Category": "Recording & Streaming", "Name": "ShareX (screenshots)", "Id": "ShareX.ShareX" },
 
-  { "Category": "Networking", "Name": "ExitLag", "Url": "https://www.exitlag.com/download", "Note": "ExitLag has no silent installer: the download page opens at the end" },
+  { "Category": "Networking", "Name": "ExitLag", "Download": "https://cdn.exitlag.com/SetupExitLag-{5.25.0}-x64.exe", "InstallArgs": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010 /SP-", "Signer": "^Skowsand Tecnologia", "Detect": ["%ProgramFiles%\\ExitLag\\ExitLag.exe"], "Url": "https://www.exitlag.com/download", "After": "ExitLag: log in" },
   { "Category": "Networking", "Name": "Proton VPN", "Id": "Proton.ProtonVPN" },
   { "Category": "Networking", "Name": "Mullvad VPN", "Id": "MullvadVPN.MullvadVPN" },
   { "Category": "Networking", "Name": "qBittorrent", "Id": "qBittorrent.qBittorrent" },

@@ -178,10 +178,10 @@
     },
     { "Key": "step5", "Step": "5", "Title": "Update the remaining drivers (motherboard, monitor, Realtek audio)", "Url": "{BoardSupportUrl}",
       "Details": [
-        "The Drivers tab already installs the chipset driver and the motherboard drivers it finds. What is left:",
+        "The Drivers tab already installs the chipset driver and what it finds for your devices on the motherboard's site and in the Microsoft Update Catalog. What is left:",
         "",
         "- On your motherboard's support page (the Open button) look for:",
-        "    Intel boards: Management Engine, Serial IO and HID drivers",
+        "    Intel boards: Management Engine, Serial IO and HID drivers, if a device still has none (a step of its own lists those devices)",
         "    AMD boards: USB ITE (your board may not have it)",
         "- Get your monitor's driver from the monitor maker's website if it has one: it imports your monitor's color profile.",
         "- If you plug headphones into the motherboard's minijack ports, update the Realtek Audio driver too."
@@ -326,7 +326,7 @@
       "Details": [
         "Disable the ExitLag service (it is useless). In an administrator Command Prompt:",
         "    sc config ExitLagPmService start= disabled",
-        "(the post-install does this if ExitLag was already installed when it ran)",
+        "(the post-install does this when it installs ExitLag or finds it installed)",
         "",
         "ExitLag settings:",
         "- Alerts: \"Receive an alert when a connection starts\" off, \"Receive server unavailable alerts\" off.",

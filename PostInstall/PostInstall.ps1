@@ -4,9 +4,10 @@
 
 .DESCRIPTION
     1. Detects the motherboard, CPU, GPU and devices without drivers.
-    2. Looks up the latest chipset driver (amd.com for AMD) and the board's drivers on the vendor site
-       (ASUS, ASRock, Gigabyte; MSI and others get their support page opened).
-    3. Shows a window where you pick what to do, then runs everything in order and logs it.
+    2. Looks up the latest chipset driver (amd.com for AMD), the board's drivers on the vendor site (ASUS, ASRock,
+       Gigabyte) and the PC's devices in the Microsoft Update Catalog.
+    3. Shows a window where you pick what to do, then runs everything in order and logs it. After the drivers it scans
+       for devices that have shown up since and installs their drivers too.
     4. Ends with a checklist of what still needs you (logins, anything that couldn't be done automatically).
     Nothing needs the FoxOS Discord customer role: the NVIDIA driver comes from the public FoxOS Google Drive folder,
     and the settings from the customer channels (steps 4.1, 5, 8, 10, 11, 12, 13) are in the checklist's How buttons.
@@ -155,7 +156,7 @@ $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contain
 $selectedDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url } |
     Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } })
 
-$needsWinget = @($selectedApps | Where-Object Id).Count -or $selectedBrowsers.Count -or $sel.Rgb -or $sel.Nvidia.App -or   # GitHub / link-only apps don't use winget
+$needsWinget = @($selectedApps | Where-Object Id).Count -or $selectedBrowsers.Count -or $sel.Rgb -or $sel.Nvidia.App -or   # the other apps don't use winget
     $sel.Nvidia.ControlPanel -or $sel.Nvidia.DriverMethod -eq 'NVCleanstall'   # their Store / winget fallback when the Desktop file is missing
 if ($online -and $needsWinget) {
     Invoke-Section 'Preparing winget' {
@@ -177,9 +178,23 @@ if ($selectedBrowsers.Count) {
     }
 }
 
-if ($selectedDrivers.Count -or $sel.OpenSupportPage) {
-    Invoke-Section 'Motherboard drivers' {
+# Devices without a driver that the Update Catalog couldn't be asked about while the window was prepared: tried again after
+# the drivers, unless another source's driver for them was in the list (then ticking it was the user's choice).
+$listed = @($catalog.Items | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId })
+$unchecked = @($catalog.Status.Unchecked | Where-Object { $_.State -eq 'Missing' -and $listed -notcontains $_.PnpId } | ForEach-Object PnpId)
+foreach ($id in $unchecked) { $script:DeviceNotes[$id] = "couldn't be looked up (the Update Catalog didn't answer)" }
+if (-not $online) { foreach ($d in @($hw.Devices | Where-Object State -eq 'Missing')) { $script:DeviceNotes[$d.PnpId] = "couldn't be looked up (no internet connection)" } }
+$rescan = $online -and $sel.RescanDevices -ne $false -and ($selectedDrivers.Count -or $unchecked)
+if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingDevices.Count) {
+    Invoke-Section 'Drivers' {
         foreach ($d in $selectedDrivers) { Install-DriverItem -Item $d -Silent:([bool]$sel.DriversSilent) }
+        if ($rescan) {
+            Install-NewDeviceDrivers -Hw $hw -Known @($hw.Devices | ForEach-Object PnpId | Where-Object { $unchecked -notcontains $_ }) -Silent:([bool]$sel.DriversSilent)
+        }
+        if (-not $script:IsDryRun) {
+            $declined = @($catalog.Items | Where-Object { $sel.Drivers -notcontains $_.Url } | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId })
+            Add-MissingDeviceStep -Declined $declined -SupportUrl $catalog.Status.SupportUrl
+        }
         if ($sel.OpenSupportPage -and $catalog.Status.SupportUrl) {
             Add-ManualStep -Title "Check the $($hw.BoardVendor) support page for $($hw.BoardProduct) drivers" -Url $catalog.Status.SupportUrl -Note 'chipset, LAN, Wi-Fi/Bluetooth, Intel ME / Serial IO if listed'
         }

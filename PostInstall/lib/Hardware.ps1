@@ -77,14 +77,42 @@ function Get-DeviceMatchIds {
     $ids = New-Object System.Collections.Generic.List[string]
     foreach ($id in @($HardwareIds)) { if ($id) { $ids.Add((ConvertTo-MatchId $id)) } }
     foreach ($id in @($CompatibleIds)) { if ($id -and $id -match 'DEV_|PID_') { $ids.Add((ConvertTo-MatchId $id)) } }
+    foreach ($id in $ids.ToArray()) { if ($id -match '^ACPI\\VEN_([0-9A-Z]{3,4})&DEV_([0-9A-F]{4})$') { $ids.Add("ACPI\$($Matches[1])$($Matches[2])") } }   # normally listed as well
     return @($ids | Select-Object -Unique)
+}
+
+# What to search the Microsoft Update Catalog for, best first (nothing for IDs that don't name a maker). The catalog
+# only knows IDs the way drivers list them: ACPI\INTC1085, not Windows' ACPI\VEN_INTC&DEV_1085, and neither
+# instance paths (ACPI\INTC1078\2&DABA3FF&0) nor revisions. Sound chips are searched with the board's own ID (SUBSYS):
+# their drivers are made per board.
+function Get-DeviceSearchIds {
+    param([Parameter(Mandatory)]$Device)
+    $first = { param([string]$Rx) foreach ($i in @($Device.Ids)) { $m = [regex]::Match([string]$i, $Rx); if ($m.Success) { return $m.Value } } }
+    $chip = & $first '^PCI\\VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}'
+    if ($chip) { return @($chip, (& $first '^PCI\\VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}&SUBSYS_(?!0{8})[0-9A-F]{8}') | Where-Object { $_ }) }
+    $sound = & $first '^HDAUDIO\\FUNC_01&VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}&SUBSYS_[0-9A-F]{8}'
+    if ($sound) { return @($sound) }
+    foreach ($i in @($Device.Ids)) {
+        if ($i -match '^ACPI\\(?:VEN_([0-9A-Z]{3,4})&DEV_|([A-Z]{3,4}|[0-9A-Z]{4}))([0-9A-F]{4})(?![0-9A-Z])') {
+            $maker = "$($Matches[1])$($Matches[2])"
+            if ($maker -in 'PNP', 'ACPI') { continue }   # standard parts of every PC
+            return @("ACPI\$maker$($Matches[3])")
+        }
+        if ($i -match '^(?:USB|HID)\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}' -or $i -match '^SWC\\(?!GENERIC$)' -or $i -match '^MONITOR\\') {
+            return @($i -replace '&REV_[0-9A-F]+', '')
+        }
+        if ($i -match '^[A-Z0-9]+\\.*(?:VEN|VID)_') { return @($i -replace '&REV_[0-9A-F]+', '') }
+    }
 }
 
 # Maps a device (by hardware/compatible IDs and name) to the driver category that would fix it.
 function Get-DeviceDriverCategory {
     param([string]$Name, [string[]]$Ids)
     $s = (($Ids + $Name) -join ' ').ToUpperInvariant()
-    if ($s -match 'ACPI\\(INT33D5|INTC1051|INTC1054|INTC1070|INTC1078)')          { return 'HID' }
+    if ($s -match '(^|\s)SWC\\')                                                   { return 'Software' }
+    if ($s -match '(^|\s)MONITOR\\')                                               { return 'Monitor' }
+    # Intel HID Event Filter, IDs from its .inf (2.2.2.20)
+    if ($s -match 'ACPI\\(INT33D5|INTC(1051|1054|1070|1076|1077|1078|107B|10CB|10CC|10F1|10F2|110E|1134|113B|114F))') { return 'HID' }
     if ($s -match 'ACPI\\(INT34|INT33C|INTC10[0-9A-F]{2})')                        { return 'SerialIO' }
     if ($s -match 'PCI\\VEN_8086' -and $s -match 'CC_0780|MANAGEMENT ENGINE|HECI')  { return 'ME' }
     if ($s -match 'PCI\\VEN_8086' -and $s -match 'CC_0C80|CC_0700|SERIAL')          { return 'SerialIO' }
@@ -101,6 +129,93 @@ function Get-DeviceDriverCategory {
     return 'Other'
 }
 
+# Virtual devices (made by a program or a driver), disks, volumes and firmware: nothing to look up a driver for.
+$script:VirtualDeviceRx = '^(ROOT|HTREE|UMB|SW|STORAGE|SCSI|NVME|ACPI_HAL|UEFI)\\'
+$script:NoDriverCodes = 1, 10, 18, 28, 31, 39   # no driver (28), or it can't start because of the driver
+# Windows gives a software component that has no driver yet this placeholder ("Generic software component"), without an error.
+$script:PlaceholderInf = 'c_swcomponent.inf'
+
+# The driver a device uses right now ($null: none), as on the Driver tab in Device Manager. From the registry: Windows' own
+# list (WMI's Win32_PnPSignedDriver) keeps showing the old drivers for minutes after an installation.
+function Get-DeviceDriver {
+    param([string]$PnpId)
+    $control = 'SYSTEM\CurrentControlSet'
+    $dev = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$control\Enum\$PnpId")
+    if (-not $dev) { return $null }
+    $link = [string]$dev.GetValue('Driver')
+    $dev.Close()
+    $key = if ($link) { [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$control\Control\Class\$link") } else { $null }
+    if (-not $key) { return $null }
+    $date = if ([string]$key.GetValue('DriverDate') -match '^(\d{1,2})-(\d{1,2})-(\d{4})$') { New-Object datetime ([int]$Matches[3]), ([int]$Matches[1]), ([int]$Matches[2]) } else { $null }
+    $drv = [pscustomobject]@{
+        DriverProviderName = ([string]$key.GetValue('ProviderName') -replace '^@.*;', '')
+        DriverVersion      = [string]$key.GetValue('DriverVersion')
+        DriverDate         = $date
+        InfName            = [string]$key.GetValue('InfPath')
+        MatchingId         = ConvertTo-MatchId ([string]$key.GetValue('MatchingDeviceId'))   # the device ID it was picked by
+    }
+    $key.Close()
+    return $drv
+}
+
+function Read-PnpDevices {
+    $pnp = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue)
+    $signed = @{}
+    foreach ($d in $pnp) { if ($d.PNPDeviceID) { $signed[$d.PNPDeviceID.ToUpperInvariant()] = Get-DeviceDriver $d.PNPDeviceID } }
+    return [pscustomobject]@{ Signed = $signed; Pnp = $pnp }
+}
+
+# Every device in Device Manager that can need a driver, with its IDs and driver state. State: Missing (no driver, or it can't
+# start with the one it has), Generic (Windows' own driver) or Vendor.
+function Get-DeviceInventory {
+    param($Pnp = (Read-PnpDevices))
+    foreach ($d in $Pnp.Pnp) {
+        $pnpId = [string]$d.PNPDeviceID
+        if (-not $pnpId -or $pnpId -match $script:VirtualDeviceRx) { continue }
+        $code = [int]$d.ConfigManagerErrorCode   # (a name instead of a number once the PnpDevice module is loaded)
+        if ($code -eq 22) { continue }   # disabled on purpose
+        $all = @($d.HardwareID) + @($d.CompatibleID)
+        # Software devices: only the components drivers bring along (Intel ME, sound effects); displays: only monitors.
+        if ($pnpId -match '^SWD\\' -and ($all -join ' ') -notmatch 'SWC\\') { continue }
+        if ($pnpId -match '^(DISPLAY|MONITOR)\\' -and ($all -join ' ') -notmatch 'MONITOR\\') { continue }
+        $ids = @(Get-DeviceMatchIds -HardwareIds $d.HardwareID -CompatibleIds $d.CompatibleID)
+        if (-not $ids) {
+            # No IDs reported: the device path without its last part (ACPI\INTC1078\2&DABA3FF&0 -> ACPI\INTC1078).
+            $ids = @(ConvertTo-MatchId (($pnpId -split '\\')[0..1] -join '\'))
+        }
+        $drv = $Pnp.Signed[$pnpId.ToUpperInvariant()]
+        $provider = if ($drv) { [string]$drv.DriverProviderName } else { '' }
+        $inf = if ($drv) { [string]$drv.InfName } else { '' }
+        # (A software component without any .inf: Windows hasn't got round to the placeholder yet.)
+        $placeholder = $inf -eq $script:PlaceholderInf -or (-not $inf -and $pnpId -match '^SWD\\')
+        $state = if ($code -in $script:NoDriverCodes -or $placeholder) { 'Missing' }
+                 elseif (-not $provider -or $provider -match '^Microsoft') { 'Generic' }
+                 else { 'Vendor' }
+        [pscustomobject]@{
+            Name           = if ($d.Name) { $d.Name } else { 'Unknown device' }
+            PnpId          = $pnpId
+            Ids            = $ids
+            Category       = Get-DeviceDriverCategory -Name $d.Name -Ids ($all + $ids)
+            Vendor         = Get-IdVendor -Ids ($all + $pnpId)
+            ErrorCode      = $code
+            State          = $state
+            DriverProvider = if ($placeholder) { '' } else { $provider }
+            DriverVersion  = if ($drv -and -not $placeholder) { [string]$drv.DriverVersion } else { '' }
+            DriverDate     = if ($drv -and -not $placeholder -and $drv.DriverDate) { ([datetime]$drv.DriverDate).Date } else { $null }
+            InfName        = $inf
+        }
+    }
+}
+
+# The devices of -Devices without a working driver, for the summary: name, category, error code and the ID to search for.
+function Get-MissingDevices {
+    param($Devices)
+    foreach ($d in @($Devices | Where-Object State -eq 'Missing')) {
+        $id = @(Get-DeviceSearchIds $d) + @($d.Ids) | Select-Object -First 1
+        [pscustomobject]@{ Name = $d.Name; Category = $d.Category; Vendor = $d.Vendor; ErrorCode = $d.ErrorCode; HardwareId = $id }
+    }
+}
+
 function Get-HardwareInfo {
     $bb   = Get-CimInstance Win32_BaseBoard
     $cs   = Get-CimInstance Win32_ComputerSystem
@@ -110,11 +225,9 @@ function Get-HardwareInfo {
     $enc  = Get-CimInstance Win32_SystemEnclosure -ErrorAction SilentlyContinue | Select-Object -First 1
 
     # Driver info per device (provider tells us whether a vendor driver or an inbox driver is in use).
-    $signed = @{}
-    Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | ForEach-Object {
-        if ($_.DeviceID) { $signed[$_.DeviceID.ToUpperInvariant()] = $_ }
-    }
-    $pnp = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue)
+    $read = Read-PnpDevices
+    $signed = $read.Signed
+    $pnp = $read.Pnp
 
     $cpuVendor = if ($cpu.Manufacturer -match 'Intel') { 'Intel' } elseif ($cpu.Manufacturer -match 'AMD') { 'AMD' } else { 'Other' }
 
@@ -155,45 +268,9 @@ function Get-HardwareInfo {
     }
     $net = @($net | Sort-Object PnpId -Unique)
 
-    # Devices that have no driver (code 28) or failed to start because of the driver (code 1/10/31/39).
-    $missing = foreach ($d in $pnp | Where-Object { $_.ConfigManagerErrorCode -in 1, 10, 18, 28, 31, 39 }) {
-        $ids = @($d.HardwareID) + @($d.CompatibleID)
-        [pscustomobject]@{
-            Name      = if ($d.Name) { $d.Name } else { 'Unknown device' }
-            Category  = Get-DeviceDriverCategory -Name $d.Name -Ids $ids
-            Vendor    = Get-IdVendor -Ids ($ids + $d.PNPDeviceID)
-            ErrorCode = $d.ConfigManagerErrorCode
-            HardwareId = if ($d.HardwareID) { @($d.HardwareID)[0] } else { $d.PNPDeviceID }
-        }
-    }
-    $missing = @($missing)
-
-    # Every physical device with its IDs and driver state, for matching driver packages by hardware ID.
-    # Software devices (SWD, ROOT...) only exist once a driver created them, so they are left out.
-    $devices = foreach ($d in $pnp) {
-        if (-not $d.PNPDeviceID -or $d.PNPDeviceID -match '^(SWD|ROOT|HTREE|UMB|SW|STORAGE|SCSI|DISPLAY|MONITOR)\\') { continue }
-        if ($d.ConfigManagerErrorCode -eq 22) { continue }   # disabled on purpose
-        $ids = Get-DeviceMatchIds -HardwareIds $d.HardwareID -CompatibleIds $d.CompatibleID
-        if (-not $ids) { continue }
-        $drv = $signed[$d.PNPDeviceID.ToUpperInvariant()]
-        $provider = if ($drv) { [string]$drv.DriverProviderName } else { '' }
-        $state = if ($d.ConfigManagerErrorCode -in 1, 10, 18, 28, 31, 39) { 'Missing' }
-                 elseif (-not $provider -or $provider -match '^Microsoft') { 'Generic' }
-                 else { 'Vendor' }
-        $all = @($d.HardwareID) + @($d.CompatibleID)
-        [pscustomobject]@{
-            Name           = if ($d.Name) { $d.Name } else { 'Unknown device' }
-            PnpId          = $d.PNPDeviceID
-            Ids            = $ids
-            Category       = Get-DeviceDriverCategory -Name $d.Name -Ids $all
-            Vendor         = Get-IdVendor -Ids ($all + $d.PNPDeviceID)
-            ErrorCode      = $d.ConfigManagerErrorCode
-            State          = $state
-            DriverProvider = $provider
-            DriverVersion  = if ($drv) { [string]$drv.DriverVersion } else { '' }
-        }
-    }
-    $devices = @($devices)
+    # Every device with its IDs and driver state, for matching drivers by hardware ID, and those without a working driver.
+    $devices = @(Get-DeviceInventory -Pnp $read)
+    $missing = @(Get-MissingDevices -Devices $devices)
 
     # Logitech G mice on USB (by cable or through their receiver) that Onboard Memory Manager supports.
     $logiMice = @($pnp | Where-Object { $_.PNPClass -eq 'Mouse' -and $_.ConfigManagerErrorCode -eq 0 } | ForEach-Object {
@@ -209,9 +286,6 @@ function Get-HardwareInfo {
         Where-Object { [string]$_.Model -match '^\s*(?:NVMe\s+)?Samsung\s+(?:SSD|PSSD|Portable\s+SSD)\b(?!\s+[PSC]M\d)' } |
         ForEach-Object { ([string]$_.Model -replace '^\s*NVMe\s+', '' -replace '\s+(SCSI\s+Disk|USB(\s+Disk)?)\s+Device$', '').Trim() } |
         Select-Object -Unique)
-
-    # Intel ME driver present?
-    $meiOk = [bool]($pnp | Where-Object { $_.Name -match 'Management Engine Interface|Intel\(R\) MEI' -and $_.ConfigManagerErrorCode -eq 0 })
 
     $chassis = @($enc.ChassisTypes)
     $isLaptop = [bool]($chassis | Where-Object { $_ -in 8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32 })
@@ -241,7 +315,6 @@ function Get-HardwareInfo {
         NetDevices        = $net
         Devices           = $devices
         MissingDevices    = $missing
-        MeiInstalled      = $meiOk
         LogitechGMice     = $logiMice
         HasLogitechGMouse = $logiMice.Count -gt 0
         SamsungSsds       = $samsungSsds
@@ -260,7 +333,7 @@ function Write-HardwareSummary {
     if ($Hw.HasLogitechGMouse) { Write-Log ("Mouse       : Logitech {0}" -f ($Hw.LogitechGMice -join ', ')) }
     if ($Hw.MissingDevices.Count) {
         Write-Log "$($Hw.MissingDevices.Count) device(s) without a working driver:" 'Warn'
-        foreach ($m in $Hw.MissingDevices) { Write-Log ("  [{0}] {1} - {2} (code {3})" -f $m.Category, $m.Name, $m.HardwareId, $m.ErrorCode) 'Warn' }
+        foreach ($m in $Hw.MissingDevices) { Write-Log ("  [{0}] {1} - {2}{3}" -f $m.Category, $m.Name, $m.HardwareId, $(if ($m.ErrorCode) { " (code $($m.ErrorCode))" } else { '' })) 'Warn' }
     } else {
         Write-Log 'All devices have drivers.' 'Ok'
     }

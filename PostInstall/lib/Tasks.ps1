@@ -118,9 +118,8 @@ function Invoke-BrowserTweaks {
 # ---------------------------------------------------------------- NVIDIA
 
 function Test-NvidiaDriver {
-    $d = Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.DriverProviderName -match 'NVIDIA' }
-    return [bool]$d
+    $cards = @(Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" -ErrorAction SilentlyContinue)
+    return [bool]($cards | Where-Object { (Get-DeviceDriver $_.PNPDeviceID).DriverProviderName -match 'NVIDIA' })
 }
 
 # Windows' NVIDIA driver version (e.g. 32.0.15.9135) as NVIDIA writes it (591.35).
@@ -385,6 +384,11 @@ function Get-InstalledApps {
     $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    # Elevated with another admin account: HKCU is that account's, so look at the signed-in user's apps too.
+    $sid = Get-ConsoleUserSid
+    if ($sid -and $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+        $keys += "Registry::HKEY_USERS\$sid\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    }
     $entries = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } |
         ForEach-Object { [pscustomobject]@{ Name = [string]$_.DisplayName; Version = "$($_.DisplayVersion) $($_.DisplayName)" } })
     $appx = $null
@@ -495,14 +499,90 @@ function Install-GitHubReleaseApp {
     }
 }
 
+# A "Download" link with a version in braces (SetupExitLag-{5.25.0}-x64.exe) means that version or a newer one. For makers
+# without a "latest" link: ExitLag brings out a version every two to four weeks and soon takes the old ones offline, so a
+# fixed link wouldn't last. Asks the server which of the version numbers that can follow exist; returns the newest one's link.
+function Resolve-DownloadUrl {
+    param([Parameter(Mandatory)][string]$Url)
+    $m = [regex]::Match($Url, '\{(\d+)\.(\d+)\.(\d+)\}')
+    if (-not $m.Success) { return $Url }
+    $major, $minor, $patch = foreach ($g in 1..3) { [int]$m.Groups[$g].Value }
+    $versions = @(
+        foreach ($p in 0..4) { "$major.$minor.$($patch + $p)" }
+        foreach ($n in 1..8) { foreach ($p in 0..4) { "$major.$($minor + $n).$p" } }
+        foreach ($n in 0..1) { foreach ($p in 0..4) { "$($major + 1).$n.$p" } }
+    )
+    $byUrl = @{}
+    foreach ($v in $versions) { $byUrl[$Url.Replace($m.Value, $v)] = [version]$v }
+    $best = Get-ExistingWebFiles -Urls @($byUrl.Keys) | Sort-Object { $byUrl[$_] } -Descending | Select-Object -First 1
+    if (-not $best) { throw "no version from $major.$minor.$patch on found on $(([uri]($Url -replace '[{}]')).Host)" }
+    Write-Log "Newest version: $($byUrl[$best])"
+    return $best
+}
+
+# Throws (and deletes the file) unless it has a valid digital signature of its maker. Signer: a regex for the name in it.
+function Assert-FileSignedBy {
+    param([Parameter(Mandatory)][string]$Path, [string]$Signer)
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    $by = if ($sig.SignerCertificate) { $sig.SignerCertificate.GetNameInfo('SimpleName', $false) } else { 'nobody' }
+    if ($sig.Status -eq 'Valid' -and $by -match $Signer) { Write-Log "Signature OK ($by)"; return }
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    throw "the downloaded file was not started: its signature isn't its maker's ($($sig.Status), signed by $by)"
+}
+
+# Apps installed silently with their maker's own installer (Download, InstallArgs, Signer), for what winget can't do:
+# ExitLag isn't in winget, its Medal version is no longer online, and it refuses Spotify on FoxOS (see
+# Invoke-AsLoggedOnUser). AsUser: an app that belongs into the signed-in user's profile.
+function Install-DownloadedApp {
+    param([Parameter(Mandatory)]$App)
+    $name = $App.Name
+    Write-Log "Installing $name (its own installer, from $(([uri]($App.Download -replace '[{}]')).Host))" 'Step'
+    if (@(Get-InstalledApps -Apps @($App)).Count) { Add-Result -Task $name -Status Skipped -Detail 'already installed'; return $true }
+    $good = 0, 3010, 1641
+    try {
+        $url = Resolve-DownloadUrl -Url $App.Download
+        $leaf = [IO.Path]::GetFileName(([uri]$url).AbsolutePath)
+        if ($leaf -notmatch '\.exe$') { $leaf = (Get-SafeFileName (Get-AppShortName $name)) + '.exe' }   # a link that only redirects to the file
+        $file = Join-Path $script:WorkRoot "Downloads\$leaf"
+        if (-not $script:IsDryRun) {
+            # No leftover from an earlier run: Spotify's installer has the same name in every version.
+            Remove-Item -LiteralPath $file, "$file.part" -Force -ErrorAction SilentlyContinue
+        }
+        [void](Save-WebFile -Url $url -Destination $file)
+        if (-not $script:IsDryRun) { Assert-FileSignedBy -Path $file -Signer $App.Signer }
+        $code = if ($App.AsUser) {
+            Invoke-AsLoggedOnUser -CommandLine ('"{0}" {1}' -f $file, $App.InstallArgs) -TimeoutMinutes 20   # Medal's loads 130 MB itself
+        } else {
+            Invoke-Program -FilePath $file -Arguments ([string]$App.InstallArgs) -TimeoutMinutes 10
+        }
+        if (-not $script:IsDryRun -and $null -ne $code) {
+            # What counts is whether the app is there now, not only what its installer says.
+            for ($i = 0; $i -lt 5; $i++) {
+                $there = @(Get-InstalledApps -Apps @($App)).Count -gt 0
+                if ($there) { break }
+                Start-Sleep -Seconds 2
+            }
+            if (-not $there -and $code -in $good) { throw "the installer finished, but $name isn't in the list of installed apps" }
+            if ($there -and $code -notin $good) { Write-Log "The installer's exit code is $code, but $name is installed."; $code = 0 }
+        }
+        Complete-InstallerResult -Name $name -Code $code
+        return ($code -in $good)
+    } catch {
+        Add-Result -Task $name -Status Failed -Detail $_.Exception.Message
+        return $false
+    }
+}
+
 function Install-SelectedApps {
     param([Parameter(Mandatory)]$Apps)
     foreach ($a in $Apps) {
         if ($a.GitHub) {
             $ok = Install-GitHubReleaseApp -App $a
+        } elseif ($a.Download) {
+            $ok = Install-DownloadedApp -App $a
         } elseif ($a.Id) {
             $src = if ($a.Source) { $a.Source } else { 'winget' }
-            $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -AsUser:([bool]$a.AsUser) -Scope ([string]$a.Scope)
+            $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -Scope ([string]$a.Scope)
             if ($ok -and $a.Portable) { Add-PortableShortcut -Id $a.Id -Name $a.Name }
         } else {
             Add-Result -Task $a.Name -Status Manual -Detail 'no silent installer - download page opens at the end'
@@ -780,20 +860,21 @@ namespace PostInstall {
     } catch { Add-Result -Task $task -Status Failed -Detail $_.Exception.Message }
 }
 
-# ExitLag: its ExitLagPmService service isn't needed (ExitLag channel of the guide).
+# ExitLag: its ExitLagPmService service isn't needed (ExitLag channel of the guide). It's Intel's PresentMon, which only
+# measures FPS and hardware data; the connection doesn't use it.
 function Disable-ExitLagService {
     $task = 'ExitLag: disable ExitLagPmService'
     $svc = Get-Service -Name 'ExitLagPmService' -ErrorAction SilentlyContinue
     if (-not $svc) {
         if ($script:IsDryRun) { Write-Log 'would disable the ExitLagPmService service if ExitLag is installed' 'Dry' }
-        Add-Result -Task $task -Status Skipped -Detail 'ExitLag not installed yet - the checklist has the command for later'
+        Add-Result -Task $task -Status Skipped -Detail 'ExitLag is not installed'
         return
     }
     if ($script:IsDryRun) { Write-Log 'would run: sc config ExitLagPmService start= disabled' 'Dry'; Add-Result -Task $task -Status OK; return }
     try {
         & sc.exe config ExitLagPmService start= disabled | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "sc.exe exit code $LASTEXITCODE" }
-        if ($svc.Status -eq 'Running') { Stop-Service -Name 'ExitLagPmService' -Force -ErrorAction SilentlyContinue }
+        if ($svc.Status -ne 'Stopped') { Stop-Service -Name 'ExitLagPmService' -Force -ErrorAction SilentlyContinue }
         Add-Result -Task $task -Status OK
     } catch { Add-Result -Task $task -Status Failed -Detail $_.Exception.Message }
 }

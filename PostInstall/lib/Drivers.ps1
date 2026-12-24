@@ -1,10 +1,11 @@
-# Driver catalog: latest AMD chipset from amd.com, board drivers from the motherboard vendor's
-# support site (ASUS, ASRock, Gigabyte), kept only when their .inf files list a hardware ID of a
-# device in this PC, recommendations based on each device's driver state, and installation.
+# Drivers: latest AMD chipset from amd.com, board drivers from the motherboard vendor's support site (ASUS, ASRock,
+# Gigabyte) and a lookup of the PC's devices in the Microsoft Update Catalog. Kept only when made for a hardware ID of a
+# device in this PC, recommended by each device's driver state, installed, then scanned again for devices that only show
+# up once their parent has a driver.
 # Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 
 $script:DriversLibDir = $PSScriptRoot
-$script:DriverCategoryOrder = @('Chipset', 'ME', 'SerialIO', 'HID', 'LAN', 'WLAN', 'Bluetooth', 'Audio', 'USB', 'Storage', 'Graphics', 'Utility', 'Other')
+$script:DriverCategoryOrder = @('Chipset', 'ME', 'SerialIO', 'HID', 'Software', 'LAN', 'WLAN', 'Bluetooth', 'Audio', 'USB', 'Storage', 'Monitor', 'Graphics', 'Utility', 'Other')
 
 # Silent switches for installers we know. First match wins, so specific installers come before wrappers.
 # Program: its name in Programs and Features. When the installer returns an unknown exit code, the
@@ -91,7 +92,7 @@ function New-DriverItem {
         Devices     = @()
         HardwareIds = @()   # set when the source already says which hardware IDs the driver is for
         Installed   = ''
-        Targets     = @()   # devices it is offered for (PnpId, Name, Version and State before, Switch), checked after installing
+        Targets     = @()   # devices it is offered for (PnpId, Name, Ids, Version and State before), checked after installing
     }
 }
 
@@ -185,7 +186,7 @@ function Get-AsrockDrivers {
         if ($row -match "ClickRate\('(?<c>[^']*)',\s*'(?<v>[^']*)'") { $cat = $Matches.c; $ver = $Matches.v }
         $desc = if ($row -match '<td align=left>(?<d>.*?)(<br>|</td>)') { ($Matches.d -replace '<[^>]+>', '').Trim() } else { $cat }
         $date = $null
-        if ($row -match '<td>(?<dt>\d{4}/\d{1,2}/\d{1,2})</td>') { $date = [datetime]::ParseExact($Matches.dt, 'yyyy/M/d', $null) }
+        if ($row -match '<td>(?<dt>\d{4}/\d{1,2}/\d{1,2})</td>') { $date = [datetime]::ParseExact($Matches.dt, 'yyyy/M/d', [Globalization.CultureInfo]::InvariantCulture) }
         $size = if ($row -match '<td>(?<s>[\d.]+\s*[KMG]B)</td>') { $Matches.s } else { '' }
         $title = ($desc -replace '\s+ver:.*$', '').Trim()
         if (-not $title) { $title = $cat }
@@ -270,13 +271,14 @@ function Get-LocalDriverItems {
 # zip's directory and the .inf files with HTTP range requests, not the whole download.
 
 $script:InfIdRx = New-Object Text.RegularExpressions.Regex (
-    '(?i)(?<![\w\\])(?:(?:PCI|USB|HDAUDIO|ACPI|HID|BTHENUM|BTH|INTELAUDIO|SD|SDIO|UEFI|USB4|TBT|NVME|MEI)\\[^\s,;"%.]+|\*[A-Z]{3,4}[0-9A-F]{4}\b)'),
+    '(?i)(?<![\w\\])(?:(?:PCI|USB|HDAUDIO|ACPI|HID|BTHENUM|BTH|INTELAUDIO|SD|SDIO|USB4|TBT|NVME|MEI|SWC|MONITOR)\\[^\s,;"%.]+|\*[A-Z]{3,4}[0-9A-F]{4}\b)'),
     ([Text.RegularExpressions.RegexOptions]::Compiled)
 $script:MaxInfBytes = 4MB
 $script:MaxInfFiles = 120
 # Extension and software-component INFs only add to another driver; they don't drive the device.
 $script:AddOnInfClassRx = '(?im)^\s*Class\s*=\s*"?(Extension|SoftwareComponent)\b|^\s*ClassGuid\s*=\s*\{?(e2f84ce7-8efa-411c-aa69-97454ca4cb57|5c4c3332-344d-483c-8739-259e934c9cc8)'
-$script:HwIdCacheVersion = 2
+$script:SoftwareInfClassRx = '(?im)^\s*Class\s*=\s*"?SoftwareComponent\b|^\s*ClassGuid\s*=\s*\{?5c4c3332-344d-483c-8739-259e934c9cc8'
+$script:HwIdCacheVersion = 3
 # Intel Wi-Fi chips the current Intel package no longer supports (7260, 3160, 7265, 3165, 3168, 8260, 8265).
 $script:IntelLegacyWifiRx = 'PCI\\VEN_8086&DEV_(08B[1-4]|095[AB]|316[56]|24F[3-6]|24FB|24FD)'
 
@@ -521,241 +523,491 @@ function Get-PackageHardwareIds {
     return [pscustomobject]@{ Ok = $true; Infs = @($infs) }
 }
 
-# ---------------------------------------------------------------- Realtek Ethernet
-# - realtek.com, for the 2.5G / 5G / 10G chips (RTL8125/8126/8127) on Windows 11: always the
-#   "Win11 Auto Installation Program (NetAdapterCx) - Not Support Power Saving" package, the FoxOS choice. Each
-#   download sits behind a captcha, so the script reads the public version list and, when the driver is needed,
-#   opens the download page for the user and picks the file up from the Downloads folder.
-# - the Microsoft Update Catalog for every other Realtek chip, Windows 10, or when realtek.com can't be read:
-#   every Realtek network driver Microsoft distributes, searchable by hardware ID, as small INF-only .cab files.
-# Realtek version numbers: NetAdapterCx 11.031.20 on the site = driver 1126.31.20.x for an RTL8126 (11 + the chip's
-# last two digits); NDIS 10.80.20 = 10.80.20.x. The third number is the build: 20 = "Not Support Power Saving",
-# 50 = with power saving. The fourth is the build date (1126.31.20.603 = June 3). The site doesn't show it, and
-# its update date is the package's, not the driver's: the 11.031.20 package dated 2026/10/05 holds the June 3
-# build (x.031.20.0603) for every chip. So only the first three numbers are compared.
-
-$script:RealtekLanListUrl = 'https://www.realtek.com/Download/List?cate_id=584'
-# Intel's Wi-Fi driver page (refuses scripts): the checklist link when the catalog package doesn't list a card.
-$script:IntelWifiDownloadUrl = 'https://www.intel.com/content/www/us/en/download/19351/intel-wireless-wi-fi-drivers-for-windows-10-and-windows-11.html'
+# ---------------------------------------------------------------- Microsoft Update Catalog
+# Every driver Windows Update knows, searchable by hardware ID, as small packages of .inf files (.cab). Often newer than
+# the motherboard's site, and it also covers boards whose site refuses scripts (Gigabyte, MSI). What to know about it:
+# - A search shows 25 rows, newest first, but out of at most 1000 hits: for common chips the newest drivers aren't among
+#   them. With the year added ("PCI\VEN_8086&DEV_7A68 2026" - each entry's description names it) they are.
+# - After some 200 searches within a few minutes it answers "Too many search requests" for about three minutes. So there is
+#   one search per driver package instead of one per device, a limit per run, and answers are kept for half a day.
+# - A row doesn't say which hardware IDs and which processor an entry is for. Its details page does.
+# - The same driver is listed many times: once per PC maker and Windows version it was published for.
 
 $script:CatalogBase = 'https://www.catalog.update.microsoft.com'
-$script:Win11ReleaseBuilds = @{ '21H2' = 22000; 'Cobalt' = 22000; '22H2' = 22621; 'Nickel' = 22621; '23H2' = 22631; '24H2' = 26100; 'Germanium' = 26100; '25H2' = 26200 }
+$script:CatalogMaxSearches = 60
+$script:CatalogCacheHours = 12
+$script:CatalogSearches = 0      # sent in this run
+$script:CatalogBusy = $null      # since when it asks to wait
+$script:CatalogDown = ''         # why it can't be reached
+$script:CatalogFails = 0         # pages that failed in a row
+$script:CatalogUnread = @{}      # entries whose details page failed (url -> error), not asked for again
+$script:CatalogCache = $null
+$script:Win11ReleaseBuilds = @{ '21H2' = 22000; 'Cobalt' = 22000; '22H2' = 22621; 'Nickel' = 22621; '23H2' = 22631; '24H2' = 26100; 'Germanium' = 26100; '25H2' = 26200; '26H1' = 28000; '26H2' = 26300 }
+# Checklist links for when a driver couldn't be installed. intel.com refuses scripts, so these pages open in the browser.
+$script:IntelWifiDownloadUrl = 'https://www.intel.com/content/www/us/en/download/19351/intel-wireless-wi-fi-drivers-for-windows-10-and-windows-11.html'
+$script:IntelMeDownloadUrl = 'https://www.intel.com/content/www/us/en/download/682431/intel-management-engine-drivers-for-windows-10-and-windows-11.html'
 
-function Search-UpdateCatalog {
-    param([Parameter(Mandatory)][string]$Query)
-    $html = Get-WebText -Url ("$script:CatalogBase/Search.aspx?q=" + [uri]::EscapeDataString($Query))
-    foreach ($m in [regex]::Matches($html, '(?s)<tr id="(?<id>[0-9a-f\-]{36})_R\d+".*?</tr>')) {
-        $cells = @([regex]::Matches($m.Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object {
-                [Net.WebUtility]::HtmlDecode((($_.Groups[1].Value -replace '<[^>]+>', ' ') -replace '\s+', ' ').Trim()) })
-        if ($cells.Count -lt 7) { continue }
-        $date = $null
-        try { $date = [datetime]::Parse($cells[4], [Globalization.CultureInfo]::GetCultureInfo('en-US')) } catch {}
-        [pscustomobject]@{
-            Id = $m.Groups['id'].Value; Title = $cells[1]; Products = $cells[2]; Classification = $cells[3]
-            Date = $date; Version = $cells[5]; Size = ($cells[6] -replace '\s+\d+$', '')
-        }
-    }
+# Rows of a search result page: @{ Busy; Total; Rows }. Throws when it isn't a result page.
+function ConvertFrom-CatalogSearchPage {
+    param([Parameter(Mandatory)][string]$Html)
+    $busy = $Html -match 'id="[^"]*searchThrottled"'
+    $rows = @(foreach ($m in [regex]::Matches($Html, '(?s)<tr id="(?<id>[0-9a-f\-]{36})_R\d+".*?</tr>')) {
+            $cells = @([regex]::Matches($m.Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object {
+                    [Net.WebUtility]::HtmlDecode((($_.Groups[1].Value -replace '<[^>]+>', ' ') -replace '\s+', ' ').Trim()) })
+            if ($cells.Count -lt 7) { continue }
+            $date = ''
+            try { $date = [datetime]::Parse($cells[4], [Globalization.CultureInfo]::GetCultureInfo('en-US')).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+            # Older entries have no version of their own, only in the title ("INTEL - System - 7/18/1968 12:00:00 AM - 10.1.46.5").
+            $ver = $cells[5]
+            if ($ver -notmatch '^\d+(\.\d+)+$') { $v = [regex]::Matches($cells[1], '\d+(?:\.\d+)+'); $ver = if ($v.Count) { $v[$v.Count - 1].Value } else { '' } }
+            [pscustomobject]@{ Id = $m.Groups['id'].Value; Title = $cells[1]; Products = $cells[2]; Class = $cells[3]; Date = $date; Version = $ver; Size = ($cells[6] -replace '\s+\d+$', ''); Bytes = ($cells[6] -replace '^.*\s', '') }
+        })
+    if (-not $busy -and -not $rows -and $Html -notmatch 'id="[^"]*noResultText"') { throw 'unexpected answer from the catalog' }
+    $total = [regex]::Match($Html, '(?s)searchDuration"[^>]*>[^<]*?\bof\s+(\d+)')
+    return [pscustomobject]@{ Busy = $busy; Total = $(if ($total.Success) { [int]$total.Groups[1].Value } else { $rows.Count }); Rows = $rows }
 }
 
-# Does a catalog entry's product list cover this Windows build?
-function Test-CatalogProductFits {
-    param([string]$Products, [int]$Build)
-    if ($Build -lt 22000) { return $Products -match 'Windows 10' }
-    foreach ($m in [regex]::Matches($Products, 'Windows 11 Client(?: S)?, version (\w+) and later')) {
-        $need = $script:Win11ReleaseBuilds[$m.Groups[1].Value]
-        if ($need -and $Build -ge $need) { return $true }
-    }
-    return $false
-}
-
-function Get-CatalogDownloadUrl {
-    param([Parameter(Mandatory)][string]$UpdateId)
-    $body = 'updateIDs=' + [uri]::EscapeDataString(('[{{"size":0,"languages":"","uidInfo":"{0}","updateID":"{0}"}}]' -f $UpdateId))
-    $r = Invoke-WebRequest -Uri "$script:CatalogBase/DownloadDialog.aspx" -Method Post -Body $body -ContentType 'application/x-www-form-urlencoded' `
-        -UserAgent $script:UA -UseBasicParsing -TimeoutSec 30
-    $m = [regex]::Match($r.Content, "downloadInformation\[0\]\.files\[0\]\.url\s*=\s*'([^']+)'")
-    if (-not $m.Success) { throw 'the catalog returned no download link' }
-    return $m.Groups[1].Value
-}
-
-# Hardware IDs a catalog entry is published for (its details page), upper case. Microsoft publishes an entry for
-# a few card models (SUBSYS) only; the package's .inf files can list more. Empty when the page lists none.
-function Get-CatalogHardwareIds {
-    param([Parameter(Mandatory)][string]$UpdateId)
-    $html = Get-WebText -Url "$script:CatalogBase/ScopedViewInline.aspx?updateid=$UpdateId"
+# An entry's details page: processor, hardware IDs, device names, driver maker and driver date.
+function ConvertFrom-CatalogDetailsPage {
+    param([Parameter(Mandatory)][string]$Html)
+    $field = { param($id) $m = [regex]::Match($Html, ('(?s)id="ScopedViewHandler_{0}"[^>]*>(.*?)</span>' -f $id)); [Net.WebUtility]::HtmlDecode(($m.Groups[1].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ')).Trim() }
     # One <div> per ID, up to the "Supported Update IDs" box.
-    $m = [regex]::Match($html, '(?s)id="driverhwIDs"[^>]*>(.*?)(?:id="ScopedViewHandler_labelSupportedUpdateIDs"|id="driverupdateIDs"|$)')
-    if (-not $m.Success) { return @() }
-    $text = [Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
-    return @([regex]::Matches($text, '(?i)\b[a-z0-9]+\\[^<\s"]+') | ForEach-Object { ConvertTo-MatchId $_.Value } | Select-Object -Unique)
-}
-
-# 'NDIS' or 'NetAdapterCx' for a Windows driver version, '' when unknown.
-function Get-RealtekDriverLine {
-    param([string]$Version)
-    $major = ($Version -split '\.')[0]
-    if ($major -eq '10') { return 'NDIS' }
-    if ($major -match '^11\d\d$') { return 'NetAdapterCx' }
-    return ''
-}
-
-# Build variant of a Realtek driver version: '20' (no power saving), '50' (power saving) or '' (older dated builds).
-function Get-RealtekVariant {
-    param([string]$Version)
-    $p = $Version -split '\.'
-    if ($p.Count -ge 3 -and $p[2] -in '20', '50') { return $p[2] }
-    return ''
-}
-
-# Chips that get Realtek's NetAdapterCx "Not Support Power Saving" driver from realtek.com.
-function Test-RealtekSiteChip {
-    param([string]$Dev, [int]$Build)
-    return ($Build -ge 22000 -and $Dev -match '^DEV_812[5-7]$')
-}
-
-# Windows rows of Realtek's Ethernet download page: description, version, date, size and download id.
-function Get-RealtekLanSiteRows {
-    $html = Get-WebText -Url $script:RealtekLanListUrl
-    $start = $html.IndexOf('>Windows</h2>')
-    if ($start -lt 0) { throw "the Realtek page has no Windows section" }
-    $end = $html.IndexOf('</table>', $start)
-    $table = $html.Substring($start, $(if ($end -gt $start) { $end - $start } else { $html.Length - $start }))
-    foreach ($m in [regex]::Matches($table, '(?s)<tr>(.*?)</tr>')) {
-        $id = [regex]::Match($m.Groups[1].Value, 'mode=first&amp;type=direct&amp;downloadid=(\d+)')
-        if (-not $id.Success) { continue }
-        $cells = @([regex]::Matches($m.Groups[1].Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object {
-                [Net.WebUtility]::HtmlDecode((($_.Groups[1].Value -replace '<[^>]+>', ' ') -replace '\s+', ' ').Trim()) })
-        if ($cells.Count -lt 5) { continue }
-        $date = $null
-        try { $date = [datetime]::ParseExact($cells[3], 'yyyy/MM/dd', [Globalization.CultureInfo]::InvariantCulture) } catch {}
-        [pscustomobject]@{ Id = $id.Groups[1].Value; Description = $cells[1]; Version = $cells[2]; Date = $date; Size = $cells[4] }
+    $ids = [regex]::Match($Html, '(?s)id="driverhwIDs"[^>]*>(.*?)(?:id="ScopedViewHandler_labelSupportedUpdateIDs"|id="driverupdateIDs"|$)')
+    if (-not $ids.Success) { throw 'unexpected answer from the catalog' }
+    $text = [Net.WebUtility]::HtmlDecode($ids.Groups[1].Value)
+    $date = ''
+    try { $date = [datetime]::Parse((& $field 'versionDate'), [Globalization.CultureInfo]::GetCultureInfo('en-US')).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+    return [pscustomobject]@{
+        Arch     = [regex]::Match($Html, '(?s)id="archDiv"[^>]*>.*?</span>\s*([^<]*?)\s*</div>').Groups[1].Value
+        Ids      = @([regex]::Matches($text, '(?i)\b[a-z0-9_]+\\[^<\s"]+') | ForEach-Object { ConvertTo-MatchId $_.Value } | Select-Object -Unique)
+        Models   = (& $field 'driverModel')
+        Provider = (& $field 'driverProvider')
+        Date     = $date
     }
 }
 
-# realtek.com's NetAdapterCx "Not Support Power Saving" driver for each RTL8125/8126/8127 chip (Windows 11).
-function Get-RealtekLanSiteItems {
-    param([Parameter(Mandatory)]$Hw)
-    $build = [int](($Hw.OsBuild -split '\.')[0])
-    $chips = @($Hw.Devices | Where-Object { $_.Category -eq 'LAN' -and $_.PnpId -match '^PCI\\VEN_10EC&DEV_[0-9A-F]{4}' })
-    $groups = @($chips | Group-Object { ([regex]::Match($_.PnpId, 'DEV_[0-9A-F]{4}')).Value } | Where-Object { Test-RealtekSiteChip -Dev $_.Name -Build $build })
-    if (-not $groups) { return }
-    Write-Log 'Reading the Realtek Ethernet driver list on realtek.com...' 'Step'
-    try { $rows = @(Get-RealtekLanSiteRows) }
-    catch { Write-Log "Couldn't read realtek.com: $($_.Exception.Message) - using the Windows Update catalog instead." 'Warn'; return }
-    $row = $rows | Where-Object { $_.Description -match 'NetAdapterCx' -and $_.Description -match 'Not Support Power Saving' -and $_.Description -notmatch 'DASH' } |
-        Select-Object -First 1
-    if (-not $row) { Write-Log 'realtek.com lists no NetAdapterCx "Not Support Power Saving" driver - using the Windows Update catalog instead.' 'Warn'; return }
-    $p = $row.Version -split '\.'
-    if ($p.Count -lt 3) { Write-Log "Unexpected Realtek version number '$($row.Version)'." 'Warn'; return }
-    foreach ($g in $groups) {
-        $winVer = '{0}{1}.{2}.{3}' -f $p[0], $g.Name.Substring($g.Name.Length - 2), [int]$p[1], $p[2]
-        $it = New-DriverItem -Title 'Realtek Ethernet driver (NetAdapterCx, Not Support Power Saving, realtek.com)' -Version $winVer -Date $row.Date `
-            -Url "https://www.realtek.com/Download/ToDownload?mode=first&type=direct&downloadid=$($row.Id)" -Source 'realtek.com' -Category 'LAN' -Size $row.Size
-        $it.ChipVendor = 'Realtek'
-        $it.HardwareIds = @("PCI\VEN_10EC&$($g.Name)")
-        Write-Log ("realtek.com: {0} {1} = driver {2} for {3}" -f $row.Description, $row.Version, $winVer, $g.Name)
-        $it
-    }
+# Why no more pages are asked for ('' = go on).
+function Get-CatalogStopReason {
+    if ($script:CatalogBusy) { return 'it says "Too many search requests" and wants a break of a few minutes' }
+    if ($script:CatalogDown) { return "it can't be reached ($($script:CatalogDown))" }
+    if ($script:CatalogSearches -ge $script:CatalogMaxSearches) { return "the limit of $script:CatalogMaxSearches searches per run is reached" }
+    return ''
 }
 
-# Newest catalog driver for each Realtek Ethernet chip realtek.com doesn't cover (-SkipHwIds). When a Realtek driver
-# is installed, stays on its driver line (NDIS 10.x or NetAdapterCx 11xx) and build; a chip without one gets the newest.
-function Get-RealtekLanCatalogItems {
-    param([Parameter(Mandatory)]$Hw, [string[]]$SkipHwIds = @())
-    $build = [int](($Hw.OsBuild -split '\.')[0])
-    $chips = @($Hw.Devices | Where-Object { $_.Category -eq 'LAN' -and $_.PnpId -match '^PCI\\VEN_10EC&DEV_[0-9A-F]{4}' })
-    foreach ($g in ($chips | Group-Object { ([regex]::Match($_.PnpId, 'DEV_[0-9A-F]{4}')).Value })) {
-        $hwid = "PCI\VEN_10EC&$($g.Name)"
-        if ($SkipHwIds -contains $hwid) { continue }
-        Write-Log "Looking up Realtek Ethernet drivers for $hwid in the Windows Update catalog..." 'Step'
+# Catalog pages, with a second try for those that fail. After three failed ones in a row the catalog counts as down: a blocked
+# or dead server would otherwise cost a timeout for every device.
+function Get-CatalogPages {
+    param([Parameter(Mandatory)][string[]]$Urls, [int]$AtOnce = 8)
+    $out = @{}
+    foreach ($u in $Urls) {
+        if ($script:CatalogDown) { $out[$u] = @{ Text = ''; Error = $script:CatalogDown } }
+        elseif ($script:CatalogUnread.ContainsKey($u)) { $out[$u] = @{ Text = ''; Error = $script:CatalogUnread[$u] } }
+    }
+    $ask = @($Urls | Where-Object { -not $out.ContainsKey($_) })
+    if (-not $ask) { return $out }
+    $got = Get-WebTexts -Urls $ask -AtOnce $AtOnce -TimeoutSec 30
+    $bad = @($ask | Where-Object { $got[$_].Error })
+    if ($bad) {
+        $again = Get-WebTexts -Urls $bad -AtOnce $AtOnce -TimeoutSec 30
+        foreach ($u in $bad) { $got[$u] = $again[$u]; if ($got[$u].Error) { $script:CatalogUnread[$u] = $got[$u].Error } }
+        $bad = @($bad | Where-Object { $got[$_].Error })
+    }
+    if ($bad.Count -lt $ask.Count) { $script:CatalogFails = 0 }
+    else {
+        $script:CatalogFails += $bad.Count
+        if ($script:CatalogFails -ge 3) { $script:CatalogDown = "$($got[$bad[0]].Error)".Trim(' ', '.') }
+    }
+    foreach ($u in $ask) { $out[$u] = $got[$u] }
+    return $out
+}
+
+function Get-CatalogCachePath { return (Join-Path $script:WorkRoot 'Cache\update-catalog-v1.json') }
+
+function Get-CatalogCache {
+    if ($script:CatalogCache) { return $script:CatalogCache }
+    $c = @{ Searches = @{}; Details = @{} }
+    if ($script:WorkRoot -and (Test-Path -LiteralPath (Get-CatalogCachePath))) {
         try {
-            $rows = @(Search-UpdateCatalog -Query "VEN_10EC&$($g.Name)" |
-                Where-Object { $_.Title -match 'Realtek' -and $_.Classification -match 'Network' -and (Test-CatalogProductFits -Products $_.Products -Build $build) })
-        } catch { Write-Log "Windows Update catalog search failed: $($_.Exception.Message)" 'Warn'; continue }
-        if (-not $rows) { Write-Log "The catalog has no Realtek driver for $hwid on this Windows version." 'Warn'; continue }
-        $dev = $g.Group | Where-Object State -eq 'Vendor' | Select-Object -First 1
-        if ($dev -and $dev.DriverVersion) {
-            $line = ($dev.DriverVersion -split '\.')[0]
-            $rows = @($rows | Where-Object { ($_.Version -split '\.')[0] -eq $line })
-            if (-not $rows) { Write-Log "The catalog has no driver on the installed Realtek driver line ($line.x) for $hwid." 'Warn'; continue }
-            # Keep the power-saving variant: a "no power saving" (x.x.20) driver isn't replaced by a x.x.50 one.
-            $variant = Get-RealtekVariant $dev.DriverVersion
-            if ($variant) {
-                $rows = @($rows | Where-Object { -not (Get-RealtekVariant $_.Version) -or (Get-RealtekVariant $_.Version) -eq $variant })
-                if (-not $rows) { Write-Log "The catalog has no $line.x.$variant driver for $hwid." 'Info'; continue }
-            }
-        }
-        $best = $rows | Sort-Object @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }, @{ e = { $_.Date }; Descending = $true } | Select-Object -First 1
-        try { $url = Get-CatalogDownloadUrl -UpdateId $best.Id }
-        catch { Write-Log "Couldn't get the catalog download link for Realtek $($best.Version): $($_.Exception.Message)" 'Warn'; continue }
-        $line = if ($best.Version -match '^10\.') { 'NDIS' } else { 'NetAdapterCx' }
-        $it = New-DriverItem -Title "Realtek Ethernet driver ($line, Windows Update catalog)" -Version $best.Version -Date $best.Date -Url $url `
-            -Source 'catalog' -Category 'LAN' -Size $best.Size
-        $it.ChipVendor = 'Realtek'
-        $it.HardwareIds = @($hwid)
-        $it
+            $j = Read-JsonFile (Get-CatalogCachePath)
+            $oldest = (Get-Date).AddHours(-$script:CatalogCacheHours)
+            foreach ($x in $j.Searches.PSObject.Properties) { if ([datetime]$x.Value.Read -ge $oldest) { $c.Searches[$x.Name] = $x.Value } }
+            foreach ($x in $j.Details.PSObject.Properties) { $c.Details[$x.Name] = $x.Value }   # an entry never changes
+        } catch { $c = @{ Searches = @{}; Details = @{} } }
     }
+    $script:CatalogCache = $c
+    return $c
 }
 
-# Newest Windows Update catalog driver for each Intel Wi-Fi chip (intel.com refuses scripts). A search shows at
-# most 25 rows and the plain chip search can miss the newest driver, so the chip is searched with and without
-# the Windows version. The search is fuzzy (an AX210 search also returns BE200 entries), so an entry is taken
-# only when its details page lists the chip. Microsoft publishes the Windows 11 entries for one or two card
-# models (SUBSYS) each, but the package is Intel's whole driver, whose .inf files list every card of the chip:
-# it is offered for the chip, and Install-DriverItem checks that the .inf files list the card before installing.
-function Get-IntelWifiCatalogItems {
-    param([Parameter(Mandatory)]$Hw)
-    $build = [int](($Hw.OsBuild -split '\.')[0])
-    $win = if ($build -ge 22000) { 'Windows 11' } else { 'Windows 10' }
-    $chips = @($Hw.Devices | Where-Object { $_.Category -eq 'WLAN' -and $_.PnpId -match '^PCI\\VEN_8086&DEV_[0-9A-F]{4}' })
-    $byUrl = [ordered]@{}
-    foreach ($g in ($chips | Group-Object { ([regex]::Match($_.PnpId, 'DEV_[0-9A-F]{4}')).Value })) {
-        $chip = "PCI\VEN_8086&$($g.Name)"
-        Write-Log "Looking up Intel Wi-Fi drivers for $chip in the Windows Update catalog..." 'Step'
-        $seen = @{}
-        $rows = @(foreach ($q in "VEN_8086&$($g.Name) $win", "VEN_8086&$($g.Name)") {
-                try { $found = @(Search-UpdateCatalog -Query $q) }
-                catch { Write-Log "Windows Update catalog search failed: $($_.Exception.Message)" 'Warn'; continue }
-                foreach ($r in $found) { if (-not $seen.ContainsKey($r.Id)) { $seen[$r.Id] = $true; $r } }
-            })
-        # Older entries are titled "Intel - net - 18.33.17.1" with no version in the version column.
-        foreach ($r in $rows) { if ($r.Version -notmatch '^\d+(\.\d+)+$' -and $r.Title -match '\d+(\.\d+){2,}') { $r.Version = $Matches[0] } }
-        $rows = @($rows | Where-Object { $_.Title -match 'Intel' -and $_.Classification -match 'Network' -and $_.Version -match '^\d' -and
-                (Test-CatalogProductFits -Products $_.Products -Build $build) } |
-            Sort-Object @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }, @{ e = { $_.Date }; Descending = $true } |
-            Select-Object -First 10)
-        if (-not $rows) { Write-Log "The catalog has no Intel Wi-Fi driver for $chip on this Windows version." 'Warn'; continue }
+function Save-CatalogCache {
+    if (-not $script:CatalogCache -or -not $script:WorkRoot) { return }
+    try {
+        $p = Get-CatalogCachePath
+        New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($p)) | Out-Null
+        $script:CatalogCache | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $p -Encoding UTF8
+    } catch { Write-Log "Couldn't save the Update Catalog answers: $($_.Exception.Message)" 'Warn' }
+}
 
-        $best = $null; $readable = $false; $errors = 0
-        foreach ($r in $rows) {
-            try { $ids = @(Get-CatalogHardwareIds -UpdateId $r.Id) }
-            catch {
-                Write-Log "Couldn't read the catalog details of $($r.Title): $($_.Exception.Message)" 'Warn'
-                $errors++
-                if ($errors -ge 2) { break }   # the details pages are down: don't wait for each
-                continue
-            }
-            if (-not $ids.Count) { continue }
-            $readable = $true
-            if (@($ids | Where-Object { $_ -eq $chip -or $_.StartsWith("$chip&") }).Count) { $best = $r; break }
+# Catalog searches, six at a time. Returns a hashtable query -> @{ Total; Rows }; a query without an answer is missing in it.
+# A query can end in a tab and a page number ("PCI\VEN_10EC&DEV_8125 2026<tab>2" = rows 26 to 50).
+function Search-UpdateCatalog {
+    param([Parameter(Mandatory)][string[]]$Query)
+    $cache = Get-CatalogCache
+    $out = @{}
+    $ask = @(foreach ($q in ($Query | Select-Object -Unique)) { if ($cache.Searches.ContainsKey($q)) { $out[$q] = $cache.Searches[$q] } else { $q } })
+    while ($ask.Count -and -not (Get-CatalogStopReason)) {
+        $part = @($ask | Select-Object -First ([math]::Min(6, $script:CatalogMaxSearches - $script:CatalogSearches)))
+        $ask = @($ask | Select-Object -Skip $part.Count)
+        $script:CatalogSearches += $part.Count
+        $url = @{}
+        foreach ($q in $part) {
+            $text, $page = $q -split "`t"
+            $url[$q] = "$script:CatalogBase/Search.aspx?q=" + [uri]::EscapeDataString($text) + $(if ($page) { "&p=$([int]$page - 1)" })
         }
-        if (-not $best -and -not $readable) {
-            Write-Log "Couldn't read which devices the catalog entries are for - taking the newest found for $chip." 'Warn'
-            $best = $rows[0]
+        $pages = Get-CatalogPages -Urls @($url.Values) -AtOnce 6
+        if ($script:CatalogDown) { break }
+        foreach ($q in $part) {
+            $p = $pages[$url[$q]]
+            try {
+                if ($p.Error) { throw $p.Error }
+                $r = ConvertFrom-CatalogSearchPage -Html $p.Text
+                if ($r.Busy) { $script:CatalogBusy = Get-Date; continue }
+                $out[$q] = [pscustomobject]@{ Read = (Get-Date).ToString('s'); Total = $r.Total; Rows = $r.Rows }
+                $cache.Searches[$q] = $out[$q]
+            } catch { Write-Log "Update Catalog search for '$q' failed: $($_.Exception.Message)" 'Warn' }
         }
-        if (-not $best) { Write-Log "None of the newest catalog entries found for $chip is for that chip." 'Warn'; continue }
-        try { $url = Get-CatalogDownloadUrl -UpdateId $best.Id }
-        catch { Write-Log "Couldn't get the catalog download link for Intel Wi-Fi $($best.Version): $($_.Exception.Message)" 'Warn'; continue }
-        Write-Log ("Windows Update catalog: Intel Wi-Fi driver {0} ({1}) for {2}" -f $best.Version, $(if ($best.Date) { $best.Date.ToString('yyyy-MM-dd') } else { 'no date' }), $chip)
-        # Two Wi-Fi chips with the same package: one item (the driver list is keyed by download link).
-        if ($byUrl.Contains($url)) { $byUrl[$url].HardwareIds = @($byUrl[$url].HardwareIds) + $chip; continue }
-        $it = New-DriverItem -Title 'Intel Wi-Fi driver (Windows Update catalog)' -Version $best.Version -Date $best.Date -Url $url `
-            -Source 'catalog' -Category 'WLAN' -Size $best.Size
-        $it.ChipVendor = 'Intel'
-        $it.HardwareIds = @($chip)
-        $byUrl[$url] = $it
     }
-    $byUrl.Values
+    return $out
+}
+
+# Details of catalog entries. Returns a hashtable id -> details; an entry that couldn't be read is missing in it.
+function Get-CatalogDetails {
+    param([Parameter(Mandatory)][string[]]$Id)
+    $cache = Get-CatalogCache
+    $url = @{}
+    foreach ($i in $Id) { if (-not $cache.Details.ContainsKey($i)) { $url[$i] = "$script:CatalogBase/ScopedViewInline.aspx?updateid=$i" } }
+    if ($url.Count) {
+        $pages = Get-CatalogPages -Urls @($url.Values)
+        $bad = @(foreach ($i in $url.Keys) {
+                try {
+                    if ($pages[$url[$i]].Error) { throw $pages[$url[$i]].Error }
+                    $cache.Details[$i] = ConvertFrom-CatalogDetailsPage -Html $pages[$url[$i]].Text
+                } catch { $_.Exception.Message }
+            })
+        if ($bad -and -not $script:CatalogDown) { Write-Log "$($bad.Count) of $($url.Count) Update Catalog entries couldn't be read: $($bad[0])" 'Warn' }
+    }
+    $out = @{}
+    foreach ($i in $Id) { if ($cache.Details.ContainsKey($i)) { $out[$i] = $cache.Details[$i] } }
+    return $out
+}
+
+# Download links of catalog entries. Returns a hashtable id -> link; an entry without one is missing in it.
+function Get-CatalogDownloadUrls {
+    param([Parameter(Mandatory)][string[]]$Id)
+    $url = @{}
+    foreach ($i in $Id) { $url[$i] = "$script:CatalogBase/DownloadDialog.aspx?updateIDs=" + [uri]::EscapeDataString(('[{{"size":0,"languages":"","uidInfo":"{0}","updateID":"{0}"}}]' -f $i)) }
+    $pages = Get-CatalogPages -Urls @($url.Values)
+    $out = @{}
+    foreach ($i in $Id) {
+        $m = [regex]::Match([string]$pages[$url[$i]].Text, "downloadInformation\[0\]\.files\[0\]\.url\s*=\s*'([^']+)'")
+        if ($m.Success) { $out[$i] = $m.Groups[1].Value }
+        else { Write-Log "The Update Catalog returned no download link for an entry: $(if ($pages[$url[$i]].Error) { $pages[$url[$i]].Error } else { $i })" 'Warn' }
+    }
+    return $out
+}
+
+# Is an entry published for this Windows? 2 = yes, 1 = only for an older one (good enough for a device without any driver:
+# the .inf decides), 0 = no.
+function Get-CatalogFit {
+    param([string]$Products, [int]$Build)
+    if ($Build -lt 22000) { if ($Products -match 'Windows 10') { return 2 } }
+    else {
+        foreach ($m in [regex]::Matches($Products, 'Windows (?:11|-) Client(?: S)?, version (\w+) and later')) {
+            $need = $script:Win11ReleaseBuilds[$m.Groups[1].Value]
+            if ($need -and $Build -ge $need) { return 2 }
+        }
+        if ($Products -match 'Windows 10') { return 1 }
+    }
+    if ($Products -match 'Windows (7|8|8\.1)\b') { return 1 }
+    return 0
+}
+
+# Names of the Windows versions whose drivers fit this one, newest first (24H2 for build 26100...).
+function Get-CatalogWindowsNames {
+    param([int]$Build)
+    return @($script:Win11ReleaseBuilds.GetEnumerator() | Where-Object { $_.Key -match '^\d\dH\d$' -and $Build -ge $_.Value } | Sort-Object Value -Descending | ForEach-Object Key)
+}
+
+# USB sound chips on motherboards carry the board maker's ID (ASUS, MSI, ASRock, Gigabyte) or Realtek's; others are headsets.
+$script:BoardSoundRx = '^USB\\VID_(0B05|0DB0|26CE|0414|0BDA)&'
+
+# Devices worth a search: those without a driver, those with a maker's driver, and of those that run on Windows' own
+# driver the kinds where the maker's is better or carries more. The rest (USB hubs, disks, keyboards, PCI bridges...) gets
+# its updates with Windows.
+function Test-CatalogDevice {
+    param([Parameter(Mandatory)]$Device)
+    $id = [string]@(Get-DeviceSearchIds $Device)[0]
+    if (-not $id -or $id -match 'VEN_(10DE|1002)|VID_0955') { return $false }   # NVIDIA and AMD graphics cards with their sound: GPU tab
+    if ($Device.State -ne 'Generic') { return $true }
+    if ($Device.Category -eq 'Audio') { return $id -match '^HDAUDIO\\FUNC_01&VEN_(?!8086)' -or $id -match $script:BoardSoundRx }
+    return $Device.Category -in 'LAN', 'WLAN', 'Bluetooth', 'SerialIO', 'HID', 'ME', 'Software', 'Monitor' -or ($Device.Category -eq 'Graphics' -and $id -match 'VEN_8086')
+}
+
+# Devices with the same key most likely get their driver from the same package: one search serves them all.
+function Get-CatalogGroupKey {
+    param([Parameter(Mandatory)]$Device)
+    if ($Device.State -eq 'Vendor' -and $Device.InfName) { return "inf $($Device.InfName)" }
+    if ($Device.PnpId -match '^PCI\\(VEN_[0-9A-F]{4})') { return "$($Matches[1]) $($Device.Category)" }
+    return @(Get-DeviceSearchIds $Device)[0]
+}
+
+# The searches to try for a device until one finds its driver: a list of steps, each with the queries to send together.
+function Get-CatalogSteps {
+    param([Parameter(Mandatory)]$Device)
+    $ids = @(Get-DeviceSearchIds $Device)
+    $year = (Get-Date).Year
+    $chip = $ids[0]
+    $card = if ($ids.Count -gt 1) { $ids[1] } else { '' }   # chip + card maker: few entries, so no year needed
+    if ($chip -match '&SUBSYS_|^MONITOR\\') { return , @(, @($chip)) }
+    $steps = @(@("$chip $year"), @("$chip $($year - 1)"), @($chip))
+    if ($Device.State -ne 'Vendor') {
+        if ($card) { $steps[0] = @($card, "$chip $year") }
+        return , $steps
+    }
+    # Only something newer than the installed driver counts, listed under the ID Windows picked that one by.
+    if ($card -and (Get-DeviceMatchingId $Device.PnpId) -match '&SUBSYS_') { return , @(, @($card)) }
+    $age = if ($Device.DriverDate) { $year - $Device.DriverDate.Year } else { 2 }
+    return , @($steps | Select-Object -First ([math]::Max(1, [math]::Min(3, $age + 1))))
+}
+
+# Place of the first of the device's IDs that a driver lists: 0 is its most exact ID, -1 = the driver isn't for this device.
+function Get-MatchRank {
+    param([Parameter(Mandatory)]$Device, $DriverIds)
+    $listed = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($i in @($DriverIds)) { if ($i) { [void]$listed.Add($i) } }
+    $n = 0
+    foreach ($i in @($Device.Ids)) { if ($listed.Contains($i)) { return $n }; $n++ }
+    return -1
+}
+
+# Rows that could be the driver for a device, as one list per package (same version and size), newest first: drivers for this
+# Windows (-Fit 2, or 1 for an older one) and, for a device that has the maker's driver, newer than that one.
+function Get-CatalogCandidates {
+    param([Parameter(Mandatory)]$Device, $Rows, [Parameter(Mandatory)][int]$Build, [int]$Fit = 2)
+    $packs = [ordered]@{}
+    $order = @{ e = { $_.Date }; Descending = $true }, @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }
+    foreach ($r in @($Rows | Where-Object { $_.Version -and $_.Class -match '^Drivers' } | Sort-Object $order)) {
+        if ((Get-CatalogFit -Products $r.Products -Build $Build) -ne $Fit) { continue }
+        $k = "$($r.Date) $($r.Version) $($r.Bytes)"
+        if (-not $packs.Contains($k)) {
+            if ($Device.State -eq 'Vendor' -and -not (Test-NewerDriver -Version $r.Version -Date $r.Date -Device $Device)) { continue }
+            $packs[$k] = New-Object System.Collections.Generic.List[object]
+        }
+        if (-not @($packs[$k] | Where-Object Id -eq $r.Id).Count) { $packs[$k].Add($r) }
+    }
+    foreach ($k in $packs.Keys) { [pscustomobject]@{ Package = $k; Rows = $packs[$k].ToArray() } }
+}
+
+# The newest of these packages that is really for the device: by the hardware IDs and the processor on the details page.
+# Most entries for common chips are for one PC maker's card only, and entries of the same package can list different IDs, so an
+# older package only counts once all entries of the newer ones were read. Returns @{ Entry = @{ Row; Detail; Ids } or $null; Unread }
+# (Unread: a newer entry couldn't be read, so the answer isn't certain).
+function Select-CatalogEntry {
+    param([Parameter(Mandatory)]$Device, $Packages)
+    $res = [pscustomobject]@{ Entry = $null; Unread = $false }
+    $packs = @($Packages | Where-Object { $_ })
+    if (-not $packs) { return $res }
+    $have = [int]::MaxValue
+    if ($Device.State -eq 'Vendor') {
+        # Windows prefers a driver made for the exact card over a newer one for the chip in general.
+        $own = Get-DeviceMatchingId $Device.PnpId
+        if ($own) { $have = [array]::IndexOf([object[]]@($Device.Ids), $own); if ($have -lt 0) { $have = [int]::MaxValue } }
+    }
+    $cpu = if ("$env:PROCESSOR_ARCHITEW6432$env:PROCESSOR_ARCHITECTURE" -match 'ARM64') { 'ARM64' } else { 'AMD64' }
+    # Intel publishes its Wi-Fi package for a few card models only, although its .inf files list every card of the chip:
+    # taken for the chip, and checked against the .inf files before installing.
+    $chip = if ($Device.Category -eq 'WLAN' -and $Device.Vendor -eq 'Intel') { @(Get-DeviceSearchIds $Device)[0] } else { '' }
+
+    # Details pages are slow (over a second), so they are read side by side: first one entry of the two newest packages (often
+    # x64 and ARM), then the open entries in order, 16 at a time.
+    $asked = New-Object 'System.Collections.Generic.HashSet[string]'
+    $det = @{}
+    $next = @($packs | Select-Object -First 2 | ForEach-Object { $_.Rows[0].Id })
+    while ($next) {
+        foreach ($i in $next) { [void]$asked.Add($i) }
+        $got = Get-CatalogDetails -Id $next
+        foreach ($i in $got.Keys) { $det[$i] = $got[$i] }
+        $next = @()   # entries still to be read in packages newer than the first one that fits
+        $res.Unread = $false; $best = $null
+        foreach ($pack in $packs) {
+            $fits = $null; $open = @()
+            foreach ($r in $pack.Rows) {
+                if (-not $asked.Contains($r.Id)) { $open += $r.Id; continue }
+                $x = $det[$r.Id]
+                if (-not $x) { $res.Unread = $true; continue }
+                if ($x.Arch -and $x.Arch -notmatch $cpu) { $open = @(); break }   # the whole package is for another processor
+                $rank = Get-MatchRank -Device $Device -DriverIds $x.Ids
+                if ($rank -ge 0 -and $rank -le $have) { $fits = [pscustomobject]@{ Row = $r; Detail = $x; Ids = @($x.Ids) }; break }
+                if ($rank -lt 0 -and $chip -and -not $fits -and @($x.Ids | Where-Object { $_ -eq $chip -or $_.StartsWith("$chip&") }).Count) {
+                    $fits = [pscustomobject]@{ Row = $r; Detail = $x; Ids = @($x.Ids) + $chip }
+                }
+            }
+            if ($fits) {
+                if (-not $next) { $res.Entry = $fits; return $res }
+                $best = $fits
+                break
+            }
+            $next += $open
+        }
+        $next = @($next | Select-Object -First 16)
+        if ($script:CatalogDown) { $res.Unread = $true; break }
+        if ($asked.Count -ge 96) { $res.Entry = $best; $res.Unread = $true; break }   # enough: what fits so far, if anything
+    }
+    return $res
+}
+
+# Looks one device up. Returns @{ Answered; Known; Entry }: Answered = the catalog replied to everything needed (if not, the
+# device counts as unchecked), Known = it lists drivers for this ID, Entry = the one to offer.
+function Find-CatalogDriver {
+    param([Parameter(Mandatory)]$Device, [Parameter(Mandatory)][int]$Build)
+    $res = [pscustomobject]@{ Answered = $true; Known = $false; Entry = $null }
+    $seen = @()
+    foreach ($step in (Get-CatalogSteps $Device)) {
+        $a = Search-UpdateCatalog -Query $step
+        $rows = @(); $more = @(); $until = ''; $capped = $false   # $until: date of the last row shown of a longer list
+        foreach ($q in $step) {
+            if (-not $a[$q]) { $res.Answered = $false; return $res }
+            $rows += @($a[$q].Rows)
+            $total = $a[$q].Total
+            if ($total -gt 0) { $res.Known = $true }
+            if ($total -le @($a[$q].Rows).Count) { continue }
+            $last = @($a[$q].Rows)[-1]
+            if ($last.Date -gt $until) { $until = $last.Date }
+            # What isn't on the first page: all of it when that's little, else the drivers for this version of Windows.
+            if ($total -ge 1000 -and $Build -ge 22000) {
+                $capped = $true
+                $more += @(Get-CatalogWindowsNames -Build $Build | Select-Object -First 2 | ForEach-Object { "$q $_" })
+            } elseif ($Device.State -ne 'Vendor' -or (Test-NewerDriver -Version $last.Version -Date $last.Date -Device $Device)) {
+                $more += @(2..[math]::Min(4, [math]::Ceiling($total / 25)) | ForEach-Object { "$q`t$_" })
+            }
+        }
+        if (-not $capped) {   # (more than 1000 entries: the newest may be missing in the list, so the narrower search comes first)
+            $pick = Select-CatalogEntry -Device $Device -Packages (Get-CatalogCandidates -Device $Device -Rows $rows -Build $Build)
+            if ($pick.Entry -and (-not $more -or $pick.Entry.Row.Date -ge $until)) { $res.Entry = $pick.Entry; return $res }   # nothing newer further down
+            if ($pick.Unread) { $res.Answered = $false }
+        }
+        if ($more) {
+            $b = Search-UpdateCatalog -Query $more
+            foreach ($q in $more) { if ($b[$q]) { $rows += @($b[$q].Rows) } else { $res.Answered = $false } }
+            $pick = Select-CatalogEntry -Device $Device -Packages (Get-CatalogCandidates -Device $Device -Rows $rows -Build $Build)
+            if ($pick.Entry) { $res.Entry = $pick.Entry; return $res }
+            if ($pick.Unread) { $res.Answered = $false }
+        }
+        $seen += $rows
+    }
+    # No driver at all: one published for an older Windows is better than none.
+    if ($Device.State -eq 'Missing') {
+        $pick = Select-CatalogEntry -Device $Device -Packages (Get-CatalogCandidates -Device $Device -Rows $seen -Build $Build -Fit 1)
+        $res.Entry = $pick.Entry
+        if ($pick.Unread) { $res.Answered = $false }
+    }
+    return $res
+}
+
+# What to call a package: the device name when it's for one device, "Intel Wi-Fi driver" when it covers a maker's whole range,
+# "Intel Serial IO I2C Host Controller / GPIO Host Controller" for the parts of a chipset.
+function Get-CatalogDriverTitle {
+    param($Entries, [string]$Category)
+    $names = New-Object System.Collections.Generic.List[string]
+    $kinds = 0
+    foreach ($e in @($Entries)) {
+        $all = @("$($e.Detail.Models)" -split ',' | ForEach-Object { ($_ -replace '\((R|TM|C)\)', '' -replace '\s+-\s+[0-9A-Z]{4,8}$', '' -replace '\s*#\d+$|\s*\([^)]*\)\s*$', '' -replace '\s+', ' ').Trim() } | Where-Object { $_ } | Select-Object -Unique)
+        $kinds = [math]::Max($kinds, $all.Count)
+        $n = if ($all) { $all[0] } else { ($e.Row.Title -replace '\s*\([\d.]+\)\s*$', '').Trim() }
+        if ($n -and -not $names.Contains($n)) { $names.Add($n) }
+    }
+    $range = @{ WLAN = 'Wi-Fi'; Bluetooth = 'Bluetooth'; LAN = 'Ethernet'; Audio = 'audio'; Graphics = 'graphics' }[$Category]
+    if ($range -and $kinds -gt 1) {
+        $maker = ("$(@($Entries)[0].Detail.Provider)" -replace '\((R|TM|C)\)', '' -replace ',?\s*(Semiconductor\s+)?(Inc|Corp|Corporation|Co|Ltd|LLC)\b\.?(,?\s*Ltd\.?)?\s*$', '').Trim()
+        if ($maker) { return "$maker $range driver" }
+    }
+    if ($names.Count -lt 2) { return "$names" }
+    # The second name without the words it shares with the first.
+    $w1 = @($names[0] -split ' '); $w2 = @($names[1] -split ' '); $k = 0
+    while ($k -lt $w1.Count -and $k -lt $w2.Count - 1 -and $w1[$k] -eq $w2[$k]) { $k++ }
+    return "$($names[0]) / $(@($w2 | Select-Object -Skip $k) -join ' ')$(if ($names.Count -gt 2) { ' ...' })"
+}
+
+# Looks -Devices up and returns the packages to offer: @{ Items; Checked; UpToDate; NotFound; Unchecked; Why } (devices with
+# nothing newer, that the catalog has no driver for, and that couldn't be checked, with the reason).
+function Get-CatalogDriverItems {
+    param($Devices, [Parameter(Mandatory)][int]$Build)
+    $res = [pscustomobject]@{ Items = @(); Checked = 0; UpToDate = @(); NotFound = @(); Unchecked = @(); Why = '' }
+    $devs = @(@($Devices) | Where-Object { $_ -and (Test-CatalogDevice $_) } | Sort-Object @{ e = { if ($_.State -eq 'Missing') { 0 } else { 1 } } })
+    if (-not $devs) { return $res }
+    $res.Checked = $devs.Count
+    $groups = @($devs | Group-Object { Get-CatalogGroupKey $_ })
+    Write-Log "Checking $($devs.Count) devices in the Microsoft Update Catalog ($($groups.Count) driver packages)..." 'Step'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    # Each page takes the catalog a second or two, so what every group needs first is fetched side by side: its first search
+    # and the details of the newest packages found. The rest is asked for one by one below, from the kept answers where possible.
+    $first = @{}
+    foreach ($g in $groups) { $first[$g.Name] = @((Get-CatalogSteps $g.Group[0])[0]) }
+    $a = Search-UpdateCatalog -Query @($first.Values | ForEach-Object { $_ })
+    $ids = @(foreach ($g in $groups) {
+            $rows = @($first[$g.Name] | ForEach-Object { if ($a[$_]) { $a[$_].Rows } })
+            Get-CatalogCandidates -Device $g.Group[0] -Rows $rows -Build $Build | Select-Object -First 2 | ForEach-Object { $_.Rows[0].Id }
+        })
+    if ($ids) { [void](Get-CatalogDetails -Id $ids) }
+
+    $entries = New-Object System.Collections.Generic.List[object]
+    $upToDate = @(); $notFound = @(); $unchecked = @()
+    foreach ($g in $groups) {
+        $asked = $false
+        foreach ($d in $g.Group) {
+            $hit = $entries | Where-Object { (Get-MatchRank -Device $d -DriverIds $_.Ids) -ge 0 } | Select-Object -First 1
+            if (-not $hit) {
+                if ($asked -and $d.State -eq 'Vendor') { continue }   # the same .inf as the device before: same answer
+                $r = Find-CatalogDriver -Device $d -Build $Build
+                $asked = $true
+                if ($r.Entry) {
+                    $hit = [pscustomobject]@{ Row = $r.Entry.Row; Detail = $r.Entry.Detail; Ids = $r.Entry.Ids; Category = $d.Category; Devices = (New-Object System.Collections.Generic.List[object]) }
+                    $entries.Add($hit)
+                }
+                elseif (-not $r.Answered) { $unchecked += $d; continue }
+                elseif ($d.State -eq 'Vendor' -and $r.Known) { $upToDate += $d; continue }
+                else { $notFound += $d; continue }
+            }
+            if ($d.State -eq 'Vendor' -and -not (Test-NewerDriver -Version $hit.Row.Version -Date $hit.Detail.Date -Device $d)) { $upToDate += $d }
+            else { $hit.Devices.Add($d) }
+        }
+    }
+
+    # Entries for the same package (Intel's Serial IO: one .cab for I2C, GPIO, SPI and UART) become one item.
+    $byUrl = [ordered]@{}
+    $links = if ($entries.Count) { Get-CatalogDownloadUrls -Id @($entries | ForEach-Object { $_.Row.Id }) } else { @{} }
+    foreach ($e in $entries) {
+        $url = $links[$e.Row.Id]
+        if (-not $url) { $unchecked += $e.Devices.ToArray(); continue }
+        if (-not $byUrl.Contains($url)) { $byUrl[$url] = New-Object System.Collections.Generic.List[object] }
+        $byUrl[$url].Add($e)
+    }
+    $res.Items = @(foreach ($url in $byUrl.Keys) {
+            $es = $byUrl[$url].ToArray()
+            $date = $null; try { $date = [datetime]$(if ($es[0].Detail.Date) { $es[0].Detail.Date } else { $es[0].Row.Date }) } catch {}
+            $it = New-DriverItem -Title (Get-CatalogDriverTitle -Entries $es -Category $es[0].Category) -Version $es[0].Row.Version -Date $date -Url $url -Source 'catalog' -Category $es[0].Category -Size $es[0].Row.Size
+            $it.ChipVendor = Get-ChipVendorFromTitle -Title "$($es[0].Detail.Provider) $($it.Title)"
+            $it.HardwareIds = @($es | ForEach-Object { $_.Ids } | Select-Object -Unique)
+            $it
+        })
+    $res.UpToDate = $upToDate; $res.NotFound = $notFound; $res.Unchecked = $unchecked
+    Save-CatalogCache
+    if ($unchecked.Count -lt $devs.Count) { Write-Log ('Update Catalog: {0} packages found, {1} devices up to date, {2} not in it ({3} searches, {4:N0} s)' -f $res.Items.Count, $upToDate.Count, $notFound.Count, $script:CatalogSearches, $sw.Elapsed.TotalSeconds) 'Ok' }
+    if ($unchecked) {
+        $res.Why = Get-CatalogStopReason
+        if (-not $res.Why) { $res.Why = "not all of its entries could be read" }
+        Write-Log ("{0} device(s) couldn't be checked in the Update Catalog - {1}: {2}" -f $unchecked.Count, $res.Why, (@($unchecked | ForEach-Object Name | Select-Object -Unique) -join ', ')) 'Warn'
+    }
+    return $res
 }
 
 # ---------------------------------------------------------------- installed versions
@@ -765,15 +1017,49 @@ function Compare-DriverVersion {
     return [string]::CompareOrdinal((ConvertTo-SortableVersion $A), (ConvertTo-SortableVersion $B))
 }
 
-# Version numbers of two different driver lines of one chip (Realtek NDIS 10.x vs NetAdapterCx 1126.x)
+# Version numbers of two different driver lines of one chip (Realtek NDIS 10.x vs NetAdapterCx 1126.x, MediaTek 5.x vs 26.x)
 # say nothing about which is newer.
 function Test-SameDriverLine {
     param([string]$A, [string]$B)
-    $ma = [regex]::Match([string]$A, '\d+'); $mb = [regex]::Match([string]$B, '\d+')
+    $ma = [regex]::Match($A, '\d+'); $mb = [regex]::Match($B, '\d+')
     if (-not $ma.Success -or -not $mb.Success) { return $true }
-    $a = [double]$ma.Value; $b = [double]$mb.Value
-    if ($a -le 0 -or $b -le 0) { return $true }
-    return ([math]::Max($a, $b) / [math]::Min($a, $b)) -lt 4
+    [double]$na = $ma.Value; [double]$nb = $mb.Value   # (not $a / $b: those are the [string] parameters)
+    if ($na -le 0 -or $nb -le 0) { return $true }
+    return ([math]::Max($na, $nb) / [math]::Min($na, $nb)) -lt 4
+}
+
+# Realtek numbers its Ethernet drivers <line>.<release>.<build>.<date> or <line>.<release>.<date>.<year>: 1125.31.20.603,
+# 1125.31.50.603 and 1125.31.603.2026 are all the release of June 3, 2026 - without power saving, with it, and as published
+# through Windows Update. So only a higher release number of the same line (10 = NDIS, 11xx = NetAdapterCx) is a newer
+# driver. The build without power saving (20), which FoxOS comes with, isn't replaced by another build.
+function Test-NewerRealtekLan {
+    param([string]$Version, [string]$Installed)
+    $new = @($Version -split '\.'); $old = @($Installed -split '\.')
+    if ($new.Count -lt 3 -or $old.Count -lt 3 -or $new[0] -ne $old[0]) { return $false }
+    if ($old[2] -eq '20' -and $new[2] -ne '20') { return $false }
+    return ([int]$new[1] -gt [int]$old[1])
+}
+
+# Is this driver newer than the one the device uses now? The version has to be higher and, when both driver dates are known,
+# the date not older: Windows looks at the date first and would keep the installed driver. Software components switch between
+# version schemes (Windows' voice clarity effect: 10.0.26100.6710, then 1.0.4.7057), so for those the date decides.
+function Test-NewerDriver {
+    param([string]$Version, $Date, [Parameter(Mandatory)]$Device)
+    $have = [string]$Device.DriverVersion
+    if (-not $Version -or -not $have) { return $false }
+    if ($Device.Category -eq 'LAN' -and $Device.PnpId -match '^PCI\\VEN_10EC') { return (Test-NewerRealtekLan -Version $Version -Installed $have) }
+    $diff = Compare-DriverVersion $Version $have
+    if ($diff -eq 0) { return $false }
+    $days = if ($Date -and $Device.DriverDate) { ([datetime]$Date - [datetime]$Device.DriverDate).TotalDays } else { $null }   # the catalog's list is up to a day off
+    if (Test-SameDriverLine $Version $have) { return ($diff -gt 0 -and ($null -eq $days -or $days -gt -2)) }
+    return ($Device.Category -eq 'Software' -and $null -ne $days -and $days -ge 2)
+}
+
+# The ID through which Windows picked the driver a device uses ('' if unknown).
+function Get-DeviceMatchingId {
+    param([string]$PnpId)
+    $drv = Get-DeviceDriver $PnpId
+    if ($drv) { return $drv.MatchingId } else { return '' }
 }
 
 # DisplayVersion of an installed program (Programs and Features), '' if not installed.
@@ -790,35 +1076,46 @@ function Get-InstalledText {
     param($Device)
     switch ($Device.State) {
         'Missing' { return 'none' }
-        'Generic' { return 'Windows generic' }
+        'Generic' { if ($Device.Category -eq 'Software') { return $Device.DriverVersion } else { return 'Windows generic' } }
         default   { return $Device.DriverVersion }
     }
 }
 
 # Should this device be offered this driver? Returns $null (no) or @{ Tick; Text }.
-# Offered: device has no driver; device has Windows' generic driver (network, Wi-Fi, Bluetooth, Serial IO,
-# HID; audio unticked); device has the vendor's driver and this one is a newer version of the same line.
-# A version we can't compare (installer package matched by chip maker) is never offered over a vendor driver.
+# Offered: device has no driver; device has Windows' generic driver (network, Wi-Fi, Bluetooth, Serial IO, HID, Intel ME,
+# monitor; sound and Intel graphics unticked); device has the vendor's driver, or one of Windows' own software components, and
+# this one is newer. A version we can't compare (installer package matched by chip maker) is never offered over a vendor driver.
+# Updates left unticked: graphics; mice, headsets... (their maker's app looks after those); sound add-ons such as Realtek's or
+# Dolby's (tuned per PC maker, they belong to the installed sound driver).
 function Get-DriverOffer {
     param($Cand)
     $d = $Cand.Device
     $cat = $Cand.Item.Category
+    $date = if ($Cand.Item.Source -eq 'catalog') { $Cand.Item.Date } else { $null }   # vendor sites give the date of the release, not the driver's
+    $newer = [bool]($Cand.Exact -and (Test-NewerDriver -Version $Cand.Ver -Date $date -Device $d))
+    $stamp = { param($v, $when) if ($when -and $cat -eq 'Software') { '{0} ({1:yyyy-MM-dd})' -f $v, $when } else { $v } }   # their version numbers can go down
+    $update = 'update {0} -> {1}' -f (& $stamp $d.DriverVersion $d.DriverDate), (& $stamp $Cand.Ver $date)
     switch ($d.State) {
-        'Missing' { return @{ Tick = ($cat -ne 'Graphics'); Text = 'no driver' } }
+        'Missing' {
+            # It has the maker's driver but doesn't start: only a newer one is worth a try.
+            if ($d.DriverVersion -and $d.DriverProvider -notmatch '^Microsoft') {
+                if (-not $newer) { return $null }
+                return @{ Tick = ($cat -ne 'Graphics'); Text = "doesn't work with $($d.DriverVersion)" }
+            }
+            return @{ Tick = ($cat -ne 'Graphics'); Text = 'no driver' }
+        }
         'Generic' {
-            if ($cat -in 'LAN', 'WLAN', 'Bluetooth', 'SerialIO', 'HID') { return @{ Tick = $true; Text = "Windows' generic driver" } }
-            if ($cat -eq 'Audio') { return @{ Tick = $false; Text = "Windows' generic driver" } }
+            if ($cat -in 'LAN', 'WLAN', 'Bluetooth', 'SerialIO', 'HID', 'ME', 'Monitor') { return @{ Tick = $true; Text = "Windows' generic driver" } }
+            if ($cat -in 'Audio', 'Graphics') { return @{ Tick = $false; Text = "Windows' generic driver" } }
+            if ($cat -eq 'Software' -and $newer) { return @{ Tick = $true; Text = $update } }
             return $null
         }
         default {
-            if (-not $Cand.Exact -or -not $Cand.Ver -or -not $d.DriverVersion) { return $null }
-            # realtek.com's NetAdapterCx "Not Support Power Saving" driver replaces an NDIS driver or a power-saving build.
-            if ($Cand.Item.Source -eq 'realtek.com' -and ((Get-RealtekDriverLine $d.DriverVersion) -ne 'NetAdapterCx' -or (Get-RealtekVariant $d.DriverVersion) -eq '50')) {
-                return @{ Tick = $true; Switch = $true; Text = "switch $($d.DriverVersion) -> $($Cand.Ver) (NetAdapterCx, Not Support Power Saving)" }
-            }
-            if (-not (Test-SameDriverLine $Cand.Ver $d.DriverVersion)) { return $null }
-            if ((Compare-DriverVersion $Cand.Ver $d.DriverVersion) -le 0) { return $null }
-            return @{ Tick = ($cat -ne 'Graphics'); Text = "update $($d.DriverVersion) -> $($Cand.Ver)" }
+            if (-not $newer) { return $null }
+            $gadget = $d.PnpId -match '^(USB|HID)\\' -and ($cat -eq 'Other' -or ($cat -eq 'Audio' -and $d.PnpId -notmatch $script:BoardSoundRx))
+            $addOn = $cat -eq 'Software' -and $d.DriverProvider -notmatch 'Intel|Microsoft|AMD|Advanced Micro'
+            # Storage: Windows starts from it (RAID, Intel VMD, Samsung's NVMe driver), so a working driver is only replaced on request.
+            return @{ Tick = ($cat -notin 'Graphics', 'Storage' -and -not $gadget -and -not $addOn); Text = $update }
         }
     }
 }
@@ -828,7 +1125,7 @@ function Get-DriverOffer {
 function Get-DriverCatalog {
     param([Parameter(Mandatory)]$Hw, [switch]$Offline)
     $items = New-Object System.Collections.Generic.List[object]
-    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @() }
+    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @() }
     $listed = 0
 
     if (-not $Offline -and $Hw.CpuVendor -eq 'AMD') {
@@ -868,23 +1165,36 @@ function Get-DriverCatalog {
     $status.SupportUrl = Get-BoardSupportUrl -Hw $Hw
 
     foreach ($l in @(Get-LocalDriverItems -Hw $Hw)) { if ($l) { $items.Add($l) } }
+    # Every device in the Microsoft Update Catalog, next to the drivers found so far: the newest wins per device.
+    $look = $null
     if (-not $Offline) {
-        $rtSite = @(Get-RealtekLanSiteItems -Hw $Hw | Where-Object { $_ })
-        foreach ($c in $rtSite) { $items.Add($c) }
-        $rtSkip = @($rtSite | ForEach-Object { $_.HardwareIds })
-        foreach ($c in @(Get-RealtekLanCatalogItems -Hw $Hw -SkipHwIds $rtSkip)) { if ($c) { $items.Add($c) } }
-        # Next to the Desktop's Intel Wi-Fi package, if there is one: the newer driver wins per card.
-        foreach ($c in @(Get-IntelWifiCatalogItems -Hw $Hw)) { if ($c) { $items.Add($c) } }
+        $look = Get-CatalogDriverItems -Devices $Hw.Devices -Build ([int](($Hw.OsBuild -split '\.')[0]))
+        foreach ($c in $look.Items) { $items.Add($c) }
+        $status.Unchecked = @($look.Unchecked)
     }
 
     $matched = @(Select-MatchingDrivers -Items $items -Hw $Hw -Status $status)
+    if ($look -and $look.UpToDate) {
+        $names = @($look.UpToDate | ForEach-Object { "$($_.Name) $($_.DriverVersion)" } | Select-Object -Unique | Where-Object { $status.UpToDate -notcontains $_ })
+        if ($names) { Write-Log ('Up to date with the Update Catalog: ' + ($names -join ', ')) 'Ok' }
+        $status.UpToDate = @($status.UpToDate) + $names
+    }
     if ($status.Ok) {
-        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog', 'realtek.com' })
+        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog' })
         $byChip = @($fromSite | Where-Object Match -eq 'chip maker').Count
-        $status.Message = "{0} drivers on the {1} site for {2}; {3} of them fit this PC and are newer than what is installed{4}." -f $listed, $Hw.BoardVendor, $Hw.BoardProduct, $fromSite.Count,
+        $status.Message = "{0} drivers on the {1} site for {2}; {3} of them fit this PC and are the newest{4}." -f $listed, $Hw.BoardVendor, $Hw.BoardProduct, $fromSite.Count,
             $(if ($byChip) { " ($byChip matched by chip maker: the package lists no hardware IDs or couldn't be read)" } else { '' })
-    } elseif (-not $status.Message) {
-        $status.Message = 'Drivers from amd.com, realtek.com, the Windows Update catalog and the Desktop folder only.'
+    }
+    if ($look -and $look.Checked) {
+        $n = @($matched | Where-Object Source -eq 'catalog').Count
+        $left = @($status.Unchecked).Count
+        $text = if ($left -eq $look.Checked) { '' } else {
+            "{0} device{1} checked, {2}. " -f ($look.Checked - $left), $(if ($look.Checked - $left -ne 1) { 's' }), $(if ($n) { "$n driver package$(if ($n -gt 1) { 's' }) to install or update" } else { 'no driver to install or update' }) }
+        if ($left) {
+            $text += "$left device$(if ($left -gt 1) { 's' }) couldn't be checked: $($look.Why)."
+            if (@($status.Unchecked | Where-Object State -eq 'Missing').Count) { $text += ' After Start, the scan for new devices (below) tries those without a driver again.' }
+        }
+        $status.Message = "$($status.Message)$(if ($status.Message) { "`r`n" })Microsoft Update Catalog: $($text.Trim())"
     }
     $sorted = $matched | Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } }, @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $true }
     return [pscustomobject]@{ Items = @($sorted); Status = $status }
@@ -915,13 +1225,12 @@ function Test-ScannablePackage {
 }
 
 # Keeps only the drivers this PC needs and that are newer than what is installed:
-# - Chipset: one package (amd.com's for AMD CPUs, the board vendor's INF for Intel), unless the installed
+# - Chipset software: one package (amd.com's for AMD CPUs, the board vendor's INF for Intel), unless the installed
 #   chipset software (Programs and Features) is the same version or newer.
-# - Intel ME: when the ME controller exists, unless Intel's driver on it is the same version or newer.
-# - Everything else is matched to devices by hardware ID: the package's .inf files, or the IDs the
-#   Windows Update catalog lists the driver for. Packages with only an installer inside fall back to
-#   chip maker + device type. Each device keeps its newest matching driver; Get-DriverOffer decides
-#   whether it is offered (see there).
+# - Everything else is matched to devices by hardware ID: the package's .inf files, or the IDs the Microsoft Update
+#   Catalog lists the driver for. Packages with only an installer inside fall back to chip maker + device type (Intel ME
+#   packages: the ME controller). Each device keeps its newest matching driver; Get-DriverOffer decides whether it is
+#   offered (see there).
 function Select-MatchingDrivers {
     param($Items, [Parameter(Mandatory)]$Hw, $Status)
     $out = New-Object System.Collections.Generic.List[object]
@@ -929,7 +1238,7 @@ function Select-MatchingDrivers {
     $devices = @($Hw.Devices)
     $stateOrder = @{ Missing = 0; Generic = 1; Vendor = 2 }
 
-    $chip = @($Items | Where-Object Category -eq 'Chipset')
+    $chip = @($Items | Where-Object { $_.Category -eq 'Chipset' -and -not @($_.HardwareIds).Count })
     $chipPick = if ($Hw.CpuVendor -eq 'AMD') { Select-NewestDriver ($chip | Where-Object { $_.Source -eq 'amd.com' -or $_.Title -match 'AMD' }) }
                 else { Select-NewestDriver ($chip | Where-Object { $_.Title -notmatch 'AMD' }) }
     if ($chipPick) {
@@ -945,27 +1254,6 @@ function Select-MatchingDrivers {
         }
     }
 
-    $meDevs = @($devices | Where-Object Category -eq 'ME' | Sort-Object @{ e = { $stateOrder[$_.State] } })
-    $mePick = $null
-    if ($Hw.CpuVendor -eq 'Intel' -and $meDevs) {
-        $mePick = Select-NewestDriver ($Items | Where-Object Category -eq 'ME')
-        if ($mePick) {
-            $me = $meDevs[0]
-            $mePick.Match = 'ME controller'
-            $mePick.Devices = @($meDevs | ForEach-Object Name)
-            $mePick.Targets = @([pscustomobject]@{ PnpId = $me.PnpId; Name = $me.Name; Version = $me.DriverVersion; State = $me.State; Switch = $false })
-            $mePick.Installed = Get-InstalledText $me
-            $offer = Get-DriverOffer ([pscustomobject]@{ Item = $mePick; Device = $me; Exact = $true; Ver = $mePick.Version })
-            if ($offer) {
-                $mePick.Recommended = $true
-                $mePick.Reason = "$($me.Name) - $($offer.Text)"
-                $out.Add($mePick)
-            } else {
-                $upToDate.Add("$($me.Name) $($me.DriverVersion)")
-            }
-        }
-    }
-
     # Hardware ID -> devices
     $index = New-Object 'System.Collections.Generic.Dictionary[string,object]'
     $allIds = New-Object 'System.Collections.Generic.HashSet[string]'
@@ -977,7 +1265,9 @@ function Select-MatchingDrivers {
         }
     }
 
-    $rest = @($Items | Where-Object { $_.Category -notin 'Chipset', 'ME' })
+    # The board's Intel ME packages hold an installer for every ME generation: only the newest one counts.
+    $mePick = if ($Hw.CpuVendor -eq 'Intel') { Select-NewestDriver ($Items | Where-Object { $_.Category -eq 'ME' -and -not @($_.HardwareIds).Count }) }
+    $rest = @($Items | Where-Object { @($_.HardwareIds).Count -or $_.Category -notin 'Chipset', 'ME' -or ($mePick -and $_.Id -eq $mePick.Id) })
     $scannable = @($rest | Where-Object { Test-ScannablePackage $_ })
     $cache = Read-HwIdCache
     $toRead = @($scannable | Where-Object { -not $cache.ContainsKey($_.Url) } | Sort-Object Url -Unique)
@@ -1001,6 +1291,11 @@ function Select-MatchingDrivers {
     # that device (from its .inf, the catalog, or Intel's own package), so it can be compared.
     $cands = New-Object System.Collections.Generic.List[object]
     foreach ($it in $rest) {
+        if ($mePick -and $it.Id -eq $mePick.Id) {
+            $it.Match = 'ME controller'
+            foreach ($d in $devices | Where-Object Category -eq 'ME') { $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 1; Exact = $true; Ver = $it.Version }) }
+            continue
+        }
         if ($it.HardwareIds.Count) {
             $it.Match = 'hardware ID'
             foreach ($id in $it.HardwareIds) {
@@ -1034,10 +1329,12 @@ function Select-MatchingDrivers {
         }
     }
 
-    # Best package per device: exact match first, then the newest driver version, then the newest release.
+    # Best package per device: of those worth offering (all, if none is) the exact match first, then the newest driver
+    # version, then the newest release.
     $byItem = @{}
     foreach ($g in ($cands | Group-Object { $_.Device.PnpId })) {
-        $best = $g.Group | Sort-Object @{ e = { $_.Rank }; Descending = $true },
+        $worth = @($g.Group | Where-Object { Get-DriverOffer $_ })
+        $best = $(if ($worth) { $worth } else { $g.Group }) | Sort-Object @{ e = { $_.Rank }; Descending = $true },
                                        @{ e = { ConvertTo-SortableVersion $_.Ver }; Descending = $true },
                                        @{ e = { if ($_.Item.Date) { $_.Item.Date } else { [datetime]::MinValue } }; Descending = $true } |
             Select-Object -First 1
@@ -1051,7 +1348,7 @@ function Select-MatchingDrivers {
         $hits = $byItem[$it.Id].ToArray()   # @() on a List kept in a hashtable throws in PowerShell 5.1
         $offers = @(foreach ($h in $hits) {
                 $o = Get-DriverOffer $h
-                if ($o) { [pscustomobject]@{ Hit = $h; Tick = $o.Tick; Text = $o.Text; Switch = [bool]$o.Switch } }
+                if ($o) { [pscustomobject]@{ Hit = $h; Tick = $o.Tick; Text = $o.Text } }
             })
         if (-not $offers) {
             $d = ($hits | Sort-Object @{ e = { $stateOrder[$_.Device.State] } } | Select-Object -First 1).Device
@@ -1062,9 +1359,9 @@ function Select-MatchingDrivers {
         $offers = @($offers | Sort-Object @{ e = { $_.Tick }; Descending = $true }, @{ e = { $stateOrder[$_.Hit.Device.State] } },
             @{ e = { if ($_.Hit.Device.PnpId -match '^(PCI|USB|HDAUDIO|ACPI)\\') { 0 } else { 1 } } })
         $main = $offers[0]
-        $it.Devices = @($offers | ForEach-Object { $_.Hit.Device.Name } | Select-Object -Unique)
-        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Switch = $_.Switch; Ids = @($_.Hit.Device.Ids) } })
-        $more = if ($it.Devices.Count -gt 1) { " (+$($it.Devices.Count - 1) more)" } else { '' }
+        $it.Devices = @($offers | ForEach-Object { "$($_.Hit.Device.Name) - $(@(@(Get-DeviceSearchIds $_.Hit.Device) + @($_.Hit.Device.Ids))[0])" } | Select-Object -Unique)
+        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Ids = @($_.Hit.Device.Ids) } })
+        $more = if ($offers.Count -gt 1) { " (+$($offers.Count - 1) more)" } else { '' }
         $it.Reason = "$($main.Hit.Device.Name)$more - $($main.Text)"
         $it.Installed = Get-InstalledText $main.Hit.Device
         if ($main.Hit.Exact -and $main.Hit.Ver -and $main.Hit.Ver -ne $it.Version) { $it.Version = $main.Hit.Ver }   # show the driver's own version
@@ -1072,12 +1369,14 @@ function Select-MatchingDrivers {
         $out.Add($it)
     }
 
-    # Devices without a driver that nothing in the list fits (the chipset and ME packages cover their own).
+    # Devices without a driver that nothing in the list fits (the chipset package covers its own, the GPU tab the graphics
+    # card; those the Update Catalog couldn't be asked about are still open).
     if ($Status) {
+        $open = @($Status.Unchecked | ForEach-Object { $_.PnpId })
         $Status.Uncovered = @($devices | Where-Object {
-                $_.State -eq 'Missing' -and -not $covered.Contains($_.PnpId) -and
-                -not ($_.Category -eq 'Chipset' -and $chipPick) -and -not ($_.Category -eq 'ME' -and $mePick)
-            } | ForEach-Object Name | Select-Object -Unique)
+                $_.State -eq 'Missing' -and -not $covered.Contains($_.PnpId) -and $open -notcontains $_.PnpId -and
+                -not ($_.Category -eq 'Chipset' -and $chipPick) -and -not ($_.Category -eq 'Graphics' -and $_.Vendor -in 'NVIDIA', 'AMD')
+            } | ForEach-Object { "$($_.Name) ($(@(@(Get-DeviceSearchIds $_) + @($_.Ids))[0]))" } | Select-Object -Unique)
     }
 
     foreach ($it in $out) {
@@ -1110,7 +1409,7 @@ function Expand-DriverArchive {
     return $dest
 }
 
-# Self-extracting installers (realtek.com's Install_PCIE_Win11_*.exe is a 7-Zip archive around Setup.exe and
+# Self-extracting installers (Realtek's Install_PCIE_Win11_*.exe is a 7-Zip archive around Setup.exe and
 # the WIN11\64 .inf files) are unpacked without running them: Windows' own tar.exe (bsdtar reads 7z on
 # Windows 11), else 7-Zip if installed. Returns the folder when it holds .inf files, otherwise $null.
 function Expand-SelfExtractingExe {
@@ -1136,7 +1435,7 @@ function Expand-SelfExtractingExe {
 
 # The folders whose .inf files are for this PC: not the Windows PE / WDS copies, not another processor's
 # (32-bit, ARM64) when this one's or unmarked ones are there, and only this Windows version's folder when the
-# package has one per version (realtek.com: WIN11\64, not WIN11\WinPE). Returns full folder paths.
+# package has one per version (Realtek: WIN11\64, not WIN11\WinPE). Returns full folder paths.
 function Select-DriverInfFolders {
     param([Parameter(Mandatory)][string]$Root)
     $infs = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'autorun.inf' })
@@ -1211,8 +1510,10 @@ function Get-UnlistedTargets {
     $listed = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($inf in @($Folders | ForEach-Object { Get-ChildItem -LiteralPath $_ -File -Filter *.inf -ErrorAction SilentlyContinue })) {
         $text = ConvertFrom-InfBytes ([IO.File]::ReadAllBytes($inf.FullName))
-        if ($text -match $script:AddOnInfClassRx) { continue }
-        foreach ($id in (Get-InfHardwareIds $text)) { [void]$listed.Add($id) }
+        $addOn = $text -match $script:AddOnInfClassRx
+        if ($addOn -and $text -notmatch $script:SoftwareInfClassRx) { continue }
+        # A software component's .inf drives only that component (SWC\...).
+        foreach ($id in (Get-InfHardwareIds $text)) { if (-not $addOn -or $id.StartsWith('SWC\')) { [void]$listed.Add($id) } }
     }
     # Targets without IDs can't be checked: counted as listed.
     return @(@($Targets) | Where-Object {
@@ -1242,7 +1543,7 @@ function New-InfPlan {
 # self-extracting installers (with tar.exe or 7-Zip); runs no installer.
 # Returns Kind = Exe | Msi | Inf | Interactive | None, plus Path/Args (Exe, Msi, Interactive) or Folders (Inf).
 function Get-DriverInstallPlan {
-    param([Parameter(Mandatory)][string]$File, [string]$Category, [switch]$Silent)
+    param([Parameter(Mandatory)][string]$File, [string]$Category, [switch]$Silent, [switch]$PreferInf)
     $ext = [IO.Path]::GetExtension($File).ToLowerInvariant()
     switch ($ext) {
         '.exe' {
@@ -1268,7 +1569,7 @@ function Get-DriverInstallPlan {
     $dir = Expand-DriverArchive -Zip $File
     $known = Find-KnownInstaller -Folder $dir
     $folders = @(Select-DriverInfFolders -Root $dir)
-    # A zip with only a self-extracting installer inside (realtek.com): unpack that too.
+    # A zip with only a self-extracting installer inside (Realtek's network drivers): unpack that too.
     if (-not $folders -and -not $known -and $script:PreferInfCategories -contains $Category) {
         $exes = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.exe -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 3)
         foreach ($e in $exes) {
@@ -1277,7 +1578,7 @@ function Get-DriverInstallPlan {
         }
     }
 
-    if ($folders -and ($script:PreferInfCategories -contains $Category -or -not $known)) {
+    if ($folders -and ($PreferInf -or $script:PreferInfCategories -contains $Category -or -not $known)) {
         return (New-InfPlan -Root $dir -Folders $folders)
     }
     if ($known) {
@@ -1290,78 +1591,57 @@ function Get-DriverInstallPlan {
     return [pscustomobject]@{ Kind = 'None'; Path = ''; Args = "no installer or .inf found in $dir"; Folder = $dir }
 }
 
-function Get-DownloadsFolder {
-    try {
-        $p = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
-        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
-    } catch {}
-    return (Join-Path $env:USERPROFILE 'Downloads')
-}
-
-# Opens a download page the script can't download from by itself (captcha) and waits for the user's
-# browser to finish saving a .zip or .exe into the Downloads folder. Returns its path, or $null after the timeout.
-function Wait-UserDownload {
-    param([Parameter(Mandatory)][string]$PageUrl, [string]$What = 'the file', [int]$TimeoutMinutes = 10)
-    $dir = Get-DownloadsFolder
-    $since = (Get-Date).AddSeconds(-5)
-    Write-Log "$What is downloaded in your browser: the site asks you to solve a captcha first." 'Warn'
-    Write-Log "Download it into $dir - the script continues by itself once the file is there (waits up to $TimeoutMinutes min)." 'Warn'
-    try { Start-Process $PageUrl } catch { Write-Log "Could not open $PageUrl : $($_.Exception.Message)" 'Warn'; return $null }
-    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-    while ((Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 2
-        $f = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Extension -in '.zip', '.exe' -and $_.LastWriteTime -ge $since -and $_.Length -gt 0 } |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if (-not $f) { continue }
-        # Still being written (Firefox keeps a .part file next to it; others lock it) - check again shortly.
-        if (Test-Path -LiteralPath ($f.FullName + '.part')) { continue }
-        try { $s = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); $s.Close() } catch { continue }
-        Start-Sleep -Seconds 2
-        $f.Refresh()
-        try { $s = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); $len = $s.Length; $s.Close() } catch { continue }
-        if ($len -ne $f.Length) { continue }
-        Write-Log "Found $($f.Name) ($([math]::Round($len / 1MB, 1)) MB)" 'Ok'
-        return $f.FullName
-    }
-    return $null
-}
-
-# Driver version a device uses right now ('' if it has none).
+# Driver version a device uses right now ('' if it has none; Windows' placeholder for software components counts as none).
 function Get-DeviceDriverVersion {
     param([string]$PnpId)
-    try { return [string](Get-PnpDeviceProperty -InstanceId $PnpId -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction Stop).Data } catch { return '' }
+    $drv = Get-DeviceDriver $PnpId
+    if (-not $drv -or $drv.InfName -eq $script:PlaceholderInf) { return '' }
+    return $drv.DriverVersion
+}
+
+# Does at least one device the driver was offered for still need it? A package installed a moment ago (the chipset
+# software, say) can have brought the same or a newer one.
+function Test-DriverStillNeeded {
+    param([Parameter(Mandatory)]$Item)
+    if (-not @($Item.Targets).Count) { return $true }
+    foreach ($t in @($Item.Targets)) {
+        $now = Get-DeviceDriverVersion $t.PnpId
+        if (-not $now -or $now -eq $t.Version) { return $true }
+        $dev = [pscustomobject]@{ PnpId = $t.PnpId; Category = $Item.Category; DriverVersion = $now; DriverDate = $null }
+        if (Test-NewerDriver -Version $Item.Version -Device $dev) { return $true }
+    }
+    return $false
 }
 
 # After an installer reported success: did the devices the driver was offered for get it? Windows keeps the
-# current driver when the package's is not newer - realtek.com's 11.031.20 package installed fine but held
-# the 1126.31.20.603 the network card already used. Returns @{ Status; Detail; Manual } for the result
-# (Manual: steps for the checklist when Windows refused a driver the user asked for).
+# current driver when it ranks it higher (made for the exact card, or newer). Returns @{ Status; Detail; Manual } for the
+# result (Manual: steps for the checklist when Windows refused a driver the user asked for).
 function Get-DriverInstallCheck {
     param([Parameter(Mandatory)]$Item, [switch]$RebootPending)
     Start-Sleep -Seconds 2
     $changed = @(); $kept = @()
     foreach ($t in @($Item.Targets)) {
         $now = Get-DeviceDriverVersion $t.PnpId
-        $row = [pscustomobject]@{ Name = $t.Name; Before = $t.Version; Now = $now; State = $t.State; Switch = [bool]$t.Switch }
+        $row = [pscustomobject]@{ Name = $t.Name; Before = $t.Version; Now = $now; State = $t.State }
         if ($now -and $now -ne $t.Version) { $changed += $row } else { $kept += $row }
     }
     $more = { param($list) if ($list.Count -gt 1) { " (+$($list.Count - 1) more)" } else { '' } }
     if ($changed) {
         $c = $changed[0]
         $from = if ($c.Before) { $c.Before } else { 'no driver' }
-        return @{ Status = 'OK'; Detail = ('{0}: {1} -> {2}{3}' -f $c.Name, $from, $c.Now, (& $more $changed)) }
+        $rest = if ($kept) { "; unchanged: $($kept[0].Name)$(& $more $kept)" } else { '' }
+        return @{ Status = 'OK'; Detail = ('{0}: {1} -> {2}{3}{4}' -f $c.Name, $from, $c.Now, (& $more $changed), $rest) }
     }
     $k = $kept[0]
     $now = if ($k.Now) { $k.Now } else { 'no driver' }
     if ($RebootPending) { return @{ Status = 'OK'; Detail = "reboot required - $($k.Name) shows $now until then" } }
-    # An update whose package held nothing newer: fine. A switch (other driver line or build) or a device on
-    # Windows' generic driver / no driver that kept it: the change the user asked for did not happen.
-    if ($k.State -eq 'Vendor' -and -not $k.Switch -and $k.Now -and $Item.Version -and
+    # An update whose package held nothing newer: fine. A device on Windows' generic driver or without one that kept it:
+    # the change the user asked for did not happen.
+    if ($k.State -eq 'Vendor' -and $k.Now -and $Item.Version -and
         (Test-SameDriverLine $Item.Version $k.Now) -and (Compare-DriverVersion $Item.Version $k.Now) -le 0) {
         return @{ Status = 'Skipped'; Detail = "nothing newer in the package - $($k.Name) keeps $now$(& $more $kept)" }
     }
-    $why = if ($k.Switch) { 'Windows ranks the installed build higher' } elseif (-not $k.Now) { "Windows didn't install it" } else { 'Windows kept its driver' }
+    $why = if (-not $k.Now) { "Windows didn't install it" } elseif ($k.State -eq 'Vendor') { 'Windows prefers the installed one' } else { 'Windows kept its driver' }
     $kept1 = if ($k.Now) { "Windows kept $($k.Now) on $($k.Name)." } else { "Windows didn't install the driver on $($k.Name)." }
     $manual = ("{0} To use the driver you picked ({2}):`n" +
         "1. Open Device Manager and double-click {1}.`n" +
@@ -1375,23 +1655,15 @@ function Install-DriverItem {
     $name = "Driver: $($Item.Title)"
     if ($Item.Version -and $Item.Title -notmatch [regex]::Escape($Item.Version)) { $name += " $($Item.Version)" }
     Write-Log $name 'Step'
+    $wasOnline = $Item.Category -in 'LAN', 'WLAN' -and -not $script:IsDryRun -and (Test-Internet)
 
     try {
+        if (-not $script:IsDryRun -and -not (Test-DriverStillNeeded -Item $Item)) {
+            Add-Result -Task $name -Status Skipped -Detail 'the driver before it already brought this version or a newer one'
+            return
+        }
         if ($Item.Source -eq 'Desktop') {
             $file = $Item.Url
-        } elseif ($Item.Source -eq 'realtek.com') {
-            # realtek.com asks for a captcha before each download, so the user downloads it in the browser.
-            if ($script:IsDryRun) {
-                Write-Log "would open $($Item.Url) (Realtek asks for a captcha) and install the file you download" 'Dry'
-                Add-Result -Task $name -Status OK
-                return
-            }
-            $file = Wait-UserDownload -PageUrl $Item.Url -What "the Realtek Ethernet driver $($Item.Version)"
-            if (-not $file) {
-                Add-ManualStep -Title "Install the Realtek Ethernet driver $($Item.Version)" -Url $Item.Url -Note 'realtek.com asks for a captcha; run the downloaded Install program'
-                Add-Result -Task $name -Status Manual -Detail 'no download arrived in the Downloads folder - it is in the checklist'
-                return
-            }
         } else {
             $fileName = Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath))
             $file = Save-WebFile -Url $Item.Url -Destination (Join-Path $script:WorkRoot "Downloads\Drivers\$fileName") -Headers $Item.Headers
@@ -1402,7 +1674,7 @@ function Install-DriverItem {
             return
         }
 
-        $plan = Get-DriverInstallPlan -File $file -Category $Item.Category -Silent:$Silent
+        $plan = Get-DriverInstallPlan -File $file -Category $Item.Category -Silent:$Silent -PreferInf:($Item.Source -eq 'catalog')
         $resultsBefore = $script:Results.Count
         switch ($plan.Kind) {
             'Inf' {
@@ -1411,7 +1683,7 @@ function Install-DriverItem {
                     $u = $unlisted[0]
                     Add-Result -Task $name -Status Failed -Detail "the package's .inf files don't list $($u.Name) ($(@($u.Ids)[0])) - not installed"
                     if ($Item.Category -eq 'WLAN' -and $Item.ChipVendor -eq 'Intel') {
-                        Add-ManualStep -Title 'Install the Intel Wi-Fi driver from intel.com' -Url $script:IntelWifiDownloadUrl -Note "the Windows Update package doesn't list $($u.Name)"
+                        Add-ManualStep -Title 'Install the Intel Wi-Fi driver from intel.com' -Url $script:IntelWifiDownloadUrl -Note "the Update Catalog's package doesn't list $($u.Name)"
                     }
                 } else {
                     Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
@@ -1451,7 +1723,99 @@ function Install-DriverItem {
             Add-Result -Task $name -Status $check.Status -Detail $check.Detail
             if ($check.Manual) { Add-ManualStep -Title "Pick the driver by hand: $($Item.Title)" -Url 'devmgmt.msc' -Details $check.Manual }
         }
+        if (-not $script:IsDryRun -and $script:Results[$last].Status -eq 'Failed') {
+            foreach ($x in @($Item.Targets)) { $script:DeviceNotes[$x.PnpId] = "installing $($Item.Title) $($Item.Version) didn't work" }
+        }
     } catch {
         Add-Result -Task $name -Status Failed -Detail $_.Exception.Message
+        foreach ($x in @($Item.Targets)) { $script:DeviceNotes[$x.PnpId] = "installing $($Item.Title) $($Item.Version) didn't work" }
     }
+    if ($wasOnline) { Wait-Internet }   # the next download needs it
+}
+
+# ---------------------------------------------------------------- devices that turn up afterwards
+
+$script:DeviceNotes = @{}   # device path -> why it still has no driver, for the checklist
+
+# Asks Windows to look for new devices and waits until it is done setting them up.
+function Invoke-DeviceScan {
+    [void](Invoke-Program -FilePath "$env:windir\System32\pnputil.exe" -Arguments '/scan-devices' -Hidden -TimeoutMinutes 5)
+    $last = ''
+    for ($i = 0; $i -lt 12; $i++) {
+        Start-Sleep -Seconds 3
+        $now = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { "$($_.InstanceId) $($_.Status)" } | Sort-Object) -join '|'
+        if ($now -eq $last) { return }
+        $last = $now
+    }
+}
+
+# A driver can bring new devices along that need drivers of their own: Intel's ME driver adds two or three software
+# components, an I2C driver the touchpad behind it. Scans and installs until nothing new turns up. -Known: devices from
+# before that the window already listed (what to do with those was the user's choice).
+function Install-NewDeviceDrivers {
+    param([Parameter(Mandatory)]$Hw, [string[]]$Known = @(), [switch]$Silent)
+    if ($script:IsDryRun) { Write-Log 'would scan for new devices and install their drivers too, until no new ones turn up' 'Dry'; return }
+    $build = [int](($Hw.OsBuild -split '\.')[0])
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in $Known) { if ($k) { [void]$seen.Add($k) } }
+    $script:CatalogSearches = 0
+    $script:CatalogDown = ''; $script:CatalogFails = 0; $script:CatalogUnread = @{}   # it gets another chance
+    $waited = $false
+    for ($round = 1; $round -le 8; $round++) {
+        Write-Log 'Scanning for new devices...' 'Step'
+        Invoke-DeviceScan
+        $new = @(Get-DeviceInventory | Where-Object { -not $seen.Contains($_.PnpId) })
+        foreach ($d in $new) { [void]$seen.Add($d.PnpId) }
+        $new = @($new | Where-Object { Test-CatalogDevice $_ })
+        if (-not $new) { Write-Log 'No new devices that need a driver.' 'Ok'; return }
+        foreach ($d in $new) { Write-Log ('  [{0}] {1} - {2} ({3})' -f $d.Category, $d.Name, @(Get-DeviceSearchIds $d)[0], (Get-DeviceStateText $d)) }
+        # A busy catalog is waited for once, for what is left of its break.
+        for ($try = 1; $try -le 2; $try++) {
+            $rest = if ($script:CatalogBusy) { [int][math]::Ceiling(200 - ((Get-Date) - $script:CatalogBusy).TotalSeconds) } else { 0 }
+            if ($rest -gt 0 -and -not $waited) {
+                $waited = $true
+                Write-Log "The Update Catalog asked for a break of a few minutes - asking again in $rest seconds..." 'Warn'
+                Start-Sleep -Seconds $rest
+                $rest = 0
+            }
+            if ($rest -le 0) { $script:CatalogBusy = $null }
+            $look = Get-CatalogDriverItems -Devices $new -Build $build
+            if (-not $script:CatalogBusy -or $waited) { break }
+        }
+        foreach ($d in $new) { $script:DeviceNotes.Remove($d.PnpId) }
+        $why = if ($script:CatalogBusy) { 'the Update Catalog is busy' } else { "Update Catalog: $($look.Why)" }
+        foreach ($d in $look.Unchecked) { $script:DeviceNotes[$d.PnpId] = "couldn't be looked up ($why)" }
+        $pc = $Hw.PSObject.Copy()
+        $pc.Devices = $new
+        $todo = @(Select-MatchingDrivers -Items $look.Items -Hw $pc | Where-Object Recommended |
+            Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } })
+        if (-not $todo) { if (-not $look.Unchecked) { Write-Log 'Nothing to install for them.' }; continue }
+        foreach ($it in $todo) { Install-DriverItem -Item $it -Silent:$Silent }
+    }
+}
+
+# Checklist entry for the devices that still have no driver at the end: hardware IDs to search for and why. -Declined: device
+# paths whose driver was in the list but not ticked - the user's choice, so they are only named in the log.
+function Add-MissingDeviceStep {
+    param([string[]]$Declined = @(), [string]$SupportUrl)
+    $left = @(Get-DeviceInventory | Where-Object { $_.State -eq 'Missing' -and -not ($_.Category -eq 'Graphics' -and $_.Vendor -in 'NVIDIA', 'AMD') })
+    if (-not $left) { return }
+    $note = { param($d)
+        if ($Declined -contains $d.PnpId) { "its driver wasn't ticked" }
+        elseif ($script:DeviceNotes[$d.PnpId]) { $script:DeviceNotes[$d.PnpId] }
+        elseif ($d.DriverVersion -and $d.DriverProvider -notmatch '^Microsoft') { "has driver $($d.DriverVersion) but doesn't work (code $($d.ErrorCode))$(if ($script:RebootNeeded) { ' - restart first' })" }
+        else { 'no driver found' } }
+    $row = { param($d) "$($d.Name) [$($d.Category)] $(@(@(Get-DeviceSearchIds $d) + @($d.Ids))[0]) - $(& $note $d)" }
+    Write-Log "$($left.Count) device(s) without a working driver:" 'Warn'
+    foreach ($d in $left) { Write-Log "  $(& $row $d)" 'Warn' }
+    $left = @($left | Where-Object { $Declined -notcontains $_.PnpId })
+    if (-not $left) { return }
+    $retry = @($left | Where-Object { "$($script:DeviceNotes[$_.PnpId])" -like "couldn't be looked up*" })
+    $me = @($left | Where-Object { $_.Category -eq 'ME' -and $retry -notcontains $_ })
+    if ($me) { Add-ManualStep -Title 'Install the Intel Management Engine driver from intel.com' -Url $script:IntelMeDownloadUrl -Note "$(& $note $me[0]); the download is 1.2 GB" }
+    $url = if ($SupportUrl) { $SupportUrl } else { "$script:CatalogBase/Search.aspx?q=" + [uri]::EscapeDataString("$(@(@(Get-DeviceSearchIds $left[0]) + @($left[0].Ids))[0])") }
+    $more = if ($retry) { "`n`nFor those that couldn't be looked up, just start FoxOS Post-Install again in a few minutes." } else { '' }
+    Add-ManualStep -Title "$($left.Count) device(s) still have no working driver" -Url $url -Note 'How lists their hardware IDs' -Details (
+        (@($left | ForEach-Object { "- $(& $row $_)" }) -join "`n") + $more +
+        "`n`nOtherwise look on your motherboard's or PC's support page, or search for an ID on $script:CatalogBase (click a result, then Download).")
 }

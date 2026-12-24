@@ -1,6 +1,12 @@
 # Common helpers: logging, downloads, process launching, winget.
 # Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 
+# The same rules for dates, numbers and letters whatever region Windows is set to. Otherwise dates get other years with a
+# Thai, Saudi or Persian calendar, and with Turkish rules i and I are different letters, so [A-Z] doesn't match INTC1085.
+# Has to stay above everything else: patterns keep the rules that were set when they were first used.
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+[Globalization.CultureInfo]::DefaultThreadCurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+
 $script:Results   = New-Object System.Collections.Generic.List[object]
 $script:Manual    = New-Object System.Collections.Generic.List[object]
 $script:UA        = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
@@ -40,6 +46,22 @@ function Test-Internet {
     } catch {
         try { $null = Invoke-WebRequest -Uri 'https://www.google.com/generate_204' -UseBasicParsing -TimeoutSec 8; return $true } catch { return $false }
     }
+}
+
+# A new network driver restarts the adapter, and Wi-Fi takes a moment to reconnect: waits until the internet is back.
+function Wait-Internet {
+    param([int]$Seconds = 60)
+    $until = (Get-Date).AddSeconds($Seconds)
+    $waiting = $false
+    while (-not (Test-Internet)) {
+        if ((Get-Date) -ge $until) {
+            Write-Log "Still no internet connection after $Seconds seconds - downloads may fail from here on." 'Warn'
+            return
+        }
+        if (-not $waiting) { Write-Log "Waiting for the internet connection to come back (up to $Seconds seconds)..."; $waiting = $true }
+        Start-Sleep -Seconds 3
+    }
+    if ($waiting) { Write-Log 'The internet connection is back.' 'Ok' }
 }
 
 # ---------------------------------------------------------------- logging
@@ -110,6 +132,70 @@ function Get-WebJson {
     $h = @{ 'Accept' = 'application/json, text/plain, */*' }
     foreach ($k in $Headers.Keys) { $h[$k] = $Headers[$k] }
     return (Get-WebText -Url $Url -Headers $h -TimeoutSec $TimeoutSec | ConvertFrom-Json)
+}
+
+# Reads several pages side by side (four at a time). Returns a hashtable url -> @{ Text; Error }.
+function Get-WebTexts {
+    param([Parameter(Mandatory)][string[]]$Urls, [int]$AtOnce = 4, [int]$TimeoutSec = 45)
+    $out = @{}
+    $todo = @($Urls | Select-Object -Unique)
+    Add-Type -AssemblyName System.Net.Http
+    if ([Net.ServicePointManager]::DefaultConnectionLimit -lt 12) { [Net.ServicePointManager]::DefaultConnectionLimit = 12 }   # .NET allows 2 per host by default
+    $client = New-Object Net.Http.HttpClient
+    try {
+        $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+        [void]$client.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', $script:UA)
+        [void]$client.DefaultRequestHeaders.TryAddWithoutValidation('Accept-Language', 'en-US,en;q=0.9')
+        for ($i = 0; $i -lt $todo.Count; $i += $AtOnce) {
+            $part = @($todo | Select-Object -Skip $i -First $AtOnce)
+            $tasks = @($part | ForEach-Object { $client.GetByteArrayAsync($_) })
+            try { [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$tasks) } catch {}   # each task keeps its own error
+            for ($k = 0; $k -lt $part.Count; $k++) {
+                if ($tasks[$k].Status -eq 'RanToCompletion') { $out[$part[$k]] = @{ Text = [Text.Encoding]::UTF8.GetString($tasks[$k].Result); Error = '' } }
+                else {
+                    $e = $tasks[$k].Exception
+                    while ($e -and $e.InnerException) { $e = $e.InnerException }
+                    $out[$part[$k]] = @{ Text = ''; Error = $(if ($e) { $e.Message } else { "no answer within $TimeoutSec s" }) }
+                }
+            }
+        }
+    } finally { $client.Dispose() }
+    return $out
+}
+
+# Which of these files are on their server, asked without downloading them (HEAD requests, eight at a time).
+# Returns their URLs. Throws when the server didn't answer a single request.
+function Get-ExistingWebFiles {
+    param([Parameter(Mandatory)][string[]]$Urls, [int]$AtOnce = 8, [int]$TimeoutSec = 20)
+    Add-Type -AssemblyName System.Net.Http
+    if ([Net.ServicePointManager]::DefaultConnectionLimit -lt 12) { [Net.ServicePointManager]::DefaultConnectionLimit = 12 }
+    $client = New-Object Net.Http.HttpClient
+    $found = New-Object System.Collections.Generic.List[string]
+    $answers = 0
+    $problem = 'no answer'
+    try {
+        $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+        [void]$client.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', $script:UA)
+        for ($i = 0; $i -lt $Urls.Count; $i += $AtOnce) {
+            $part = @($Urls | Select-Object -Skip $i -First $AtOnce)
+            $tasks = @($part | ForEach-Object { $client.SendAsync((New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Head, $_))) })
+            try { [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$tasks) } catch {}   # each task keeps its own error
+            for ($k = 0; $k -lt $part.Count; $k++) {
+                if ($tasks[$k].Status -ne 'RanToCompletion') {
+                    $e = $tasks[$k].Exception
+                    while ($e -and $e.InnerException) { $e = $e.InnerException }
+                    $problem = if ($e) { $e.Message } else { "no answer within $TimeoutSec s" }
+                    continue
+                }
+                $r = $tasks[$k].Result
+                $answers++
+                if ($r.IsSuccessStatusCode -and [string]$r.Content.Headers.ContentType -notlike 'text/html*') { $found.Add($part[$k]) }
+                $r.Dispose()
+            }
+            if (-not $answers) { throw $problem }   # unreachable: don't wait for the rest too
+        }
+    } finally { $client.Dispose() }
+    return $found.ToArray()
 }
 
 function Get-SafeFileName {
@@ -232,31 +318,38 @@ function Invoke-DesktopScript {
     return ($code -eq 0 -or $null -eq $code)
 }
 
-# Runs a command line as the signed-in user WITHOUT elevation (for installers such as Spotify
-# that refuse to run as administrator). Uses a one-shot scheduled task. Returns the exit code.
+# Runs a command line as the signed-in user with that user's normal rights, for apps that install into the user's own
+# profile (Spotify). Uses a one-shot scheduled task. Returns the exit code, or $null if it is still running after the
+# timeout; throws when Windows doesn't start the task.
+# FoxOS signs in with the built-in Administrator account, which has no "normal" rights: there the command still runs as
+# administrator, and winget still refuses packages that don't allow that (0x8A150056, e.g. Spotify.Spotify).
 function Invoke-AsLoggedOnUser {
     param([Parameter(Mandatory)][string]$CommandLine, [int]$TimeoutMinutes = 30)
-    if ($script:IsDryRun) { Write-Log "would run (non-elevated): $CommandLine" 'Dry'; return 0 }
+    if ($script:IsDryRun) { Write-Log "would run (as the signed-in user): $CommandLine" 'Dry'; return 0 }
     $user = (Get-CimInstance Win32_ComputerSystem).UserName
     if (-not $user) { $user = "$env:USERDOMAIN\$env:USERNAME" }
     $name = 'PostInstall_AsUser_' + [guid]::NewGuid().ToString('N').Substring(0, 8)
     $log = Join-Path $env:PUBLIC "$name.log"
-    $action = New-ScheduledTaskAction -Execute "$env:windir\System32\cmd.exe" -Argument ('/c {0} > "{1}" 2>&1' -f $CommandLine, $log)
+    Write-Log "Running as ${user}: $CommandLine"
+    # /s /c "...": cmd removes just the outer quotes, so the command line can hold quoted paths.
+    $action = New-ScheduledTaskAction -Execute "$env:windir\System32\cmd.exe" -Argument ('/s /c "{0} > "{1}" 2>&1"' -f $CommandLine, $log)
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes $TimeoutMinutes)
-    Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+    # Windows would stop the installer at the time limit, so that is far above the time this function waits.
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+    Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
     try {
-        Start-ScheduledTask -TaskName $name
+        Start-ScheduledTask -TaskName $name -ErrorAction Stop
         $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
         Start-Sleep -Seconds 3
         while ((Get-ScheduledTask -TaskName $name).State -eq 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-        $code = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+        $code = (Get-ScheduledTaskInfo -TaskName $name -ErrorAction Stop).LastTaskResult
         if (Test-Path -LiteralPath $log) {
             Get-Content -LiteralPath $log -ErrorAction SilentlyContinue |
                 Where-Object { $_ -match '\w' -and $_ -notmatch '^[\s\-\\|/]+$' } |
                 Select-Object -Last 5 | ForEach-Object { Write-Log "  $_" }
             Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
         }
+        if ($code -eq 267009) { return $null }   # 0x41301: the task is still running
         return $code
     } finally {
         Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -271,13 +364,21 @@ function Open-Url {
 
 # ---------------------------------------------------------------- desktop folder
 
-# Desktop of the user signed in at the console, '' when unknown. When a standard user elevates with another
-# admin account, this process's own Desktop is that admin's.
-function Get-ConsoleUserDesktop {
+# SID of the user signed in at the console, '' when unknown. When a standard user elevates with another admin
+# account, this process's own profile (HKCU, Desktop) is that admin's.
+function Get-ConsoleUserSid {
     try {
         $user = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName
         if (-not $user) { return '' }
-        $sid = (New-Object Security.Principal.NTAccount($user)).Translate([Security.Principal.SecurityIdentifier]).Value
+        return (New-Object Security.Principal.NTAccount($user)).Translate([Security.Principal.SecurityIdentifier]).Value
+    } catch { return '' }
+}
+
+# Desktop of the user signed in at the console, '' when unknown.
+function Get-ConsoleUserDesktop {
+    try {
+        $sid = Get-ConsoleUserSid
+        if (-not $sid) { return '' }
         $profileDir = [string](Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath
         if (-not $profileDir) { return '' }
         # Their own Desktop setting (it can be moved); unexpanded, since %USERPROFILE% here is this process's.
@@ -389,7 +490,6 @@ function Install-WingetPackage {
         [Parameter(Mandatory)][string]$Id,
         [string]$Name = $Id,
         [string]$Source = 'winget',
-        [switch]$AsUser,
         [string]$Scope,
         [string]$Custom
     )
@@ -404,16 +504,12 @@ function Install-WingetPackage {
     if ($Custom) { $wargs += @('--custom', $(if ($Custom -match '\s') { '"' + $Custom + '"' } else { $Custom })) }
 
     Write-Log "Installing $Name ($Id)" 'Step'
-    if ($script:IsDryRun) { Write-Log ("would run: winget {0}{1}" -f ($wargs -join ' '), $(if ($AsUser) { ' (as non-elevated user)' } else { '' })) 'Dry'; Add-Result -Task $Name -Status OK -Detail 'dry run'; return $true }
+    if ($script:IsDryRun) { Write-Log "would run: winget $($wargs -join ' ')" 'Dry'; Add-Result -Task $Name -Status OK -Detail 'dry run'; return $true }
 
-    if ($AsUser) {
-        $code = Invoke-AsLoggedOnUser -CommandLine ('winget ' + ($wargs -join ' '))
-    } else {
-        $p = Start-Process -FilePath $w -ArgumentList $wargs -NoNewWindow -PassThru
-        $null = $p.Handle
-        $p.WaitForExit()
-        $code = $p.ExitCode
-    }
+    $p = Start-Process -FilePath $w -ArgumentList $wargs -NoNewWindow -PassThru
+    $null = $p.Handle
+    $p.WaitForExit()
+    $code = $p.ExitCode
 
     if ($code -eq 0) { Add-Result -Task $Name -Status OK; return $true }
     if ($script:WingetAlreadyInstalled -contains $code) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }

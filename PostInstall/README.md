@@ -44,43 +44,32 @@ what it would do.
      and 11 get the same file, which installs the W11x64 drivers on Windows 11).
    - ASUS, ASRock: the board's Windows 11 x64 driver list from the vendor site. Utilities and extras (APP Shop, OC tools, NPU...) are dropped.
    - Gigabyte, MSI, others: the board's support page is offered instead (their sites block automated requests).
-   - Only drivers made for a device in this PC are listed. For each package the script reads just the .inf files inside
-     the zip (HTTP range requests, not the whole download) and keeps it when an .inf lists one of the PC's hardware IDs,
-     the same rule Windows uses. Packages with only an installer inside (e.g. Realtek LAN) are matched by chip maker.
-     Each device keeps only its newest matching driver. Results are cached in `%ProgramData%\FoxOS-PostInstall\Cache`.
-   - Realtek Ethernet:
-     - RTL8125 / 8126 / 8127 (2.5G, 5G, 10G) on Windows 11: always realtek.com's "Win11 Auto Installation Program
-       (NetAdapterCx) - Not Support Power Saving". The script reads Realtek's public version list (11.031.20 there =
-       driver 1126.31.20.x on an RTL8126). It's offered when it's newer than the installed driver, and also when the
-       installed driver is NDIS (10.x) or a power-saving build (x.x.50), to switch to it. The site shows only the first
-       three parts of the version (the fourth is the build date), and its update date is the package's: the
-       11.031.20 package dated 2026/10/05 still holds the June 3 build (1126.31.20.603), so a release with the same
-       three numbers is not offered again. realtek.com asks for a captcha before every download, so the script opens
-       the download page, you download it in your browser, and the script picks the file up from your Downloads folder
-       (waits up to 10 minutes, otherwise it goes to the checklist). Realtek's setup program is not run: the zip holds
-       a self-extracting .exe, which the script unpacks with Windows' own tar.exe (or 7-Zip if installed), then it
-       installs the .inf files from WIN11\64 with pnputil. Only if it can't be unpacked does Realtek's installer open.
-     - Other Realtek chips, Windows 10, or when realtek.com can't be read: the newest driver for the chip's hardware ID
-       from the Microsoft Update Catalog, on the installed driver line (NDIS 10.x or NetAdapterCx 11xx) and build.
-       Catalog drivers are small .cab files the script downloads and installs with pnputil by itself.
-   - Intel Wi-Fi: Intel's own package from `1. Drivers\Intel WiFi` on the Desktop when it's there, and the newest
-     driver for the chip from the Microsoft Update Catalog (intel.com refuses scripts); the newer one wins per card.
-     The catalog search is fuzzy and shows at most 25 rows, so the chip is searched with and without the Windows
-     version, and an entry is used only when its details page lists the chip. The catalog is usually about one Intel
-     release behind intel.com.
-   - Catalog drivers are offered per chip, but an .inf lists card models (SUBSYS). So before pnputil runs, the script
-     checks that the downloaded .inf files list your device. If they don't, nothing is installed and the result says
-     so (for Intel Wi-Fi the checklist then links Intel's Wi-Fi driver page).
+   - Every PC: the devices in Device Manager, looked up in the Microsoft Update Catalog by hardware ID (see
+     "Microsoft Update Catalog" below). It's often newer than the motherboard's site.
+   - Only drivers made for a device in this PC are listed. For each package from a vendor site the script reads just the
+     .inf files inside the zip (HTTP range requests, not the whole download) and keeps it when an .inf lists one of the
+     PC's hardware IDs, the same rule Windows uses. Packages with only an installer inside (e.g. Realtek LAN) are matched by
+     chip maker. Each device keeps only its newest matching driver, whatever the source. Results are cached in
+     `%ProgramData%\FoxOS-PostInstall\Cache`.
+   - Intel Wi-Fi: also Intel's own package from `1. Drivers\Intel WiFi` on the Desktop when it's there.
+   - Only drivers newer than what is installed are offered. Compared: the installed driver version of each device
+     against the version in the package's .inf (or the catalog's version and date), and the chipset software version in
+     Programs and Features (AMD Chipset Software / Intel Chipset Device Software). A package whose real driver version
+     can't be read is offered only to devices without a vendor driver.
+   - Ticked: anything newer than installed; any device with no driver; LAN, Wi-Fi, Bluetooth, Serial IO, HID, Intel ME and
+     monitors that only have Windows' generic driver. Not ticked: graphics drivers, updates for storage controllers that
+     work (RAID, Intel VMD, Samsung's NVMe driver: Windows starts from them), sound that runs on Windows' driver, updates
+     for mice, headsets and other peripherals (their maker's app looks after those) and for sound add-ons such as
+     Realtek's or Dolby's (they belong to the installed sound driver). Up-to-date drivers are named on the Drivers tab and
+     in the log.
+   - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
    - After installing, the script checks the driver each device uses now and reports what really happened: the new
      version, "Skipped - nothing newer in the package" when the package held the driver already installed, or Failed
-     when Windows refused a driver you picked (a Realtek power-saving -> no power saving switch of the same build,
-     a vendor driver for a device on Windows' generic one); then the checklist has the Device Manager steps.
-   - Only drivers newer than what is installed are offered. Compared: the installed driver version of each device
-     against the version in the package's .inf (or the catalog's), the chipset software version in Programs and Features
-     (AMD Chipset Software / Intel Chipset Device Software), and the Intel ME driver version. A package whose real
-     driver version can't be read is offered only to devices without a vendor driver.
-   - Ticked: anything newer than installed; any device with no driver; LAN / Wi-Fi / Bluetooth that only have Windows'
-     generic driver. Up-to-date drivers are named on the Drivers tab and in the log.
+     when Windows kept its own; then the checklist has the Device Manager steps.
+   - Then it scans for new devices and installs their drivers too, until no new ones turn up (checkbox on the Drivers tab,
+     on by default). Example: Intel's ME driver adds two or three software devices ("Generic software component" in Device
+     Manager) that need drivers of their own. Whatever still has no driver at the end is listed in the checklist with its
+     hardware ID and the reason (no driver found, installing failed, catalog busy).
 3. Shows a window with tabs (Drivers, Browser, GPU, Apps, System & Tweaks) to choose what to do. The window is black
    by default; set `"Theme": "Light"` in `config\settings.json` (or run with `-Theme Light`) for the light one.
    NVIDIA: the FoxOS stripped drivers are listed live from the public FoxOS Google Drive folder (`Nvidia.DriveFolderId`),
@@ -109,6 +98,12 @@ what it would do.
    listing in the Microsoft Store; if that fails, the guru3d download page opens at the end.
    Remote Desktop: AnyDesk, RustDesk, Parsec and TeamViewer, none ticked by default. RustDesk isn't in winget, so its
    latest .msi comes from RustDesk's GitHub releases and is installed silently.
+   Spotify, ExitLag and Medal are installed silently with their makers' own installers, started only when they carry the
+   maker's valid digital signature. winget can't do it: it doesn't have ExitLag, its Medal version is from 2024 and no
+   longer online, and it refuses to install Spotify as administrator (0x8A150056), which FoxOS always is, since it signs in
+   with the built-in Administrator account. ExitLag brings out a new version every few weeks and has no "latest" link, so
+   the script asks its download server for the version numbers that can follow the one in `config\apps.json` and takes
+   the newest.
    Browser tweaks and the Discord / Spotify debloat scripts are ticked by default (skipped if the app isn't installed).
    Also on the System & Tweaks tab, ticked by default:
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
@@ -122,18 +117,51 @@ what it would do.
    - guide step 10: asks the Microsoft Store to install app updates (MDM update scan) and opens Library > Updates.
    - guide step 11: unticks "Allow files on this drive to have contents indexed" for C: and marks every folder and file
      as not indexed. Files in use are skipped, like "Ignore All" in Explorer. Takes a few minutes on a full drive.
-   - ExitLag: `sc config ExitLagPmService start= disabled` when ExitLag is already installed.
+   - ExitLag: `sc config ExitLagPmService start= disabled` when ExitLag is installed, also right after the script installed
+     it. The service is Intel's PresentMon (measures FPS and hardware data); the connection doesn't need it.
 4. Runs everything in order, logs it, then shows a checklist of what still needs a person (logins, failed items, and
    the settings changed by hand: their **How** button lists them). Nothing needs the FoxOS Discord customer role.
 
 Driver packages: known installers run silently (AMD chipset `/S`, Intel `SetupChipset`/`SetupME`/`SetupSerialIO -s`, Intel Wi-Fi/BT `-q`);
-LAN/Wi-Fi/BT/audio/Serial IO packages with .inf files go through `pnputil`, also when the .inf files are inside a
-self-extracting .exe (unpacked with tar.exe or 7-Zip, never run). Only the folders for this PC are used: no WinPE / WDS
+LAN/Wi-Fi/BT/audio/Serial IO packages with .inf files and everything from the Update Catalog go through `pnputil`, also when
+the .inf files are inside a self-extracting .exe (unpacked with tar.exe or 7-Zip, never run). Only the folders for this PC are used: no WinPE / WDS
 copies, no other processor's (32-bit, ARM64), and when the package has a folder per Windows version (WIN10, WIN11,
 Win11X64...) only this version's, plus folders without a version in their name.
 Anything else opens its installer for the user.
 An AMD or Intel chipset installer that ends with an unknown exit code still counts as done when Programs and Features
 shows the new version (AMD Chipset Software's `/S` returned 2 after installing every driver).
+
+## Microsoft Update Catalog
+
+https://www.catalog.update.microsoft.com holds every driver Windows Update knows, as small .cab files with just the .inf
+driver. The script searches it like you would by hand: hardware ID from Device Manager, newest entry for this Windows and
+processor, download, install with pnputil.
+
+- **Which devices**: every device without a driver; every device with a maker's driver (is there a newer one?); and network,
+  Bluetooth, Serial IO, HID event filter, Intel ME, the board's sound chip, monitors and software components that run on
+  Windows' own driver. Not looked up: NVIDIA and AMD graphics cards (GPU tab), and what runs fine on Windows' own drivers
+  (USB hubs, disks, keyboards and mice, PCI bridges): those are updated with Windows.
+- **Hardware IDs** are cut to the form the catalog knows: Windows shows `ACPI\VEN_INTC&DEV_1085` and the device path
+  `ACPI\INTC1078\2&DABA3FF&0`; searched are `ACPI\INTC1085` and `ACPI\INTC1078`. The first form finds nothing.
+- **The year is added to the search** (`PCI\VEN_8086&DEV_7A68 2026`). Without it the catalog picks 1000 of the many
+  entries for a common chip, and the newest driver often isn't among them.
+- An entry is only used when its details page lists one of the device's IDs. Before installing, the script also checks that
+  the downloaded .inf files list the device.
+- **Limit**: after about 200 searches in a few minutes the catalog answers "Too many search requests" for about three
+  minutes. The script searches once per driver package, not per device (typically 5 to 25 searches, 10 to 20 seconds), and keeps the answers
+  for 12 hours. If the catalog is busy or can't be reached, the Drivers tab says so, and the scan for new devices after Start
+  tries the ones without a driver again (it waits for the catalog once, about three minutes).
+- **Realtek Ethernet**: `1125.31.20.603`, `1125.31.50.603` and `1125.31.603.2026` are the same release (June 3) without
+  power saving, with it, and as published for Windows Update. So only the release number (the 31) counts, on the same
+  driver line (10.x = NDIS, 11xx = NetAdapterCx), and the build without power saving (`.20`, the one in the FoxOS image) is
+  only replaced by a newer build of that kind. realtek.com isn't used any more.
+- **Intel ME**: the catalog has the drivers of Intel's 1.2 GB package
+  ([682431](https://www.intel.com/content/www/us/en/download/682431/intel-management-engine-drivers-for-windows-10-and-windows-11.html))
+  as single files of up to 1 MB, and newer: on 2026-12-25 2632.10.6.0 against 2603.9.4.0 in Intel's 2618.9.30.0. Intel's
+  page can't be read by scripts; the checklist links it if the ME driver couldn't be installed.
+- **Intel Wi-Fi** entries are published for a few card models, but the package is Intel's whole driver: it's offered for the
+  chip and checked against the .inf files before installing (if they don't list the card, the checklist links Intel's
+  Wi-Fi driver page).
 
 ## Options
 
@@ -161,7 +189,11 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
   (`msstore` for a Microsoft Store listing), and `Portable` adds a Start menu shortcut for a portable package (winget
   doesn't make one). An app that isn't in winget can use `GitHub` (`owner/repo`) and `Asset` (a regex for the file
   name) instead of `Id`: the latest release's matching file is installed - an .msi silently, an .exe only with
-  `InstallArgs`.
+  `InstallArgs`. Or `Download`, a direct link to the maker's installer: it's run with `InstallArgs` when its digital
+  signature is valid and the name in it matches `Signer` (a regex). A version in braces in the link
+  (`SetupExitLag-{5.25.0}-x64.exe`) means that version or the newest one after it. `AsUser` runs the installer as the
+  signed-in user, for apps that install into the user's profile. An app with only a `Url` gets a * in the window: its
+  download page is in the checklist at the end.
 - `config\settings.json` - window theme, self-update (`Update`), credits and links, browsers (local installer filter, silent args, winget
   fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths, the NVCleanstall winget ID and the NVIDIA Control
   Panel's Store ID), MSI Afterburner settings, OpenRGB/PawnIO,

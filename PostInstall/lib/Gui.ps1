@@ -451,12 +451,13 @@ function Show-PostInstallGui {
     $drvInfo = New-Label -Text ($boardLine + "`r`n" + $Catalog.Status.Message) -MaxWidth (S $wide) -Color $(if ($Catalog.Status.Ok) { Get-UiColor 'Good' } else { Get-UiColor 'Warn' })
     $drvLayout.Controls.Add($drvInfo, 0, 0)
 
-    $missingText = 'Only drivers made for a device in this PC (matched by hardware ID) and newer than the installed version are listed. Ticked: devices with no driver, an older version, or (network, Wi-Fi, Bluetooth) only the generic Windows driver.'
+    $missingText = "Listed: drivers made for a device in this PC (matched by hardware ID) that are newer than the installed one. Not ticked: graphics drivers, sound on Windows' own driver, and updates for storage controllers, mice, headsets and sound add-ons."
     if ($Hw.MissingDevices.Count) {
         $missingText += "`r`nDevices without a working driver: " + ((@($Hw.MissingDevices | ForEach-Object { "$($_.Name) [$($_.Category)]" }) | Select-Object -Unique) -join ', ')
     }
     if ($Catalog.Status.UpToDate.Count) {
-        $missingText += "`r`nAlready up to date: " + ($Catalog.Status.UpToDate -join ', ')
+        $utd = @($Catalog.Status.UpToDate)
+        $missingText += "`r`nAlready up to date: " + (@($utd | Select-Object -First 8) -join ', ') + $(if ($utd.Count -gt 8) { " and $($utd.Count - 8) more" } else { '' })
     }
     if ($Catalog.Status.Uncovered.Count) {
         $missingText += "`r`nNo driver here fits: " + ($Catalog.Status.Uncovered -join ', ') + ' - check the support page.'
@@ -470,7 +471,7 @@ function Show-PostInstallGui {
     $lv.FullRowSelect = $true
     $lv.GridLines = $true
     $lv.HideSelection = $true
-    foreach ($col in @(@('Category', 70), @('Driver', 230), @('New version', 110), @('Installed', 110), @('Date', 76), @('Source', 70), @('Match', 80), @('For device', 290))) {
+    foreach ($col in @(@('Category', 82), @('Driver', 222), @('New version', 100), @('Installed', 116), @('Date', 82), @('Source', 80), @('Match', 88), @('For device', 330))) {
         [void]$lv.Columns.Add($col[0], (S $col[1]))
     }
     $lv.ShowItemToolTips = $true
@@ -481,10 +482,10 @@ function Show-PostInstallGui {
         [void]$it.SubItems.Add($d.Version)
         [void]$it.SubItems.Add($d.Installed)
         [void]$it.SubItems.Add($(if ($d.Date) { $d.Date.ToString('yyyy-MM-dd') } else { '' }))
-        [void]$it.SubItems.Add($d.Source)
+        [void]$it.SubItems.Add($(if ($d.Source -eq 'catalog') { 'MS Catalog' } else { $d.Source }))
         [void]$it.SubItems.Add($d.Match)
         [void]$it.SubItems.Add($d.Reason)
-        $it.ToolTipText = $(if ($d.Devices.Count) { 'Fits: ' + ($d.Devices -join "`r`n      ") } else { $d.Reason })
+        $it.ToolTipText = $(if ($d.Devices.Count) { 'Fits: ' + ($d.Devices -join "`r`n      ") } else { $d.Reason }) + $(if ($d.Source -eq 'catalog') { "`r`nFrom the Microsoft Update Catalog, $($d.Size)" } else { '' })
         $it.Tag = $d
         $it.Checked = [bool]$d.Recommended
         if ($d.Recommended) { $it.Font = $script:FontBold }
@@ -504,7 +505,11 @@ function Show-PostInstallGui {
     $cbSilent.Margin = New-Object Windows.Forms.Padding((S 12), (S 8), (S 3), (S 3))
     $cbSupport = New-CheckBox -Text 'Open the support page at the end' -Checked (-not $Catalog.Status.Ok)
     $cbSupport.Margin = $cbSilent.Margin
-    $drvButtons.Controls.AddRange(@($bRec, $bNone, $bSupport, $cbSilent, $cbSupport))
+    $cbRescan = New-CheckBox -Text 'Afterwards scan for new devices and install their drivers too (until no new ones turn up)' -Checked $Online
+    $tip = New-Object Windows.Forms.ToolTip
+    $tip.SetToolTip($cbRescan, "Some devices only show up once another one has its driver: Intel's ME driver adds two or three software devices.")
+    $drvButtons.MaximumSize = New-Object Drawing.Size((S $wide), 0)
+    $drvButtons.Controls.AddRange(@($bRec, $bNone, $bSupport, $cbSilent, $cbSupport, $cbRescan))
     $drvLayout.Controls.Add($drvButtons, 0, 3)
     $drvPage.Controls.Add($drvLayout)
 
@@ -592,7 +597,7 @@ function Show-PostInstallGui {
     $appPage.Padding = New-Object Windows.Forms.Padding((S 8))
     $appTop = New-Flow -Direction 'LeftToRight' -Wrap $true
     $appTop.Dock = 'Top'
-    $appTop.Controls.Add((New-Label -Text 'Guide step 7 - tick the apps you use. They install silently with winget; log into them afterwards. * = opens the download page instead. Apps that are already installed are marked and left unticked.' -MaxWidth (S 640)))
+    $appTop.Controls.Add((New-Label -Text 'Guide step 7 - tick the apps you use. They install silently; log into them afterwards. * = opens the download page instead. Apps that are already installed are marked and left unticked.' -MaxWidth (S 640)))
     $bDef = New-Button -Text 'Defaults' -Width 90
     $bClr = New-Button -Text 'Clear all' -Width 90
     $appTop.Controls.AddRange(@($bDef, $bClr))
@@ -601,19 +606,22 @@ function Show-PostInstallGui {
     $appFlow.AutoScroll = $true
     $appFlow.WrapContents = $true
     Set-DarkNative $appFlow
-    $tip = New-Object Windows.Forms.ToolTip
     $appChecks = New-Object System.Collections.Generic.List[object]
     $colW = 296
     foreach ($grpName in ($Apps | ForEach-Object Category | Select-Object -Unique)) {
         $grp, $in = New-Group -Text $grpName -Width $colW
         foreach ($a in ($Apps | Where-Object Category -eq $grpName)) {
             $have = $InstalledApps -contains $a.Name
-            $label = if ($a.Id -or $a.GitHub) { $a.Name } else { "$($a.Name) *" }
+            $label = if ($a.Id -or $a.GitHub -or $a.Download) { $a.Name } else { "$($a.Name) *" }
             if ($have) { $label += ' (installed)' }
             $c = New-CheckBox -Text $label -Checked (Test-AppPreTicked -App $a -Hw $Hw -InstalledApps $InstalledApps) -Tag $a -MaxWidth (S ($colW - 30))
             if ($have) { $c.ForeColor = Get-UiColor 'Dim' }
-            $tipText = if ($a.Id) { "winget: $($a.Id)" } elseif ($a.GitHub) { "Latest release from github.com/$($a.GitHub)" } else { "Opens $($a.Url)" }
-            if ($have) { $tipText = "Already installed - leave it unticked. If ticked, winget skips it when it recognises it, otherwise it installs a second copy.`r`n$tipText" }
+            $tipText = if ($a.Id) { "winget: $($a.Id)" } elseif ($a.GitHub) { "Latest release from github.com/$($a.GitHub)" } elseif ($a.Download) { "Latest version from $(([uri]($a.Download -replace '[{}]')).Host)" } else { "Opens $($a.Url)" }
+            if ($have) {
+                $ifTicked = if ($a.Id) { ' If ticked, winget skips it when it recognises it, otherwise it installs a second copy.' }
+                            elseif ($a.GitHub -or $a.Download) { ' If ticked, it is skipped.' }
+                $tipText = "Already installed - leave it unticked.$ifTicked`r`n$tipText"
+            }
             elseif ($a.TickIf -and [bool]$Hw.($a.TickIf)) {
                 $r = $script:TickIfReasons[$a.TickIf]
                 $why = if ($r) { $r.Text } else { "this PC has $($a.TickIf -replace '^Has')" }
@@ -692,7 +700,7 @@ function Show-PostInstallGui {
     $cbDisc = New-CheckBox -Text 'Run the Discord debloat script after installing (closes Discord, asks whether to remove the overlay)' -Checked $true
     $cbSpot = New-CheckBox -Text 'Run the Spotify debloat script after installing (keeps only the English language pack)' -Checked $true
     $cbAb = New-CheckBox -Text 'Apply the guide settings to MSI Afterburner (no autostart, voltage control unlocked, never check for updates)' -Checked $true
-    $cbExit = New-CheckBox -Text 'ExitLag: disable its ExitLagPmService service (if ExitLag is already installed)' -Checked $true
+    $cbExit = New-CheckBox -Text 'ExitLag: disable its ExitLagPmService service (if ExitLag is installed)' -Checked $true
     $inTw.Controls.AddRange(@($cbDisc, $cbSpot, $cbAb, $cbExit))
     $inTw.Controls.Add((New-Label -Text 'The settings you change by hand in Discord, Spotify, Steam, Epic, OBS, ExitLag and your browser are in the checklist at the end (How button).' -Color (Get-UiColor 'Dim') -MaxWidth (S ($wide - 60))))
     $sysFlow.Controls.Add($grpTw)
@@ -774,6 +782,7 @@ function Show-PostInstallGui {
         $state.Result = [pscustomobject]@{
             Drivers         = @($lv.Items | Where-Object Checked | ForEach-Object { $_.Tag.Url })
             DriversSilent   = $cbSilent.Checked
+            RescanDevices   = $cbRescan.Checked
             OpenSupportPage = $cbSupport.Checked
             Browsers        = @($brChecks | Where-Object Checked | ForEach-Object Tag)
             BrowserTweaks   = $cbBrTweaks.Checked
