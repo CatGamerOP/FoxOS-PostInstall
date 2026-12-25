@@ -271,14 +271,14 @@ function Get-LocalDriverItems {
 # zip's directory and the .inf files with HTTP range requests, not the whole download.
 
 $script:InfIdRx = New-Object Text.RegularExpressions.Regex (
-    '(?i)(?<![\w\\])(?:(?:PCI|USB|HDAUDIO|ACPI|HID|BTHENUM|BTH|INTELAUDIO|SD|SDIO|USB4|TBT|NVME|MEI|SWC|MONITOR)\\[^\s,;"%.]+|\*[A-Z]{3,4}[0-9A-F]{4}\b)'),
+    '(?i)(?<![\w\\])(?:(?:PCI|USB|HDAUDIO|ACPI|HID|BTHENUM|BTH|INTELAUDIO|SD|SDIO|USB4|TBT|NVME|MEI|SWC|MONITOR)\\[^\s,;"%]+|\*[A-Z]{3,4}[0-9A-F]{4}\b)'),
     ([Text.RegularExpressions.RegexOptions]::Compiled)
 $script:MaxInfBytes = 4MB
 $script:MaxInfFiles = 120
 # Extension and software-component INFs only add to another driver; they don't drive the device.
 $script:AddOnInfClassRx = '(?im)^\s*Class\s*=\s*"?(Extension|SoftwareComponent)\b|^\s*ClassGuid\s*=\s*\{?(e2f84ce7-8efa-411c-aa69-97454ca4cb57|5c4c3332-344d-483c-8739-259e934c9cc8)'
 $script:SoftwareInfClassRx = '(?im)^\s*Class\s*=\s*"?SoftwareComponent\b|^\s*ClassGuid\s*=\s*\{?5c4c3332-344d-483c-8739-259e934c9cc8'
-$script:HwIdCacheVersion = 3
+$script:HwIdCacheVersion = 4   # goes up when IDs are read differently, so that kept lists are read again
 # Intel Wi-Fi chips the current Intel package no longer supports (7260, 3160, 7265, 3165, 3168, 8260, 8265).
 $script:IntelLegacyWifiRx = 'PCI\\VEN_8086&DEV_(08B[1-4]|095[AB]|316[56]|24F[3-6]|24FB|24FD)'
 
@@ -1507,13 +1507,18 @@ function Install-InfFolders {
 # are offered by chip, but an .inf lists card models (SUBSYS); pnputil would only add it to the driver store.
 function Get-UnlistedTargets {
     param([Parameter(Mandatory)][string[]]$Folders, $Targets)
-    $listed = New-Object 'System.Collections.Generic.HashSet[string]'
+    $listed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($inf in @($Folders | ForEach-Object { Get-ChildItem -LiteralPath $_ -File -Filter *.inf -ErrorAction SilentlyContinue })) {
         $text = ConvertFrom-InfBytes ([IO.File]::ReadAllBytes($inf.FullName))
         $addOn = $text -match $script:AddOnInfClassRx
         if ($addOn -and $text -notmatch $script:SoftwareInfClassRx) { continue }
-        # A software component's .inf drives only that component (SWC\...).
-        foreach ($id in (Get-InfHardwareIds $text)) { if (-not $addOn -or $id.StartsWith('SWC\')) { [void]$listed.Add($id) } }
+        # Every word with a backslash, whatever kind of ID it is (RZCONTROL\VID_1532&PID_0084, SWC\VID8086_IPFEF_1.0): an ID
+        # this misses would keep a driver that fits from being installed. '*INT34C5' is 'ACPI\INT34C5'.
+        foreach ($m in [regex]::Matches([regex]::Replace($text, ';[^\r\n]*', ''), '[^\s,="%\\]+\\[^\s,"%]+|\*[^\s,="%]+')) {
+            $id = if ($m.Value[0] -eq '*') { 'ACPI\' + $m.Value.Substring(1) } else { $m.Value }
+            # A software component's .inf drives only that component (SWC\...).
+            if (-not $addOn -or $id -like 'SWC\*') { [void]$listed.Add($id) }
+        }
     }
     # Targets without IDs can't be checked: counted as listed.
     return @(@($Targets) | Where-Object {
