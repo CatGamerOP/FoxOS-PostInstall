@@ -42,10 +42,13 @@ No Discord customer role is needed: everything from the customer channels is in 
 2. Extract it. You get a `PostInstall` folder.
 3. Double-click **Install to Program Files.bat** and allow administrator rights. It installs the app to
    `C:\Program Files\FoxOS Post-Install`, puts a **FoxOS Post-Install** shortcut on the Desktop and opens it. From then
-   on, use the shortcut; the extracted folder can be deleted. The installed app updates itself from the latest release
-   here whenever it starts.
-   (Or, without installing: double-click **Start Post-Install.bat** in the folder. That copy doesn't update itself.)
+   on, use the shortcut; the extracted folder can be deleted.
+   (Or, without installing: double-click **Start Post-Install.bat** in the folder.)
 4. Tick what you want in the window and press **Start**. A log is kept in `C:\ProgramData\FoxOS-PostInstall\Logs`.
+
+Whenever it starts with an internet connection, the app updates itself to the latest release here. Two kinds of older
+copies can't do that and need this download once more: versions before 1.2.0, and copies before 1.3.1 that are not
+installed in Program Files (run from the extracted folder, a USB stick...).
 
 It finds the FoxOS Desktop folders (`Browsers`, `1. Drivers`, `2. Tweaking`) by itself and uses their files (browser
 installers, NVIDIA tools, tweak scripts). Without them, browsers and NVCleanstall come from winget, NVIDIA Control

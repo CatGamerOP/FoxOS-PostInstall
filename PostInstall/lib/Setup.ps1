@@ -1,5 +1,5 @@
 # Installing FoxOS Post-Install (C:\Program Files\FoxOS Post-Install plus a Desktop shortcut, on this PC or into a
-# FoxOS image folder) and updating an installed copy from the latest GitHub release.
+# FoxOS image folder) and updating the copy that was started from the latest GitHub release.
 # Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 
 $script:AppFolderName = 'FoxOS Post-Install'
@@ -21,6 +21,9 @@ function Get-AppVersion {
     return [version]'0.0.0.0'
 }
 
+# The version this window runs. Another window may update the folder while this one is open.
+$script:RunningVersion = Get-AppVersion -AppDir (Split-Path $PSScriptRoot -Parent)
+
 # Release tag 'v1.2.0' -> 1.2.0.0; $null when the tag isn't a version number.
 function ConvertTo-ReleaseVersion {
     param([string]$Tag)
@@ -30,29 +33,44 @@ function ConvertTo-ReleaseVersion {
     return $null
 }
 
-# Only an installed copy (under Program Files, where only administrators can write) updates itself - never a
-# downloaded or development folder.
-function Test-UpdatableInstall {
+# An installed copy is under Program Files, where only administrators can write.
+function Test-InstalledCopy {
     param([Parameter(Mandatory)][string]$AppDir)
-    $full = [IO.Path]::GetFullPath($AppDir).TrimEnd('\') + '\'
+    $full = [IO.Path]::GetFullPath($AppDir).TrimEnd('\')
     foreach ($pf in @($env:ProgramW6432, $env:ProgramFiles)) {
         if ($pf -and $full.StartsWith($pf.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
 }
 
-# Copies every file under -From to the same place under -To (creates folders, overwrites files, keeps other files).
-# -Skip: paths relative to -From that are not copied.
+# Every copy updates itself, except an older version that an update has kept (see Install-ReleaseUpdate) and one in a git
+# checkout of this project: that one is being worked on, so a release must never replace its files.
+function Test-UpdatableInstall {
+    param([Parameter(Mandatory)][string]$AppDir)
+    if (Test-InstalledCopy -AppDir $AppDir) { return $true }
+    if ($script:WorkRoot -and [IO.Path]::GetFullPath($AppDir).StartsWith((Join-Path $script:WorkRoot 'Update\'), [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    for ($d = [IO.DirectoryInfo]$AppDir; $d; $d = $d.Parent) {
+        if ((Test-Path -LiteralPath (Join-Path $d.FullName '.git')) -and (Test-Path -LiteralPath (Join-Path $d.FullName 'PostInstall\PostInstall.ps1'))) { return $false }
+    }
+    return $true
+}
+
+# Every file under -Dir, as paths relative to it.
+function Get-FolderFiles {
+    param([Parameter(Mandatory)][string]$Dir)
+    $root = [IO.Path]::GetFullPath($Dir).TrimEnd('\')
+    return @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop | ForEach-Object { $_.FullName.Substring($root.Length + 1) })
+}
+
+# Copies files from -From to the same place under -To (creates folders, overwrites files, keeps other files).
+# -Files: which ones, as paths relative to -From. All of them when left out.
 function Copy-FolderContents {
-    param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To, [string[]]$Skip = @())
-    $root = [IO.Path]::GetFullPath($From).TrimEnd('\')
-    $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop)
-    foreach ($f in $files) {
-        $rel = $f.FullName.Substring($root.Length + 1)
-        if ($Skip -contains $rel) { continue }
+    param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To, [string[]]$Files)
+    if (-not $PSBoundParameters.ContainsKey('Files')) { $Files = Get-FolderFiles -Dir $From }
+    foreach ($rel in $Files) {
         $dest = Join-Path $To $rel
         [void][IO.Directory]::CreateDirectory((Split-Path $dest -Parent))
-        Copy-Item -LiteralPath $f.FullName -Destination $dest -Force -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path $From $rel) -Destination $dest -Force -ErrorAction Stop
     }
 }
 
@@ -97,44 +115,79 @@ function Install-PostInstallApp {
     New-AppShortcut -Path $ShortcutPath -AppDir $FinalDir
 }
 
+# The latest release (-Config: Repo, Asset) as GitHub's API describes it: tag_name and assets. The API answers only 60
+# requests an hour per internet address, and some providers share one address between many homes. Without an answer the
+# website tells the version: releases/latest leads to releases/tag/v1.3.0. Only the file's SHA-256 is missing then.
+function Get-LatestRelease {
+    param([Parameter(Mandatory)]$Config)
+    try { return (Get-WebJson -Url "https://api.github.com/repos/$($Config.Repo)/releases/latest" -TimeoutSec 15) }
+    catch { $why = $_.Exception.Message }
+    $site = "https://github.com/$($Config.Repo)/releases"
+    $req = [Net.HttpWebRequest]::Create("$site/latest")
+    $req.UserAgent = $script:UA
+    $req.Method = 'HEAD'
+    $req.AllowAutoRedirect = $false
+    $req.Timeout = 10000
+    $resp = $req.GetResponse()
+    try { $to = [string]$resp.Headers['Location'] } finally { $resp.Close() }
+    if ($to -notmatch '/releases/tag/([^/?#]+)$') { throw $why }
+    $tag = $Matches[1]
+    return [pscustomobject]@{
+        tag_name = $tag
+        assets   = @([pscustomobject]@{ name = $Config.Asset; digest = ''; browser_download_url = "$site/download/$tag/$($Config.Asset)" })
+    }
+}
+
 # Checks the latest GitHub release (-Config: Repo, Asset) and, when it is newer than the copy in -AppDir, replaces
 # the copy's files with it. Returns $true when -AppDir now holds the new version (the caller starts that), $false
 # when it is up to date or anything failed (then the copy is unchanged). Uses Common.ps1 (Get-WebJson, Save-WebFile).
 function Update-PostInstallApp {
-    param([Parameter(Mandatory)][string]$AppDir, [Parameter(Mandatory)]$Config)
-    $current = Get-AppVersion -AppDir $AppDir
+    param([Parameter(Mandatory)][string]$AppDir, [Parameter(Mandatory)]$Config, [version]$Running = $script:RunningVersion)
     Write-Log "Checking GitHub for a newer FoxOS Post-Install..." 'Step'
-    try { $rel = Get-WebJson -Url "https://api.github.com/repos/$($Config.Repo)/releases/latest" -TimeoutSec 15 }
+    try { $rel = Get-LatestRelease -Config $Config }
     catch { Write-Log "Couldn't check for a newer version: $($_.Exception.Message)" 'Warn'; return $false }
     $latest = ConvertTo-ReleaseVersion $rel.tag_name
     if (-not $latest) { Write-Log "The latest release has an unexpected tag '$($rel.tag_name)' - not updating." 'Warn'; return $false }
-    if ($latest -le $current) { Write-Log "Up to date (latest release: $($rel.tag_name))." 'Ok'; return $false }
+    if ($latest -le $Running) { Write-Log "Up to date (latest release: $($rel.tag_name))." 'Ok'; return $false }
     $asset = @($rel.assets) | Where-Object { $_.name -eq $Config.Asset } | Select-Object -First 1
     if (-not $asset) { Write-Log "Release $($rel.tag_name) has no $($Config.Asset) - not updating." 'Warn'; return $false }
-    if ($script:IsDryRun) { Write-Log "would update FoxOS Post-Install $($current.ToString(3)) -> $($rel.tag_name)" 'Dry'; return $false }
+    if ($script:IsDryRun) { Write-Log "would update FoxOS Post-Install $($Running.ToString(3)) -> $($rel.tag_name)" 'Dry'; return $false }
 
-    # Two copies started at once (a double-click on the shortcut) must not update over each other.
+    # Two windows started at once (a second double-click on the shortcut) must not update over each other: the second one
+    # waits for the first, then has the new version too.
     $lock = New-Object Threading.Mutex($false, 'Local\FoxOS-PostInstall-Update')
     $locked = $false
-    try { $locked = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
-    if (-not $locked) { Write-Log 'Another FoxOS Post-Install window is updating - running this version.' 'Warn'; $lock.Dispose(); return $false }
-    try { return (Install-ReleaseUpdate -AppDir $AppDir -Release $rel -Asset $asset -Current $current -Latest $latest) }
-    finally { $lock.ReleaseMutex(); $lock.Dispose() }
+    foreach ($seconds in 0, 120) {
+        if ($seconds) { Write-Log 'Another FoxOS Post-Install window is updating - waiting for it...' 'Step' }
+        try { $locked = $lock.WaitOne($seconds * 1000) } catch [Threading.AbandonedMutexException] { $locked = $true }
+        if ($locked) { break }
+    }
+    if (-not $locked) { Write-Log 'The other window is still updating - running this version.' 'Warn'; $lock.Dispose(); return $false }
+    try {
+        if ((Get-AppVersion -AppDir $AppDir) -ge $latest) { Write-Log "Another window has updated this copy to $($rel.tag_name)." 'Ok'; return $true }
+        return (Install-ReleaseUpdate -AppDir $AppDir -Release $rel -Asset $asset -Current $Running)
+    } finally { $lock.ReleaseMutex(); $lock.Dispose() }
 }
 
 # The download and file swap of Update-PostInstallApp (run while it holds the update lock).
 function Install-ReleaseUpdate {
-    param([string]$AppDir, $Release, $Asset, [version]$Current, [version]$Latest)
-    $rel = $Release; $asset = $Asset; $current = $Current; $latest = $Latest
-    Write-Log "Updating FoxOS Post-Install $($current.ToString(3)) -> $($rel.tag_name)" 'Step'
-    # Next to the app folder, so as protected as it (Program Files).
-    $stage = "$($AppDir.TrimEnd('\')).update"
-    $backup = "$($AppDir.TrimEnd('\')).backup"
+    param([string]$AppDir, $Release, $Asset, [version]$Current)
+    Write-Log "Updating FoxOS Post-Install $($Current.ToString(3)) -> $($Release.tag_name)" 'Step'
+    # The download and the replaced files: next to an installed copy, so as protected as it (Program Files). For a copy in
+    # any other folder in the work folder, so that nothing appears on the Desktop or a USB stick. There the replaced files
+    # are kept, in a folder per update: someone may have changed one by hand.
+    $installed = Test-InstalledCopy -AppDir $AppDir
+    if ($installed) { $stage = "$($AppDir.TrimEnd('\')).update"; $backup = "$($AppDir.TrimEnd('\')).backup" }
+    else {
+        $kept = Join-Path $script:WorkRoot 'Update'
+        $stage = Join-Path $kept 'new'
+        $backup = Join-Path $kept ('{0:yyyyMMdd_HHmmss_fff}_{1}' -f (Get-Date), $Current.ToString(3))
+    }
     try {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
         [void][IO.Directory]::CreateDirectory($stage)
-        $zip = Save-WebFile -Url $asset.browser_download_url -Destination (Join-Path $stage 'release.zip')
-        if ([string]$asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+        $zip = Save-WebFile -Url $Asset.browser_download_url -Destination (Join-Path $stage 'release.zip')
+        if ([string]$Asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
             $want = $Matches[1]
             $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
             if ($hash -ne $want) { throw "the download doesn't match the release's SHA-256" }
@@ -145,36 +198,73 @@ function Install-ReleaseUpdate {
         foreach ($f in 'PostInstall.ps1', 'lib\Common.ps1', 'config\settings.json') {
             if (-not (Test-Path -LiteralPath (Join-Path $new $f))) { throw "the release zip has no PostInstall\$f" }
         }
+        # A copy that doesn't start any more can't take the fixed release either, so a release with a typo isn't installed.
+        foreach ($f in Get-ChildItem -LiteralPath $new -Recurse -File -Filter *.ps1) {
+            $typos = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$typos)
+            if ($typos) { throw "$($f.Name) in the new version has an error in line $($typos[0].Extent.StartLineNumber): $($typos[0].Message)" }
+        }
+        foreach ($f in Get-ChildItem -LiteralPath (Join-Path $new 'config') -File -Filter *.json) {
+            try {
+                if (-not ([string](Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 -ErrorAction Stop)).Trim()) { throw 'it is empty' }
+                [void](Read-JsonFile $f.FullName)
+            } catch { throw "$($f.Name) in the new version is not valid JSON: $($_.Exception.Message)" }
+        }
     } catch {
         Write-Log "Update failed, running this version: $($_.Exception.Message)" 'Warn'
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
         return $false
     }
-    # Back up the current files, copy the new ones over them; on any error put the backup back.
-    # version.txt goes away first and is written last: if the copy is cut off (window closed, power lost), the
-    # half-updated folder has no version and the next start updates it again.
+    # Back up the files the new version replaces and copy the new ones over them; on any error put the old ones back.
+    # Whatever else is in the folder stays as it is and isn't backed up (someone may have unpacked the app into Downloads).
+    # version.txt loses its version first and gets the new one last: if the copy is cut off (window closed, power lost),
+    # the next start updates the half-updated folder again. It also shows whether the folder can be written at all.
     $versionFile = Join-Path $AppDir 'version.txt'
     try {
         if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction Stop }
-        Copy-FolderContents -From $AppDir -To $backup
-        try {
-            if (Test-Path -LiteralPath $versionFile) { Remove-Item -LiteralPath $versionFile -Force -ErrorAction Stop }
-            Copy-FolderContents -From $new -To $AppDir -Skip 'version.txt'
-            # The release tag is the version from now on, even if the zip's version.txt was not updated.
-            Set-Content -LiteralPath $versionFile -Value ($rel.tag_name.Trim() -replace '^[vV]', '') -Encoding ASCII -ErrorAction Stop
-        } catch {
-            $err = $_.Exception.Message
-            try { Copy-FolderContents -From $backup -To $AppDir; Write-Log "Update failed, kept this version: $err" 'Warn' }
-            catch { Write-Log "Update failed ($err) and the old files couldn't all be put back: $($_.Exception.Message). They are in $backup." 'Error'; return $false }
-            Remove-Item -LiteralPath $stage, $backup -Recurse -Force -ErrorAction SilentlyContinue
-            return $false
-        }
+        $files = @(Get-FolderFiles -Dir $new | Where-Object { $_ -ne 'version.txt' })
+        foreach ($f in $files) { if (Test-Path -LiteralPath (Join-Path $AppDir $f) -PathType Container) { throw "the new version has a file named $f, but that is a folder here" } }
+        $had = @(@($files) + 'version.txt' | Where-Object { Test-Path -LiteralPath (Join-Path $AppDir $_) -PathType Leaf })
+        Copy-FolderContents -From $AppDir -To $backup -Files $had
+        Set-Content -LiteralPath $versionFile -Value 'updating' -Encoding ASCII -Force -ErrorAction Stop
     } catch {
+        # Nothing is replaced yet, e.g. on a write-protected USB stick.
         Write-Log "Update failed, running this version: $($_.Exception.Message)" 'Warn'
         Remove-Item -LiteralPath $stage, $backup -Recurse -Force -ErrorAction SilentlyContinue
         return $false
     }
-    Remove-Item -LiteralPath $stage, $backup -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Log "Updated to $($rel.tag_name)." 'Ok'
+    try {
+        Copy-FolderContents -From $new -To $AppDir -Files $files
+        # The release tag is the version from now on, even if the zip's version.txt was not updated.
+        Set-Content -LiteralPath $versionFile -Value ($Release.tag_name.Trim() -replace '^[vV]', '') -Encoding ASCII -Force -ErrorAction Stop
+    } catch {
+        $err = $_.Exception.Message
+        $lost = @(foreach ($f in $had) {
+                try { Copy-FolderContents -From $backup -To $AppDir -Files $f }
+                catch {
+                    # A file that is in use can't be written now, but it couldn't be replaced before either.
+                    $now = (Get-FileHash -LiteralPath (Join-Path $AppDir $f) -ErrorAction SilentlyContinue).Hash
+                    if (-not $now -or $now -ne (Get-FileHash -LiteralPath (Join-Path $backup $f) -ErrorAction SilentlyContinue).Hash) { $f }
+                }
+            })
+        foreach ($f in @($files) + 'version.txt') {
+            $added = Join-Path $AppDir $f
+            if ($had -notcontains $f -and (Test-Path -LiteralPath $added -PathType Leaf)) { Remove-Item -LiteralPath $added -Force -ErrorAction SilentlyContinue }
+        }
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        if ($lost) { Write-Log "Update failed ($err) and these old files couldn't be put back: $($lost -join ', '). They are in $backup." 'Error'; return $false }
+        Write-Log "Update failed, kept this version: $err" 'Warn'
+        Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    if ($installed) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
+    else {
+        Write-Log "The replaced files are kept in $backup"
+        # This one and the four newest others (by name, so it would go first after the clock was set back).
+        Get-ChildItem -LiteralPath $kept -Directory | Where-Object { $_.Name -ne (Split-Path $backup -Leaf) } | Sort-Object Name -Descending |
+            Select-Object -Skip 4 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Log "Updated to $($Release.tag_name)." 'Ok'
     return $true
 }

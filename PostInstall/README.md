@@ -8,7 +8,7 @@ Automates the FoxOS post-install guide (steps 3-14): drivers, browser, NVIDIA, t
 ## Deploy
 
 Installed (recommended): the app lives in `C:\Program Files\FoxOS Post-Install` and the Desktop has one
-**FoxOS Post-Install** shortcut (FoxOS logo, asks for administrator rights). The installed copy updates itself.
+**FoxOS Post-Install** shortcut (FoxOS logo, asks for administrator rights).
 - On a PC: double-click **Install to Program Files.bat** in the extracted folder. It copies the folder there, puts the
   shortcut on the Desktop of every user (Public Desktop) and opens the app.
 - In a FoxOS image: `Install.ps1 -ImageRoot "<folder copied over C:\ when the image is built>"`. The app goes to
@@ -18,7 +18,9 @@ Installed (recommended): the app lives in `C:\Program Files\FoxOS Post-Install` 
   shortcut, e.g. from a first-logon script.
 
 Portable: copy the whole `PostInstall` folder anywhere (e.g. the FoxOS Desktop) and double-click **Start
-Post-Install.bat**. A portable copy doesn't update itself.
+Post-Install.bat**.
+
+Both update themselves when they are opened (see "Updates" below).
 
 Wherever it runs from, the script finds the FoxOS Desktop folder (`Browsers`, `1. Drivers`, `2. Tweaking`) by itself:
 next to its own folder, the user's Desktop (also the signed-in user's when elevated with another admin account), the
@@ -26,15 +28,39 @@ Public Desktop or `C:\Users\Default\Desktop`.
 
 ### Updates
 
-When an installed copy (in Program Files) starts and is online, it asks GitHub for the latest release
-(`Update` in `config\settings.json`: `Repo`, `Asset`, `Enabled`). If the release tag is newer than `version.txt`, it:
-1. downloads `FoxOS-PostInstall.zip` next to its folder, checks the SHA-256 that GitHub lists for it, and unpacks it
-2. backs up its own files, copies the new ones over them and writes the tag into `version.txt`
+When the app starts and is online, it asks GitHub for the latest release (`Update` in `config\settings.json`: `Repo`,
+`Asset`, `Enabled`). GitHub's API allows 60 requests an hour per internet address; when it doesn't answer, the release
+page tells the version. If the release tag is newer than `version.txt`, the app:
+1. downloads `FoxOS-PostInstall.zip`, checks the SHA-256 that GitHub's API lists for it (when only the release page
+   answered, there is none), and unpacks it
+2. backs up the files it replaces, copies the new ones over them and writes the tag into `version.txt`
 3. starts the new version in the same window.
 
-If anything fails, the old files are put back and this version runs. Files that only exist in the installed folder
-are kept. Bump `version.txt` together with each release tag. `-NoUpdate` skips the check, and a dry run only logs
-what it would do.
+If anything fails, the old files are put back and this version runs. Other files in the folder are left alone. An
+installed copy does this next to its own folder in Program Files, where only administrators can write. Any other copy
+uses `%ProgramData%\FoxOS-PostInstall\Update` and keeps the files it replaced there, for the last five updates.
+
+An update also replaces files you have changed yourself, e.g. the app list. To keep such a copy as it is, set `Enabled`
+to `false` in it. A copy in a git checkout and the kept older versions never update themselves. `-NoUpdate` skips the
+check once, and a dry run only logs what it would do.
+
+Installed copies update themselves since 1.2.0 and portable ones since 1.3.1; older copies need the new zip once.
+
+For a new release:
+- Bump `version.txt` together with the release tag.
+- An update that is cut off (window closed, power lost) leaves files of two versions, and the next start has to repair
+  that. So everything the update uses keeps its name, parameters and file: what `PostInstall.ps1` calls up to its
+  self-update block, what `lib\Setup.ps1` uses from `lib\Common.ps1` (`Write-Log`, `Get-WebJson`, `Save-WebFile`,
+  `Read-JsonFile`, `$script:UA`, `$script:WorkRoot`, `$script:IsDryRun`), and `Update` and `WorkFolder` in
+  `config\settings.json`.
+- Older copies expect the zip under its present name, with `PostInstall.ps1`, `lib\Common.ps1` and
+  `config\settings.json` in a `PostInstall` folder, and start the new version with the parameters they know.
+- `Start Post-Install.bat` is replaced while Windows is still reading it. `& exit /b` has to stay on its last line, and
+  the file has to stay shorter than 220 bytes: the one in 1.2.0 to 1.3.0 has no `exit /b`, so Windows goes on reading
+  the new file at byte 223.
+- Copies from 1.3.1 on don't install a release with a syntax error in a `.ps1` or `config\*.json` file. Any other fault
+  that keeps the app from starting would keep it from updating again too, so open an older copy and let it update before
+  publishing.
 
 ## What it does
 
@@ -170,7 +196,7 @@ PostInstall.ps1 -DryRun                     # detect, look up and show the windo
 PostInstall.ps1 -SelectionFile <json>       # skip the window, reuse Logs\last-selection.json from an earlier run
 PostInstall.ps1 -DesktopRoot <folder>       # folder holding Browsers / 1. Drivers / 2. Tweaking
 PostInstall.ps1 -Theme Light                # light window instead of the black one
-PostInstall.ps1 -NoUpdate                   # don't check GitHub for a newer version (installed copies only)
+PostInstall.ps1 -NoUpdate                   # don't check GitHub for a newer version
 Install.ps1 [-NoStart]                      # install to Program Files + Desktop shortcut, then open it
 Install.ps1 -ImageRoot <folder>             # the same into a FoxOS image folder (copied over C:\)
 ```

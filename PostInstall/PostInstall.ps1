@@ -17,7 +17,7 @@
     Detect, look up and show the window, but download and install nothing.
 
 .PARAMETER NoUpdate
-    Don't check GitHub for a newer version. (An installed copy in Program Files updates itself when it starts.)
+    Don't check GitHub for a newer version. (Otherwise the app updates itself when it starts.)
 
 .PARAMETER SelectionFile
     Skip the window and reuse the choices saved by an earlier run (Logs\last-selection.json in the work folder).
@@ -86,10 +86,12 @@ if ($online) { Write-Log 'Internet connection OK' 'Ok' } else { Write-Log 'No in
 
 # ---------------------------------------------------------------- self-update
 
-# An installed copy (Program Files) replaces itself with a newer GitHub release, then runs that in this window.
+# An older copy replaces itself with the latest GitHub release, then runs that in this window.
+# An update that was cut off leaves files of two versions, and this has to work with any mix of them to repair the copy:
+# everything the update uses keeps its name and parameters, see "For a new release" in README.md.
 if ($online -and -not $NoUpdate -and $settings.Update.Enabled) {
     if (-not (Test-UpdatableInstall -AppDir $here)) {
-        Write-Log 'Not installed in Program Files - this copy does not update itself.'
+        Write-Log 'This copy is in a git checkout or a kept older version - it does not update itself.'
     } elseif (Update-PostInstallApp -AppDir $here -Config $settings.Update) {
         Write-Log 'Starting the new version...' 'Step'
         $fwd = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', (Join-Path $here 'PostInstall.ps1'), '-NoUpdate')
