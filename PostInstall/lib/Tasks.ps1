@@ -132,7 +132,7 @@ function Invoke-TweakScript {
     try { $run = @{ Path = Get-DesktopFileToRun -Path $Path; TimeoutMinutes = $TimeoutMinutes } }
     catch {
         Add-Result -Task $Task -Status Manual -Detail $_.Exception.Message
-        Add-ManualStep -Title "Run $(Split-Path $Path -Leaf) yourself, if you know where it is from" -Task $Task -Url (Split-Path $Path -Parent) -Note 'right-click it > Run as administrator'
+        Add-ManualStep -Title "Run $(Split-Path $Path -Leaf) yourself, if you know where it is from" -Task $Task -Url (Split-Path $Path -Parent) -Note $(if ($Path -like '*.reg') { 'double-click it and say yes' } else { 'right-click it > Run as administrator' })
         return
     }
     $hidden = $PSBoundParameters.ContainsKey('Answer')
@@ -523,6 +523,7 @@ function Invoke-NvidiaSetup {
                 }
             }
             if (-not $exe) {
+                $later = $true
                 Add-Result -Task 'NVIDIA driver' -Status Manual -Detail 'NVCleanstall is not on the Desktop and could not be installed'
                 Add-ManualStep -Title 'Install the NVIDIA driver with NVCleanstall' -Task 'NVIDIA driver' -Url $cfg.NVCleanstallUrl
                 break
@@ -606,7 +607,13 @@ function Invoke-NvidiaSetup {
         $nip = Get-DesktopPath $cfg.ProfileFile
         $why = ''
         if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $nip)) { $why = 'Profile Inspector or .nip not found in the Tweaking folder' }
-        else { try { $exe = Get-DesktopFileToRun -Path $exe -With @($cfg.ProfileInspectorFiles) } catch { $why = $_.Exception.Message } }
+        else {
+            try { $exe = Get-DesktopFileToRun -Path $exe -With @($cfg.ProfileInspectorFiles) }
+            catch {
+                $why = $_.Exception.Message
+                Add-ManualStep -Title "Import $([IO.Path]::GetFileName($nip)) with NVIDIA Profile Inspector yourself, if you know where it is from" -Task 'NVIDIA profile import' -Url (Split-Path $nip -Parent) -Note 'open nvidiaProfileInspector.exe as administrator, then the import button at the top'
+            }
+        }
         if ($why) {
             Add-Result -Task 'NVIDIA profile import' -Status Failed -Detail $why
         } else {

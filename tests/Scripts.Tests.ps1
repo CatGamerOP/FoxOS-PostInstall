@@ -30,7 +30,8 @@ Is 'an error in a script nobody can check' (Result 'echo hello' $false) 'Failed 
 Is 'whoever starts it knows what to look for' "$(Result 'pause' $false @{ Answer = ''; Left = { } }) / $(Result 'pause' $true @{ Answer = ''; Left = { 'one thing'; 'another' } })" 'OK X:  [0 step] / Failed X: not everything it should do is done: one thing (+1 more) [0 step]'
 Is 'still running, in a window' (Result 'pause' $null) 'Manual X: it is still running - look for its window [0 step]'
 Is 'still running, without a window: nobody is told to look for one' (Result 'pause' $null @{ Answer = 'N' }) "Manual X: it didn't finish - restart the PC, then tick it again in FoxOS Post-Install [0 step]"
-$script:Strange = $true; Is 'a file nobody knows is not started' (Result 'pause' $true) "Manual X: ask me (twice).bat isn't one of the files FoxOS Post-Install knows [1 step]"; $script:Strange = $false
+$script:Strange = $true; $reg = [IO.Path]::ChangeExtension($bat, 'reg'); Set-Content -LiteralPath $reg -Value 'x'; $script:Ended = $true; Clear-Results; Invoke-TweakScript -Task 'X' -Path $reg 6>$null; Is 'how to run a .reg file yourself' $script:Manual[0].Note 'double-click it and say yes'
+Is 'a file nobody knows is not started' (Result 'pause' $true) "Manual X: ask me (twice).bat isn't one of the files FoxOS Post-Install knows [1 step]"; $script:Strange = $false
 Remove-Item -LiteralPath $bat; Clear-Results; Invoke-TweakScript -Task 'X' -Path $bat 6>$null; Is 'not there' (Get-ResultText) 'Skipped X: script not found on Desktop'
 Remove-Item function:Get-Service; Set-Item function:Invoke-DesktopScript $ran; Set-Item function:Get-DesktopFileToRun $trusted
 

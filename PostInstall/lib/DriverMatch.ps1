@@ -383,7 +383,9 @@ function Select-MatchingDrivers {
         $it.Recommended = [bool]$main.Tick
         # Intel graphics without Intel's driver, and no other graphics card to do the work: the GPU tab has nothing for this PC.
         if ($it.Category -eq 'Graphics' -and $main.Hit.Device.Vendor -eq 'Intel' -and $main.Hit.Device.State -ne 'Vendor' -and -not $Hw.HasNvidia -and -not $Hw.HasAmdGpu) { $it.Recommended = $true }
-        $others = @(if ($side.ContainsKey($it.Id)) { $side[$it.Id].Values | Where-Object { $_.PnpId -ne $main.Hit.Device.PnpId } })
+        # (Nobody ticks this one by itself: then every device it is offered for is meant when somebody does.)
+        $meant = if ($main.Tick) { @($main.Hit.Device.PnpId) } else { @($offers | ForEach-Object { $_.Hit.Device.PnpId }) }
+        $others = @(if ($side.ContainsKey($it.Id)) { $side[$it.Id].Values | Where-Object { $meant -notcontains $_.PnpId } })
         if ($others) {
             $it.Recommended = $false
             $it.AlsoChanges = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique)

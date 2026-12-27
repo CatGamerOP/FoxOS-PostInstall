@@ -13,7 +13,7 @@ Set-Content -LiteralPath "$desk\$discord" -Value 'second'; $out = Run-Tool -Desk
 Is 'a changed script: both versions are known, older images have the first one' (@((Get-List).$discord) -join ' ') "$second $first"
 Is 'the other one is as before' (Get-List).$reg $first
 Set-Content -LiteralPath "$script:Tmp\readme.txt" -Value 'x'; $out = Run-Tool "$script:Tmp\readme.txt"
-Ok 'something that is no driver: a plain sentence, nothing changed' ($script:Code -eq 1 -and $out.Trim() -eq 'Nothing was changed: readme.txt is not a driver (.exe)' -and -not (Test-Path -LiteralPath "$conf\nvidia-drivers.json"))
+Ok 'something that is no driver: a plain sentence, nothing changed' ($script:Code -eq 1 -and $out.Trim() -eq 'That didn''t work: readme.txt is not a driver (.exe)' -and -not (Test-Path -LiteralPath "$conf\nvidia-drivers.json"))
 Is 'the project itself is untouched' $(if (Test-Path -LiteralPath "$script:Repo\.git") { @(& git.exe -C $script:Repo status --porcelain -- PostInstall/config) -join ', ' }) ''
 
 Complete-Tests

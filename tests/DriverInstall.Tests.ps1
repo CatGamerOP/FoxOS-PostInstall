@@ -15,6 +15,9 @@ Is 'one that Windows runs with its own driver: the same' (Match (Package 'RAID' 
 Is 'the working one has this version already' (Match (Package 'RAID' '0001', '0002') @((Device '0001' 'Working NVMe' 'Vendor' '2.0'), $raid)) '[x] RAID: New RAID - no driver'
 Is 'its driver comes from a newer package: still not ticked' (Match @((Package 'RAID' '0001', '0002'), (Package 'NVMe' '0001' '3.0')) @($nvme, $raid)) '[ ] RAID: Also changes Working NVMe (now 1.0)! New RAID - no driver | [ ] NVMe: Working NVMe - update 1.0 -> 3.0'
 Ok 'two network cards: both are updated without asking anyway' ((Match (Package 'LAN' '0003', '0005' '2.0' 'LAN') @($lan, (Device '0005' 'Other card' 'Vendor' '1.5' 'LAN'))) -match '^\[x\] LAN: (Network|Other) card \(\+1 more\) - update 1\.[05] -> 2\.0$')
+$s1 = Device '0011' 'Sound A' 'Generic' '10.0' 'Audio'; $s2 = Device '0012' 'Sound B' 'Generic' '10.0' 'Audio'; $r = Match (Package 'Sound' '0011', '0012' '2.0' 'Audio') @($s1, $s2)
+Ok 'two sound devices the same driver is offered for: neither is "also changed"' ($r -like '`[ `] Sound: Sound * (+1 more) - *' -and $r -notlike '*Also changes*')
+Is '... next to a missing one it is' (Match (Package 'Sound' '0011', '0013' '2.0' 'Audio') @($s1, (Device '0013' 'New sound' 'Missing' '' 'Audio'))) "[ ] Sound: Also changes Sound A (now 10.0)! New sound (+1 more) - no driver"
 [void](Match (Package 'LAN' '0003' '1.0' 'LAN') $lan); Is 'a package this PC does not need any more is remembered' $script:St.NotNeeded['https://x/LAN.cab'] 'Network card already has version 1.0'
 
 # ---------------- devices that turn up during the run: compared with all the others
@@ -105,6 +108,7 @@ Is 'nothing newer for one of two' (Check @((T 'A' '3.0'), (T 'B' '1.0')) @{ A = 
 Is 'Windows keeps the old one' (Check @(T 'A' '2.0') @{ A = '2.0' }) 'Failed: the installer finished, but A still has 2.0 - Windows prefers the installed one'
 Is 'Windows keeps its own' (Check @(T 'A' '10.0' 'Generic') @{ A = '10.0' }) 'Failed: the installer finished, but A still has 10.0 - Windows kept its driver'
 Is 'another version than the package has: said' (Check @(T 'A' '2.0') @{ A = '2.5' }) 'OK: A: 2.0 -> 2.5 (not the 3.0 of the package)'
+Is 'Windows writes versions without leading zeros' (Check @(T 'A' '1125.21.903.2024' 'Vendor' '1126.031.20.0603') @{ A = '1126.31.20.603' }) 'OK: A: 1125.21.903.2024 -> 1126.31.20.603'
 Is 'a device can get another version of the same package' (Check @(T 'A' '1.0' 'Vendor' '2.5') @{ A = '2.5' }) 'OK: A: 1.0 -> 2.5'
 Is 'the other line of Realtek is not a step back' (Check @(T 'A' '1125.21' 'Vendor' '10.80') @{ A = '10.80' }) 'OK: A: 1125.21 -> 10.80'
 [void](Check @(T 'A' '2.0') @{ A = '2.0' })

@@ -980,7 +980,7 @@ function Show-FinishWindow {
                 elseif ($manual) { "Finished - $manual item(s) still need you (orange rows)." }
                 else { 'Finished - everything selected was processed.' }
     if ($RebootNeeded) { $headline += '  A restart is needed to finish driver installs.' }
-    $layout.Controls.Add((New-Label -Text $headline -Font $script:FontTitle -Color $(if ($failed) { Get-UiColor 'Bad' } else { Get-UiColor 'Good' })), 0, 0)
+    $layout.Controls.Add((New-Label -Text $headline -Font $script:FontTitle -MaxWidth ($form.ClientSize.Width - (S 40)) -Color $(if ($failed) { Get-UiColor 'Bad' } else { Get-UiColor 'Good' })), 0, 0)
 
     $lv = New-Object Windows.Forms.ListView
     $lv.Dock = 'Fill'

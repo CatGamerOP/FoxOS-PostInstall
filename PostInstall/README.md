@@ -268,8 +268,8 @@ Install.ps1 -ImageRoot <folder>             # the same into a FoxOS image folder
 
 A run with `-SelectionFile` does only what the file names (a small file like `{ "Apps": [ "Steam", "7-Zip" ] }` is fine) and scans
 for new devices only when `RescanDevices` is true in it. A file that isn't all right (not there, a wrong name, a text instead of true)
-is refused before anything happens. Exit code: 0 all done, 1 something failed, isn't there any more or still needs you (it is on the
-checklist), 2 the file can't be used.
+is refused before anything happens. Exit code: 0 all done, 1 something failed, isn't there any more or isn't finished (the
+checklist says what), 2 the file can't be used.
 A dry run changes nothing: it keeps its choices in `Logs\last-dry-run.json`, not in place of the last real ones.
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.

@@ -94,7 +94,7 @@ Ok 'only unknown drivers in the folder' ($r -like "folder | Manual NVIDIA driver
 Set-Item function:Open-Url $opens; Set-Item function:Show-WaitWindow $waits
 
 # ---------------- the tools next to the driver: NVCleanstall, the Control Panel's package, Profile Inspector
-$before = @{}; foreach ($f in 'Find-DesktopFile', 'Get-FileSigner', 'Test-NvidiaDriver', 'Install-WingetPackage', 'Test-AppxIdentity', 'Invoke-Program', 'Get-DesktopFileToRun', 'Open-Url', 'Show-WaitWindow') { $before[$f] = (Get-Item "function:$f").ScriptBlock }
+$before = @{}; foreach ($f in 'Find-NVCleanstall', 'Find-DesktopFile', 'Get-FileSigner', 'Test-NvidiaDriver', 'Install-WingetPackage', 'Test-AppxIdentity', 'Invoke-Program', 'Get-DesktopFileToRun', 'Open-Url', 'Show-WaitWindow') { $before[$f] = (Get-Item "function:$f").ScriptBlock }
 $script:Signed = 'TechPowerUp LLC'
 function Find-DesktopFile { param($Folder, $Filter) return $script:OnDesktop }
 function Get-FileSigner { param($Path) return [pscustomobject]@{ Valid = [bool]$script:Signed; By = $script:Signed; Status = '' } }
@@ -113,7 +113,10 @@ $script:Real = $false; Is '... not the real one: from the Store instead' ((Setup
 $script:DesktopDir = $script:Tmp; Set-Content -LiteralPath "$script:Tmp\npi.exe", "$script:Tmp\main.nip" -Value 'x'
 function Get-DesktopFileToRun { param($Path, $With) if ($script:Strange) { throw 'nobody knows npi.exe' }; return "C:\checked\$(Split-Path $Path -Leaf)" }
 Is 'Profile Inspector: the checked copy' (Setup @{ DriverMethod = 'Skip'; Profile = $true }) 'START npi.exe | OK NVIDIA profile import: main.nip | '
-$script:Strange = $true; Is '... one nobody knows is not started' (Setup @{ DriverMethod = 'Skip'; Profile = $true }) ' | Failed NVIDIA profile import: nobody knows npi.exe | '
+$script:Strange = $true; Is '... one nobody knows is not started' (Setup @{ DriverMethod = 'Skip'; Profile = $true }) " | Failed NVIDIA profile import: nobody knows npi.exe | Import main.nip with NVIDIA Profile Inspector yourself, if you know where it is from -> $script:Tmp"
+# No driver, and nothing whose installer could still be open: nobody is asked to finish it.
+function Test-NvidiaDriver { return $false }; function Find-NVCleanstall { param($Signer) }; function Install-WingetPackage { param($Id, $Source, $Name) return $false }; function Show-WaitWindow { param($Title, $Text, $Ok, $Skip, $Minutes) $script:Steps += 'ASKED'; return $false }
+Ok 'NVCleanstall can''t be installed: no window that waits' ((Setup @{ DriverMethod = 'NVCleanstall'; Profile = $true }) -notlike '*ASKED*')
 foreach ($f in $before.Keys) { Set-Item "function:$f" $before[$f] }
 foreach ($f in 'Get-AppxPackage', 'Add-AppxPackage', 'Get-Service') { Remove-Item "function:$f" }
 

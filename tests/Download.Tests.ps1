@@ -53,12 +53,11 @@ try {
     $b = [IO.File]::ReadAllBytes($f); $b[1000] = $b[1000] -bxor 1; [IO.File]::WriteAllBytes($f, $b); [void](Fetch '/file.zip' $f)
     Ok 'one that has changed since is fetched again' ($seen.Count -eq $n + 1 -and (Same $f))
     Remove-Item -LiteralPath "$f.sha256"; [void](Fetch '/file.zip' $f); Ok 'so is one nobody knows the SHA-256 of' ($seen.Count -eq $n + 2 -and (Same $f))
-    [IO.File]::WriteAllText($f, 'something else'); $script:IsDryRun = $true; [void](Fetch '/file.zip' $f); $script:IsDryRun = $false
+    [IO.File]::WriteAllText($f, 'something else'); $asked = $seen.Count; $script:IsDryRun = $true; [void](Fetch '/file.zip' $f); $script:IsDryRun = $false; $asked = $seen.Count - $asked
     $script:IsDryRun = $false; $right = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)).Replace('-', ''); $c = $seen.Count
     $g = "$W\known.zip"; [IO.File]::WriteAllBytes($g, $data); [void](Save-WebFile -Url "$site/file.zip" -Destination $g -Sha256 $right 6>$null); Ok 'one that is what its publisher names is used, whoever downloaded it' ($seen.Count -eq $c)
     [IO.File]::WriteAllText($g, 'last month'); Set-Content -LiteralPath "$g.sha256" -Value (Get-FileHash -LiteralPath $g).Hash; [void](Save-WebFile -Url "$site/file.zip" -Destination $g -Sha256 $right 6>$null); Ok 'an older one under the same name is fetched again' ($seen.Count -eq $c + 1 -and (Same $g))
-    $n = $seen.Count - 2
-    Ok 'a dry run leaves it as it is' ($seen.Count -eq $n + 2 -and [IO.File]::ReadAllText($f) -eq 'something else')
+    Ok 'a dry run leaves it as it is' ($asked -eq 0 -and [IO.File]::ReadAllText($f) -eq 'something else')
     Ok 'an address that leads somewhere else' ((Fetch '/moved.zip' "$W\b.zip") -and (Same "$W\b.zip"))
     $r = Fetch '/cut.zip' "$W\c.zip"
     Ok 'cut off in the middle: an error, no file that looks complete' ($r -like 'threw: *' -and -not (Test-Path -LiteralPath "$W\c.zip") -and (Get-Item -LiteralPath "$W\c.zip.part").Length -gt 0)

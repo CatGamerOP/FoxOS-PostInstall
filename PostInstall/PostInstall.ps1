@@ -22,7 +22,7 @@
 .PARAMETER SelectionFile
     Skip the window and use the choices saved by an earlier run (Logs\last-selection.json in the work folder). Only what the file
     names is done, and a file that isn't all right is refused before anything happens. Exit code: 0 when everything worked, 1 when
-    something failed, couldn't be found or still needs you, 2 when the file can't be used.
+    something failed, couldn't be found or isn't finished (the checklist says what), 2 when the file can't be used.
 
 .PARAMETER DesktopRoot
     Folder holding Browsers, 1. Drivers and 2. Tweaking. Found automatically when omitted.
@@ -232,7 +232,7 @@ if ($online -and $needsWinget) {
 if ($sel.TimeZoneId -or $sel.SyncClock) {
     Invoke-Section 'Time zone and clock (guide step 6)' -Tab 'System & Tweaks' {
         if ($sel.TimeZoneId) { Set-SystemTimeZone -Id $sel.TimeZoneId }
-        if ($sel.SyncClock -and $online) { Sync-SystemClock }
+        if ($sel.SyncClock) { if ($online) { Sync-SystemClock } else { Add-Result -Task 'Clock sync' -Status Failed -Detail 'there is no internet connection' } }
     }
 }
 
@@ -303,9 +303,9 @@ if ($sel.NoAutostart -and ($selectedApps.Count -or $selectedBrowsers.Count)) {
     Invoke-Section 'Autostart' -Tab 'System & Tweaks' { Disable-NewAutostarts -Before $autostartBefore -Keep $settings.AutostartKeep -Apps (@($selectedApps) + @($selectedBrowsers)) }
 }
 
-if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
+if ($sel.StoreUpdates -or $sel.DisableIndexing) {
     Invoke-Section 'Windows (guide steps 10 and 11)' -Tab 'System & Tweaks' {
-        if ($sel.StoreUpdates -and $online) { Update-StoreApps }
+        if ($sel.StoreUpdates) { if ($online) { Update-StoreApps } else { Add-Result -Task 'Microsoft Store app updates (guide step 10)' -Status Failed -Detail 'there is no internet connection' } }
         if ($sel.DisableIndexing) { Disable-DriveIndexing -Drive $env:SystemDrive }
     }
 }
@@ -315,7 +315,10 @@ if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
 Update-LateApps
 # Restarting would break off what is still being installed, so then it is left to the customer.
 $openInstallers = @(Get-OpenInstallers | Select-Object -Unique)
-if ($sel.Reboot -and $openInstallers.Count) { Add-ManualStep -Title 'Restart the PC when everything is closed' -Note "it isn't restarted automatically, because this may still be installing: $($openInstallers -join ', ')" }
+if ($sel.Reboot -and $openInstallers.Count) {
+    Add-Result -Task 'Restart' -Status Manual -Detail "not done, because this may still be installing: $($openInstallers -join ', ')"
+    Add-ManualStep -Title 'Restart the PC when everything is closed' -Task 'Restart' -Note "it isn't restarted automatically, because this may still be installing: $($openInstallers -join ', ')"
+}
 $elapsed = $clock.Elapsed
 Write-Log ('Done in {0:00}:{1:00}' -f [math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds) 'Title'
 foreach ($r in $script:Results) {
@@ -347,7 +350,7 @@ if ($sel.ShowChecklist) {
         if ($g.Key -eq 'nvidia-driver') {
             # Not when there is a step for it already, and not the FoxOS folder when nothing in it supports this card.
             if (@($script:Results | Where-Object { $_.Task -like 'NVIDIA driver*' -and $_.Status -in 'Failed', 'Manual' }).Count) { continue }
-            if (-not $nvDrivers.Count -and ($nvUnfit -or ($nvListFailed -and $nvOfficial.Ended))) {
+            if (-not $nvDrivers.Count -and -not $nvUnknown.Count -and ($nvUnfit -or ($nvListFailed -and $nvOfficial.Ended))) {
                 $url = $settings.Nvidia.DriverPageUrl
                 $title = "Install the NVIDIA driver $(if ($nvOfficial) { "$($nvOfficial.Version) " })from nvidia.com$(if ($nvUnfit) { " (the FoxOS drivers don't support this card)" })"
             }

@@ -88,6 +88,7 @@ $global:StillOpen = @(); $global:Choices.Reboot = $false
 $global:Offline = $true; $global:Choices.Nvidia.DriverMethod = 'Drive'; $global:NvidiaResult = 'Manual'
 Start-App 'customer'
 Is 'offline: no errors' $script:Errors ''
+Ok 'offline: what needs the internet is on the list' (@($global:End.Results | Where-Object { $_.Task -in 'Clock sync', 'Microsoft Store app updates (guide step 10)' -and $_.Status -eq 'Failed' -and $_.Detail -eq 'there is no internet connection' }).Count -eq 2)
 Ok 'offline: neither winget nor the Store is asked' (-not @($global:Trace | Where-Object { $_ -match '^(winget|store|clock) ' }).Count)
 Ok 'offline: the window has nothing to offer for NVIDIA' ($global:Trace -contains 'window: 0 FoxOS drivers, 0 unfit, 0 unknown, failed False, own ')
 $global:Offline = $false

@@ -34,7 +34,7 @@ param(
     [switch]$LocalOnly
 )
 $ErrorActionPreference = 'Stop'
-trap { Write-Host "Nothing was changed: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+trap { Write-Host "That didn't work: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
 $repo = Split-Path $PSScriptRoot -Parent
 if (-not $ConfigDir) { $ConfigDir = Join-Path $repo 'PostInstall\config' }
 foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks') { . (Join-Path $repo "PostInstall\lib\$lib.ps1") }
@@ -83,19 +83,22 @@ if ($Desktop) {
     Save-List $path (@('{') + @(for ($i = 0; $i -lt $rows.Count; $i++) { $rows[$i] + $(if ($i -lt $rows.Count - 1) { ',' }) }) + '}')
 }
 
-if (-not $changed.Count) { Write-Host 'Nothing new.'; return }
-Write-Host "The list is up to date: $path"
-if ($LocalOnly) { return }
+if ($LocalOnly) { Write-Host $(if ($changed.Count) { "The list is saved: $path" } else { 'Nothing new.' }); return }
 
-# On GitHub it counts for every copy of the app right away.
-$git = { & git.exe -C $repo @args 2>&1 | ForEach-Object { "$_" } }
-[void](& $git fetch --quiet origin main)
-if (@(& $git log --oneline 'origin/main..HEAD').Count -or (& $git rev-parse --abbrev-ref HEAD) -ne 'main') {
-    Write-Host 'This folder has other changes that are not on GitHub yet, so the list is not sent on its own. It goes online with them.' -ForegroundColor Yellow
-    return
+# On GitHub it counts for every copy of the app right away. (git writes its messages to the error stream: they don't stop this script.)
+$ErrorActionPreference = 'Continue'
+$files = 'PostInstall/config/nvidia-drivers.json', 'PostInstall/config/desktop-files.json'
+function Invoke-Git { $out = @(& git.exe -C $repo @args 2>&1 | ForEach-Object { "$_" }); $script:GitOk = $LASTEXITCODE -eq 0; return $out }
+$saved = 'The list is saved in this folder, but not on GitHub yet, so the app does not know it'
+[void](Invoke-Git fetch --quiet origin main)
+if (-not $script:GitOk) { Write-Host "${saved}: GitHub can't be reached. Run this again later." -ForegroundColor Yellow; exit 1 }
+if (-not @(Invoke-Git diff --name-only origin/main -- @files).Count) { Write-Host 'Nothing new: GitHub has the same list.'; return }
+if ("$(Invoke-Git rev-parse --abbrev-ref HEAD)" -ne 'main' -or @(Invoke-Git diff --name-only origin/main..HEAD | Where-Object { $files -notcontains $_ }).Count) {
+    Write-Host "${saved}: this folder has other changes that aren't on GitHub. Commit the list too and send it together with them." -ForegroundColor Yellow
+    exit 1
 }
-if ((Read-Host 'Put it on GitHub now, so that every copy of FoxOS Post-Install knows it? (y/n)') -notmatch '^\s*y') { Write-Host 'Not sent. Run this again to do it later.'; return }
-[void](& $git add -- 'PostInstall/config/nvidia-drivers.json' 'PostInstall/config/desktop-files.json')
-& $git commit --quiet -m "Known files: $($changed -join ', ')" -- 'PostInstall/config/nvidia-drivers.json' 'PostInstall/config/desktop-files.json'
-& $git push --quiet origin main
-if ($LASTEXITCODE) { Write-Host 'GitHub did not take it, see above.' -ForegroundColor Red } else { Write-Host 'Done: it is on GitHub.' -ForegroundColor Green }
+if ((Read-Host 'Put the list on GitHub now, so that every copy of FoxOS Post-Install knows it? (y/n)') -notmatch '^\s*y') { Write-Host "$saved. Run this again to send it."; return }
+[void](Invoke-Git add -- @files)
+if (@(Invoke-Git diff --cached --name-only -- @files).Count) { [void](Invoke-Git commit --quiet -m "Known files$(if ($changed.Count) { ": $($changed -join ', ')" })" -- @files) }
+$said = Invoke-Git push --quiet origin main
+if ($script:GitOk) { Write-Host 'Done: it is on GitHub.' -ForegroundColor Green } else { Write-Host "${saved}: GitHub didn't take it. Run this again later.`n$($said -join "`n")" -ForegroundColor Red; exit 1 }

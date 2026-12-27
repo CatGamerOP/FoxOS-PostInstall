@@ -245,12 +245,13 @@ function Get-DriverInstallCheck {
         $wanted = if ($t.Wanted) { [string]$t.Wanted } else { [string]$Item.Version }
         $was = if ($t.Version) { [string]$t.Version } else { 'no driver' }
         $row = [pscustomobject]@{ Name = $t.Name; PnpId = $t.PnpId; Now = $now; State = $t.State; Wanted = $wanted; Text = ''; Why = '' }
-        $older = $now -and $t.Version -and $now -ne $wanted -and (Test-SameDriverLine $now $t.Version) -and (Compare-DriverVersion $now $t.Version) -lt 0
+        $other = $now -and $wanted -and (Compare-DriverVersion $now $wanted) -ne 0   # (Windows writes 1126.031.20.0603 as 1126.31.20.603)
+        $older = $now -and $t.Version -and ($other -or -not $wanted) -and (Test-SameDriverLine $now $t.Version) -and (Compare-DriverVersion $now $t.Version) -lt 0
         if (-not $now) { $row.Text = "$($t.Name) still has no driver"; $row.Why = "Windows didn't install it"; $left += $row }
         elseif ($older) { $row.Text = "$($t.Name) went back from $was to $now"; $row.Why = "that isn't the $wanted of the package"; $left += $row }
         elseif ($now -ne $t.Version) {
             if ($broken) { $row.Text = "$($t.Name) has $now now but doesn't work (code $problem)"; $row.Why = 'the driver may be the wrong one for it'; $left += $row }
-            else { $row.Text = "$($t.Name): $was -> $now$(if ($t.Wanted -and $now -ne $t.Wanted) { " (not the $($t.Wanted) of the package)" })"; $done += $row }
+            else { $row.Text = "$($t.Name): $was -> $now$(if ($t.Wanted -and $other) { " (not the $($t.Wanted) of the package)" })"; $done += $row }
         }
         # The version it had before. Fine when the package holds nothing newer; else the change the user asked for did not happen.
         elseif ($t.State -eq 'Vendor' -and $wanted -and -not $broken -and (Test-SameDriverLine $wanted $now) -and (Compare-DriverVersion $wanted $now) -le 0) { $kept += $row }
@@ -469,7 +470,8 @@ function Add-MissingDeviceStep {
     if ($me) { Add-ManualStep -Title 'Install the Intel Management Engine driver from intel.com' -Url $script:IntelMeDownloadUrl -Note "$(& $note $me[0]); the download is 1.2 GB" }
     $url = if ($SupportUrl) { $SupportUrl } else { "$script:CatalogBase/Search.aspx?q=" + [uri]::EscapeDataString("$(@(@(Get-DeviceSearchIds $left[0]) + @($left[0].Ids))[0])") }
     $more = if ($retry) { "`n`nFor those that couldn't be looked up, just start FoxOS Post-Install again in a few minutes." } else { '' }
-    Add-ManualStep -Title "$($left.Count) device(s) still have no working driver" -Url $url -Note 'How lists their hardware IDs' -Details (
+    Add-Result -Task 'Devices without a driver' -Status Manual -Detail (@($left | ForEach-Object Name | Select-Object -Unique) -join ', ')
+    Add-ManualStep -Title "$($left.Count) device(s) still have no working driver" -Task 'Devices without a driver' -Url $url -Note 'How lists their hardware IDs' -Details (
         (@($left | ForEach-Object { "- $(& $row $_)" }) -join "`n") + $more +
         "`n`nOtherwise look on your motherboard's or PC's support page, or search for an ID on $script:CatalogBase (click a result, then Download).")
 }
