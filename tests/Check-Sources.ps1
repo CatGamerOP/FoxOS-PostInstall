@@ -12,8 +12,8 @@
     Websites that only refuse scripts are named in one line; the app opens those in the customer's browser anyway.
 
 .PARAMETER NoWinget
-    Look the winget packages up on GitHub although winget is here, as it happens on GitHub's machine, which has no winget.
-    Uses GITHUB_TOKEN when set: without it GitHub answers only 60 questions an hour.
+    Look the winget packages up in winget's package list on GitHub, as on a machine without winget. (GitHub's own has it: seen on
+    2026-12-27.) Uses GITHUB_TOKEN when set: without it GitHub answers only 60 questions an hour.
 #>
 [CmdletBinding()]
 param([switch]$NoWinget)
