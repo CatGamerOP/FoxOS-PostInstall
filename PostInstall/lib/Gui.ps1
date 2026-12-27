@@ -509,7 +509,7 @@ function Show-PostInstallGui {
     $drvInfo = New-Label -Text ($boardLine + "`r`n" + $Catalog.Status.Message) -MaxWidth (S $wide) -Color $(if ($Catalog.Status.Ok) { Get-UiColor 'Good' } else { Get-UiColor 'Warn' })
     $drvLayout.Controls.Add($drvInfo, 0, 0)
 
-    $missingText = "Listed: drivers made for a device in this PC (matched by hardware ID) that are newer than the installed one. Not ticked: graphics drivers, sound on Windows' own driver, and updates for storage controllers, mice, headsets and sound add-ons."
+    $missingText = "Listed: drivers made for a device in this PC (matched by hardware ID) that are newer than the installed one. Not ticked: graphics drivers (unless Intel graphics is all this PC has), sound on Windows' own driver, and updates for storage controllers, mice, headsets and sound add-ons."
     if ($Hw.MissingDevices.Count) {
         $missingText += "`r`nDevices without a working driver: " + ((@($Hw.MissingDevices | ForEach-Object { "$($_.Name) [$($_.Category)]" }) | Select-Object -Unique) -join ', ')
     }

@@ -1130,7 +1130,10 @@ function Get-DriverCatalog {
 
     if (-not $Offline -and $Hw.CpuVendor -eq 'AMD') {
         try { $items.Add((Get-AmdChipsetDriver)); Write-Log 'Found latest AMD chipset driver on amd.com' 'Ok' }
-        catch { Write-Log "amd.com chipset lookup failed: $($_.Exception.Message)" 'Warn' }
+        catch {
+            Write-Log "amd.com chipset lookup failed: $($_.Exception.Message)" 'Warn'
+            Add-ManualStep -Title 'Install the AMD Chipset Software' -Url 'https://www.amd.com/en/support/download/drivers.html' -Note "amd.com couldn't be read automatically"
+        }
     }
 
     if ($Offline) {
@@ -1366,6 +1369,8 @@ function Select-MatchingDrivers {
         $it.Installed = Get-InstalledText $main.Hit.Device
         if ($main.Hit.Exact -and $main.Hit.Ver -and $main.Hit.Ver -ne $it.Version) { $it.Version = $main.Hit.Ver }   # show the driver's own version
         $it.Recommended = [bool]$main.Tick
+        # Intel graphics without Intel's driver, and no other graphics card to do the work: the GPU tab has nothing for this PC.
+        if ($it.Category -eq 'Graphics' -and $main.Hit.Device.Vendor -eq 'Intel' -and $main.Hit.Device.State -ne 'Vendor' -and -not $Hw.HasNvidia -and -not $Hw.HasAmdGpu) { $it.Recommended = $true }
         $out.Add($it)
     }
 

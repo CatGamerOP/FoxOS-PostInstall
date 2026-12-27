@@ -286,7 +286,7 @@ function Invoke-Program {
     param(
         [Parameter(Mandatory)][string]$FilePath,
         [string]$Arguments = '',
-        [int]$TimeoutMinutes = 20,
+        [double]$TimeoutMinutes = 20,
         [switch]$Hidden,
         [string]$WorkingDirectory
     )
@@ -299,7 +299,7 @@ function Invoke-Program {
     Write-Log "Running: `"$FilePath`" $Arguments"
     $p = Start-Process @sp
     $null = $p.Handle  # makes ExitCode available after exit in Windows PowerShell
-    if (-not $p.WaitForExit($TimeoutMinutes * 60 * 1000)) {
+    if (-not $p.WaitForExit([int]($TimeoutMinutes * 60000))) {
         Write-Log "Still running after $TimeoutMinutes min - continuing without waiting." 'Warn'
         return $null
     }
@@ -311,7 +311,7 @@ function Invoke-Program {
 # -Answer: for a .bat that asks something or ends with "pause". It runs without a window and gets this as its input ('' = no
 # input at all), so that nothing waits unseen. Its exit code then says nothing ("timeout" fails without a keyboard): done = $true.
 function Invoke-DesktopScript {
-    param([Parameter(Mandatory)][string]$Path, [string]$Answer, [int]$TimeoutMinutes = 20)
+    param([Parameter(Mandatory)][string]$Path, [string]$Answer, [double]$TimeoutMinutes = 20)
     if (-not (Test-Path -LiteralPath $Path)) { Write-Log "Not found: $Path" 'Warn'; return $false }
     $cmd = "$env:windir\System32\cmd.exe"
     if ($PSBoundParameters.ContainsKey('Answer')) {
@@ -349,7 +349,7 @@ function Show-ChildWindow {
 # FoxOS signs in with the built-in Administrator account, which has no "normal" rights: there the command still runs as
 # administrator, and winget still refuses packages that don't allow that (0x8A150056, e.g. Spotify.Spotify).
 function Invoke-AsLoggedOnUser {
-    param([Parameter(Mandatory)][string]$CommandLine, [int]$TimeoutMinutes = 30)
+    param([Parameter(Mandatory)][string]$CommandLine, [double]$TimeoutMinutes = 30)
     if ($script:IsDryRun) { Write-Log "would run (as the signed-in user): $CommandLine" 'Dry'; return 0 }
     $user = (Get-CimInstance Win32_ComputerSystem).UserName
     if (-not $user) { $user = "$env:USERDOMAIN\$env:USERNAME" }
