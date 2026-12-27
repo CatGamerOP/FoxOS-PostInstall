@@ -13,14 +13,15 @@ $apps = @(Read-JsonFile "$script:AppDir\config\apps.json")
 $settings = Read-JsonFile "$script:AppDir\config\settings.json"
 Ok 'there are apps' ($apps.Count -gt 50)
 Is 'every name only once' (@($apps | Group-Object Name | Where-Object Count -gt 1 | ForEach-Object Name) -join ', ') ''
-$known = 'Category', 'Name', 'Id', 'Source', 'Scope', 'Location', 'Portable', 'Clicks', 'GitHub', 'Asset', 'Download', 'InstallArgs', 'Signer', 'AsUser', 'Url', 'Match', 'MinVersion', 'Appx', 'Detect', 'Default', 'TickIf', 'NotWith', 'Note', 'After', 'AfterUrl'
+$known = 'Category', 'Name', 'Id', 'Source', 'Scope', 'Location', 'Portable', 'Clicks', 'GitHub', 'Asset', 'Download', 'InstallArgs', 'Signer', 'AsUser', 'Url', 'Match', 'MinVersion', 'Appx', 'Detect', 'Default', 'TickIf', 'NotWith', 'Note', 'After', 'AfterUrl', 'Autostart'
 foreach ($a in $apps) {
     $n = $a.Name
     Is "$n has only known fields" (@($a.PSObject.Properties.Name | Where-Object { $known -notcontains $_ }) -join ', ') ''
     Ok "$n has a category and exactly one source" ($a.Category -and @(@($a.Id, $a.GitHub, $a.Download) | Where-Object { $_ }).Count -le 1)
     Ok "$n has a website for when it fails" ([string]$a.Url -match '^https://')
-    foreach ($rx in $a.Match, $a.Appx, $a.Signer, $a.Asset) { if ($rx) { Ok "$n - pattern $rx works" $(try { [void][regex]::new($rx); $true } catch { $false }) } }
+    foreach ($rx in $a.Match, $a.Appx, $a.Signer, $a.Asset, $a.Autostart) { if ($rx) { Ok "$n - pattern $rx works" $(try { [void][regex]::new($rx); $true } catch { $false }) } }
     if ($a.Download) { Ok "$n - its installer has to be signed" ([bool]$a.Signer -and [bool]$a.InstallArgs) }
+    if ($a.GitHub) { Ok "$n - its installer has to be signed" ([bool]$a.Signer) }
     if ($a.NotWith) { Ok "$n - the app in NotWith exists" ($apps.Name -contains $a.NotWith) }
 }
 
@@ -29,6 +30,15 @@ Ok 'the address updates come from' ($settings.Update.Repo -eq 'CatGamerOP/FoxOS-
 Ok 'work folder' ($settings.WorkFolder -eq '%ProgramData%\FoxOS-PostInstall')
 Ok 'link for help' ($settings.SupportUrl -match '^https://discord\.gg/\w+$')
 foreach ($b in $settings.Browsers) { Ok "$($b.Name) has a winget package, a website for when it fails, and paths to find it by" ($b.WingetId -and [string]$b.Url -match '^https://' -and @($b.DetectPaths).Count) }
+foreach ($b in $settings.Browsers | Where-Object LocalFilter) { Ok "$($b.Name) - the installer from the Desktop has to be signed" ([string]$b.Signer -match '^\^\w.*\$$') }
+Ok 'NVCleanstall has to be signed' ([string]$settings.Nvidia.NVCleanstallSigner -match '^\^\w')
+Ok 'the list of FoxOS drivers is read from the project the updates come from' ($settings.Nvidia.KnownDriversUrl -eq "https://raw.githubusercontent.com/$($settings.Update.Repo)/main/PostInstall/config/nvidia-drivers.json")
+$drivers = @(Read-JsonFile "$script:AppDir\config\nvidia-drivers.json" | ForEach-Object { $_ })
+Ok 'FoxOS drivers: each with a name, a version in it, and a SHA-256' ($drivers.Count -and -not @($drivers | Where-Object { $_.Name -notmatch '(?<!\d)\d{3}\.\d{2}(?!\d).*\.exe$' -or $_.Sha256 -notmatch '^[0-9a-f]{64}$' -or $_.Size -lt 100MB }).Count)
+Is 'FoxOS drivers: every name only once' (@($drivers | Group-Object Name | Where-Object Count -gt 1 | ForEach-Object Name) -join ', ') ''
+$files = Read-JsonFile "$script:AppDir\config\desktop-files.json"
+$runs = @($settings.Browsers | ForEach-Object { $_.TweakScripts }) + @($settings.AppTweaks.DiscordDebloat, $settings.AppTweaks.SpotifyDebloat, $settings.Nvidia.ProfileInspector) + @($settings.Nvidia.ProfileInspectorFiles | ForEach-Object { Join-Path (Split-Path $settings.Nvidia.ProfileInspector -Parent) $_ }) | Where-Object { $_ }
+Is 'every script and tool of the Desktop folders is known (tools\Update-KnownFiles.ps1)' (@($runs | Where-Object { @($files.$_ | Where-Object { $_ -match '^[0-9a-f]{64}$' }).Count -eq 0 }) -join ', ') ''
 Ok 'autostart pattern works' $(try { [void][regex]::new($settings.AutostartKeep); $true } catch { $false })
 foreach ($g in $settings.Guide) {
     foreach ($n in @($g.Apps)) { if ($n) { Ok "guide step '$($g.Title)' names a known app ($n)" ($apps.Name -contains $n) } }
@@ -45,7 +55,9 @@ $main = [IO.File]::ReadAllText("$script:AppDir\PostInstall.ps1")
 Ok 'the running time is not measured with the clock, which jumps when the time zone is set' ($main -notmatch 'Get-Date\) -' -and $main -match 'Stopwatch')
 $start = $main.Substring(0, $main.IndexOf("Write-Log 'Detecting hardware...'"))
 $old = 'Get-AppVersion', 'Initialize-Environment', 'Join-Path', 'Read-JsonFile', 'Resolve-DesktopRoot', 'Start-Process', 'Start-Sleep', 'Test-Internet', 'Test-IsAdmin', 'Test-UpdatableInstall', 'Update-PostInstallApp', 'Write-Host', 'Write-Log'
-$calls = @([Management.Automation.Language.Parser]::ParseInput($start, [ref]$null, [ref]$null).FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^\w+-\w+$' } | Select-Object -Unique)
-Is 'up to the update, PostInstall.ps1 only calls what every version since 1.2.0 has' (@($calls | Where-Object { $old -notcontains $_ }) -join ', ') ''
+# What is newer has to be in a try, so that the update is reached without it. Switching autostart on again (-RestoreAutostart) is a run of its own.
+$guarded = { param($Ast) for ($p = $Ast.Parent; $p; $p = $p.Parent) { if ($p -is [Management.Automation.Language.TryStatementAst]) { return $true } }; return $false }
+$calls = @([Management.Automation.Language.Parser]::ParseInput($start, [ref]$null, [ref]$null).FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | Where-Object { -not (& $guarded $_) } | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^\w+-\w+$' } | Select-Object -Unique)
+Is 'up to the update, PostInstall.ps1 only calls what every version since 1.2.0 has' (@($calls | Where-Object { $old -notcontains $_ -and $_ -notin 'Get-Variable', 'Set-Variable', 'Restore-Autostarts', 'Where-Object' }) -join ', ') ''
 
 Complete-Tests

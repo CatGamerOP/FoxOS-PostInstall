@@ -23,8 +23,9 @@ function New-Object {
 $script:Tag = 'v9.9.9'; $script:Zip = "$W\v9.zip"; $script:Digest = ''; $script:Downloads = 0
 function Get-WebJson {
     param($Url, $Headers, $TimeoutSec)
-    $sha = if ($script:Digest) { $script:Digest } else { (Get-FileHash -LiteralPath $script:Zip).Hash.ToLower() }
-    return [pscustomobject]@{ tag_name = $script:Tag; assets = @([pscustomobject]@{ name = 'other.txt'; browser_download_url = 'x' }, [pscustomobject]@{ name = $cfg.Asset; digest = "sha256:$sha"; browser_download_url = 'https://example.com/x.zip' }) }
+    $digest = if ($script:Digest) { $script:Digest } else { 'sha256:' + (Get-FileHash -LiteralPath $script:Zip).Hash.ToLower() }
+    if ($digest -eq 'none') { $digest = $null }
+    return [pscustomobject]@{ tag_name = $script:Tag; assets = @([pscustomobject]@{ name = 'other.txt'; browser_download_url = 'x' }, [pscustomobject]@{ name = $cfg.Asset; digest = $digest; browser_download_url = 'https://example.com/x.zip' }) }
 }
 function Save-WebFile { param($Url, $Destination, $Headers) $script:Downloads++; Copy-Item -LiteralPath $script:Zip -Destination $Destination; return $Destination }
 # A copy as a customer has it: some folder, app list changed by hand, other files next to the app's.
@@ -144,8 +145,25 @@ Ok 'the other window is closed half-way: this one updates' ((Start-Copy $app) -a
 $app = "$W\misc\PostInstall"; New-Copy $app; $before = Get-Tree $app; $n = $script:Downloads
 $script:IsDryRun = $true; $r = Start-Copy $app; $script:IsDryRun = $false
 Ok 'dry run: only says it' (-not $r -and $script:Downloads -eq $n -and (Get-Log) -match 'would update FoxOS Post-Install 1\.3\.1 -> v9\.9\.9')
-$script:Digest = '0' * 64; $r = Start-Copy $app; $script:Digest = ''
+$script:Digest = 'sha256:' + '0' * 64; $r = Start-Copy $app
 Ok 'damaged download: refused' (-not $r -and (Get-Log) -match "doesn't match the release's SHA-256")
+$n = $script:Downloads
+foreach ($d in 'none', 'sha256:', "sha256:$('0' * 63)", "sha512:$('0' * 128)", ('0' * 64)) {
+    $script:Digest = $d; $r = Start-Copy $app
+    Ok "GitHub gives '$d' instead of a SHA-256: not even downloaded, runs this version" (-not $r -and $script:Downloads -eq $n -and (Get-Log) -match "GitHub gives no SHA-256 for the new version, so the download can't be checked")
+}
+$script:Digest = ''
+# The API refuses: the release's page names the SHA-256 too.
+$api = ${function:Get-WebJson}
+function Get-WebJson { param($Url, $Headers, $TimeoutSec) throw '(403) rate limit exceeded' }
+function Get-RedirectTarget { param($Url) return "https://github.com/x/y/releases/tag/$script:Tag" }
+function Get-WebText { param($Url, $Headers, $TimeoutSec) return "<ul><li class=""Box-row""><a href=""/x/y/releases/download/$script:Tag/$($cfg.Asset)"">$($cfg.Asset)</a> $script:OnPage</li></ul>" }
+$script:OnPage = ''; $r = Start-Copy $app; Ok 'the page names none: refused' (-not $r -and (Get-Log) -match 'GitHub gives no SHA-256')
+$script:OnPage = 'sha256:' + '1' * 64; $r = Start-Copy $app; Ok 'the page names another one: refused' (-not $r -and (Get-Log) -match "doesn't match the release's SHA-256")
+Ok '... all of this has changed nothing' (Test-SameTree $before (Get-Tree $app))
+$script:OnPage = 'sha256:' + (Get-FileHash -LiteralPath $script:Zip).Hash.ToLower(); $second = "$W\page\PostInstall"; New-Copy $second
+Ok 'the page names the right one: updated' ((Start-Copy $second) -and (Get-Version $second) -eq '9.9.9'); Clear-Kept
+Set-Item function:Get-WebJson $api
 $z = [IO.Compression.ZipFile]::Open("$W\wrong.zip", 'Create'); [void]$z.CreateEntry('something/else.txt'); $z.Dispose()
 $script:Zip = "$W\wrong.zip"; $r = Start-Copy $app; $script:Zip = "$W\v9.zip"
 Ok 'a zip without the app: refused' (-not $r -and (Get-Log) -match 'has no PostInstall')

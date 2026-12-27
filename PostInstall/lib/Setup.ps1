@@ -115,27 +115,50 @@ function Install-PostInstallApp {
     New-AppShortcut -Path $ShortcutPath -AppDir $FinalDir
 }
 
-# The latest release (-Config: Repo, Asset) as GitHub's API describes it: tag_name and assets. The API answers only 60
-# requests an hour per internet address, and some providers share one address between many homes. Without an answer the
-# website tells the version: releases/latest leads to releases/tag/v1.3.0. Only the file's SHA-256 is missing then.
-function Get-LatestRelease {
-    param([Parameter(Mandatory)]$Config)
-    try { return (Get-WebJson -Url "https://api.github.com/repos/$($Config.Repo)/releases/latest" -TimeoutSec 15) }
-    catch { $why = $_.Exception.Message }
-    $site = "https://github.com/$($Config.Repo)/releases"
-    $req = [Net.HttpWebRequest]::Create("$site/latest")
+# The files of a release the way its page on github.com lists them: name, digest (sha256:...) and browser_download_url, like the
+# "assets" of GitHub's API.
+function Get-ReleasePageAssets {
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Tag)
+    $html = Get-WebText -Url "https://github.com/$Repo/releases/expanded_assets/$Tag" -TimeoutSec 15
+    foreach ($row in @($html -split '<li\b' | Select-Object -Skip 1)) {
+        $link = [regex]::Match($row, 'href="(/[^"/]+/[^"/]+/releases/download/[^"/]+/([^"/]+))"')
+        if (-not $link.Success) { continue }
+        [pscustomobject]@{
+            name                 = [uri]::UnescapeDataString([Net.WebUtility]::HtmlDecode($link.Groups[2].Value))
+            digest               = [regex]::Match($row, 'sha256:[0-9a-f]{64}').Value
+            browser_download_url = 'https://github.com' + $link.Groups[1].Value
+        }
+    }
+}
+
+# Where an address leads to, without following it.
+function Get-RedirectTarget {
+    param([Parameter(Mandatory)][string]$Url)
+    $req = [Net.HttpWebRequest]::Create($Url)
     $req.UserAgent = $script:UA
     $req.Method = 'HEAD'
     $req.AllowAutoRedirect = $false
     $req.Timeout = 10000
     $resp = $req.GetResponse()
-    try { $to = [string]$resp.Headers['Location'] } finally { $resp.Close() }
+    try { return [string]$resp.Headers['Location'] } finally { $resp.Close() }
+}
+
+# The latest release of a GitHub project: tag_name and assets, each with its digest. GitHub's API answers only 60 requests an hour
+# per internet address, and some providers share one address between many homes. Without an answer the website tells the same:
+# releases/latest leads to releases/tag/v1.3.0, and that page names the files and their SHA-256.
+function Get-GitHubRelease {
+    param([Parameter(Mandatory)][string]$Repo)
+    try { return (Get-WebJson -Url "https://api.github.com/repos/$Repo/releases/latest" -TimeoutSec 15) }
+    catch { $why = $_.Exception.Message }
+    $to = Get-RedirectTarget -Url "https://github.com/$Repo/releases/latest"
     if ($to -notmatch '/releases/tag/([^/?#]+)$') { throw $why }
-    $tag = $Matches[1]
-    return [pscustomobject]@{
-        tag_name = $tag
-        assets   = @([pscustomobject]@{ name = $Config.Asset; digest = ''; browser_download_url = "$site/download/$tag/$($Config.Asset)" })
-    }
+    return [pscustomobject]@{ tag_name = [uri]::UnescapeDataString($Matches[1]); assets = @(Get-ReleasePageAssets -Repo $Repo -Tag $Matches[1]) }
+}
+
+# The latest release of this app (-Config: Repo, Asset).
+function Get-LatestRelease {
+    param([Parameter(Mandatory)]$Config)
+    return (Get-GitHubRelease -Repo $Config.Repo)
 }
 
 # Checks the latest GitHub release (-Config: Repo, Asset) and, when it is newer than the copy in -AppDir, replaces
@@ -184,14 +207,14 @@ function Install-ReleaseUpdate {
         $backup = Join-Path $kept ('{0:yyyyMMdd_HHmmss_fff}_{1}' -f (Get-Date), $Current.ToString(3))
     }
     try {
+        # The new version runs as administrator, so it has to be exactly the file GitHub names. Without that it isn't installed.
+        if ([string]$Asset.digest -notmatch '^sha256:([0-9a-fA-F]{64})$') { throw "GitHub gives no SHA-256 for the new version, so the download can't be checked" }
+        $want = $Matches[1]
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
         [void][IO.Directory]::CreateDirectory($stage)
         $zip = Save-WebFile -Url $Asset.browser_download_url -Destination (Join-Path $stage 'release.zip')
-        if ([string]$Asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
-            $want = $Matches[1]
-            $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-            if ($hash -ne $want) { throw "the download doesn't match the release's SHA-256" }
-        }
+        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if ($hash -ne $want) { throw "the download doesn't match the release's SHA-256" }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $stage 'x'))
         $new = Join-Path $stage 'x\PostInstall'

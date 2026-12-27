@@ -1,0 +1,62 @@
+# Runs that must not change anything - a dry run, pictures only - and runs with saved choices: the whole app, with everything around it made up.
+. "$PSScriptRoot\lib\TestHelpers.ps1" -Name 'modes' -NoApp
+$W = $script:Tmp
+. "$PSScriptRoot\lib\FakeApp.ps1"
+$global:NvidiaResult = 'OK'; $global:DiscordLate = $false; $global:DriveFails = $false
+$last = "$W\data\FoxOS-PostInstall\Logs\last-selection.json"
+Start-App 'customer'; Ok 'a real run keeps its choices' ((Get-Content -LiteralPath $last -Raw) -match 'Battle\.net')
+
+# ---------------- a dry run with everything ticked: the real steps, and none of them may touch the PC
+$drive = $env:SystemDrive; $env:SystemDrive = "$W\drive"   # should the indexing step ever forget that this is a dry run
+$apps = @(Get-Content -LiteralPath "$app\config\apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json); $set = Get-Content -LiteralPath "$app\config\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$global:Choices.Apps = @($apps | ForEach-Object { $_ } | ForEach-Object Name); $global:Choices.Browsers = @($set.Browsers | ForEach-Object Key)
+$lastChoices = Get-Content -LiteralPath $last -Raw
+foreach ($method in 'Official', 'Drive', 'NVCleanstall') {
+    $global:Choices.Nvidia.DriverMethod = $method; $global:Choices.Nvidia.App = $true
+    $global:Choices | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$W\choices.json" -Encoding UTF8
+    Start-App 'dry' @{ DryRun = $true; SelectionFile = "$W\choices.json" }
+    Is "dry run ($method): no errors" $script:Errors ''
+    Is "dry run ($method): changes nothing" $script:Forbidden ''
+    Ok "dry run ($method): no page on the Desktop" (@(Get-ChildItem -LiteralPath "$W\Desktop").Count -eq 0)
+    Ok "dry run ($method): the work folder is left as it is" ($global:Trace -contains 'work folder, only when new True')
+}
+$global:NoWinget = $true; Start-App 'dry' @{ DryRun = $true; SelectionFile = "$W\choices.json" }; $global:NoWinget = $false
+Is 'dry run on a PC without winget: App Installer is not registered' $script:Forbidden ''
+$log = Get-Content -LiteralPath (Get-ChildItem -LiteralPath "$W\data\FoxOS-PostInstall\Logs" -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1).FullName -Encoding UTF8
+$result = @($log | Where-Object { $_ -match '^\[[\d:]+\] .{4}(OK|Skipped|Failed|Manual)  +\S' })
+Ok "dry run: a result for every app and browser ($($result.Count))" ($result.Count -ge $global:Choices.Apps.Count + $global:Choices.Browsers.Count)
+Is 'dry run: nothing failed' (@($result | Where-Object { $_ -match '\] .{4}Failed' -and $_ -notmatch 'profile import' }) -join "`n") ''   # the profile lies in the FoxOS folders, which aren't here
+
+Is 'dry run: a preview does not take the place of the last real choices' (Get-Content -LiteralPath $last -Raw) $lastChoices
+Ok '... it is kept on its own' ((Get-Content -LiteralPath "$W\data\FoxOS-PostInstall\Logs\last-dry-run.json" -Raw) -match '7-Zip')
+
+# ---------------- saved choices: refused before anything happens, and what can't be found makes the run a failed one
+foreach ($c in @('not there', $null, 'there is no file'), @('cut off', '{ "Apps": [', "isn't valid JSON"), @('a wrong name', '{ "App": [ "Steam" ] }', 'there is no choice called App'), @('a wrong value', '{ "Reboot": "yes" }', 'Reboot has to be true or false')) {
+    if ($c[1]) { [IO.File]::WriteAllText("$W\bad.json", $c[1]) } else { Remove-Item -LiteralPath "$W\bad.json" -ErrorAction SilentlyContinue }
+    Start-App 'customer' @{ SelectionFile = "$W\bad.json" }
+    Ok "saved choices, $($c[0]): refused, exit code 2, nothing done" ($script:Exit -eq 2 -and $script:Said.Contains($c[2]) -and -not $global:Trace.Count)
+}
+[IO.File]::WriteAllText("$W\few.json", '{ "Apps": [ "Steam" ], "DriversSilent": true }'); Start-App 'customer' @{ SelectionFile = "$W\few.json" }
+Is 'saved choices: only what they name is done, without a window' ($global:Trace -join "`n") (@('work folder, only when new False', 'winget []', 'app Steam [Apps]') -join "`n")
+Ok '... exit code 0, and no scan for new devices without a word about it' ($script:Exit -eq 0 -and -not $script:Errors)
+[IO.File]::WriteAllText("$W\few.json", '{ "Apps": [ "Steam", "Gone App" ], "Drivers": [ "https://x/old-audio.zip" ], "RescanDevices": true }'); Start-App 'customer' @{ SelectionFile = "$W\few.json" }
+Ok 'saved choices that cannot all be found: the rest is done, exit code 1' ($script:Exit -eq 1 -and $global:Trace -contains 'app Steam [Apps]' -and $script:Said -match 'Failed +Gone App' -and $script:Said -match 'Failed +Driver: old-audio\.zip')
+Ok '... and they are on the page on the Desktop' ((Get-Content -LiteralPath "$W\Desktop\FoxOS - what is left.html" -Raw -Encoding UTF8) -match 'Gone App didn')
+
+# ---------------- pictures only: never a start, never an installation
+$env:SystemDrive = "$W\drive"; $global:Choices.Apps = @('Steam')
+function Start-Preview { param([hashtable]$With = @{}) Start-App 'dry' (@{ SnapshotDir = "$W\pictures" } + $With) }
+$gui = [IO.File]::ReadAllText("$app\lib\Gui.ps1"); [IO.File]::WriteAllText("$app\lib\Gui.ps1", $gui.Replace("    [void]`$form.ShowDialog()`r`n    `$form.Dispose()`r`n    return `$state.Result", "    `$global:Shown = `$true; if (`$SnapshotDir) { `$cancel.PerformClick() } else { `$start.PerformClick() }; return `$state.Result"))
+Ok 'the window can be tried without showing it' ([IO.File]::ReadAllText("$app\lib\Gui.ps1") -ne $gui)
+Add-Content -LiteralPath "$app\fakes.ps1" -Value 'function Show-FinishWindow { param($Results, $ManualSteps, $RebootNeeded, $Title, $LogFile, $Credits, $Report, $StepsFile, $SnapshotDir) $global:End = @{ Results = $Results; Steps = $ManualSteps; Dir = $SnapshotDir }; return ''Close'' }' -Encoding ASCII
+$global:Shown = $false; Start-Preview
+Is 'pictures: no errors' $script:Errors ''
+Ok 'pictures: the window, then the finish window with made-up results' ($global:Shown -and $global:End.Dir -eq "$W\pictures" -and @($global:End.Results | ForEach-Object Status | Select-Object -Unique).Count -eq 4)
+Is 'pictures: nothing is started, nothing changed' $script:Forbidden ''
+Ok 'pictures: neither the work folder nor the last choices are touched' ($script:Exit -eq 0 -and -not ($global:Trace -like 'work folder*') -and $script:Said -notmatch 'would install|would run')
+Start-Preview @{ SelectionFile = "$W\few.json" }; Ok 'pictures and saved choices together: refused' ($script:Exit -eq 2 -and -not $global:Trace.Count)
+Remove-Item -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) 'FoxOS-PostInstall-preview') -Recurse -Force -ErrorAction SilentlyContinue
+
+$env:SystemDrive = $drive
+
+Complete-Tests

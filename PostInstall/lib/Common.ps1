@@ -11,11 +11,14 @@ $script:Results   = New-Object System.Collections.Generic.List[object]
 $script:Manual    = New-Object System.Collections.Generic.List[object]
 $script:Cleared   = New-Object System.Collections.Generic.List[string]   # see Clear-TaskResult
 $script:NotThereYet = New-Object System.Collections.Generic.List[object]   # see Update-LateApps
+$script:StillRunning = New-Object System.Collections.Generic.List[object]   # see Get-OpenInstallers
 $script:UA        = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
 $script:IsDryRun    = $false
 $script:LogFile   = $null
 $script:WorkRoot  = $null
 $script:RebootNeeded = $false
+
+. (Join-Path $PSScriptRoot 'Trust.ps1')   # what may run with administrator rights
 
 # ---------------------------------------------------------------- environment
 
@@ -222,6 +225,18 @@ function Get-SafeFileName {
     return $n
 }
 
+# A file downloaded earlier, when it still is what was downloaded then: its SHA-256 lies next to it (<file>.sha256). One that has
+# changed since, or that nobody knows where it came from, is deleted. Returns its path, or $null when it has to be downloaded.
+function Get-EarlierDownload {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $was = "$(Get-Content -LiteralPath "$Path.sha256" -Raw -ErrorAction SilentlyContinue)".Trim()
+    if ($was -and $was -eq (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash) { Write-Log "Using cached download: $Path"; return $Path }
+    Write-Log "$(Split-Path $Path -Leaf) from an earlier run can't be checked or has changed - it is downloaded again."
+    if (-not $script:IsDryRun) { Remove-Item -LiteralPath $Path, "$Path.sha256" -Force -ErrorAction SilentlyContinue }
+    return $null
+}
+
 # Downloads a file with a simple console progress line. Returns the local path.
 # A broken download is kept as <file>.part and resumed on the next try when the server allows it.
 function Save-WebFile {
@@ -231,10 +246,7 @@ function Save-WebFile {
         [hashtable]$Headers = @{},
         [switch]$AllowHtml
     )
-    if ((Test-Path -LiteralPath $Destination) -and (Get-Item -LiteralPath $Destination).Length -gt 0) {
-        Write-Log "Using cached download: $Destination"
-        return $Destination
-    }
+    if (Get-EarlierDownload -Path $Destination) { return $Destination }
     if ($script:IsDryRun) { Write-Log "would download $Url" 'Dry'; return $Destination }
 
     New-Item -ItemType Directory -Force -Path (Split-Path $Destination -Parent) | Out-Null
@@ -291,6 +303,7 @@ function Save-WebFile {
         if ($in) { $in.Close() }
         if ($resp) { $resp.Close() }
     }
+    Set-Content -LiteralPath "$Destination.sha256" -Value (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -Encoding ASCII
     Move-Item -LiteralPath $tmp -Destination $Destination -Force
     return $Destination
 }
@@ -317,15 +330,29 @@ function Invoke-Program {
     $null = $p.Handle  # makes ExitCode available after exit in Windows PowerShell
     if (-not $p.WaitForExit([int]($TimeoutMinutes * 60000))) {
         Write-Log "Still running after $TimeoutMinutes min - continuing without waiting." 'Warn'
+        $script:StillRunning.Add([pscustomobject]@{ Name = [IO.Path]::GetFileName($FilePath); Process = $p })
         return $null
     }
     return $p.ExitCode
 }
 
+# What may still be installing something: programs this run has stopped waiting for, apps whose installer has a window open, and
+# Windows Installer (it holds this lock while it works).
+function Get-OpenInstallers {
+    foreach ($p in $script:StillRunning) { if (-not $p.Process.HasExited) { $p.Name } }
+    foreach ($a in $script:NotThereYet) { $a.Name }
+    $lock = $null
+    try {
+        $lock = [Threading.Mutex]::OpenExisting('Global\_MSIExecute')
+        if ($lock.WaitOne(0)) { $lock.ReleaseMutex() } else { 'Windows Installer' }
+    } catch [Threading.AbandonedMutexException] { $lock.ReleaseMutex() } catch { } finally { if ($lock) { $lock.Dispose() } }
+}
+
 # Runs a .bat/.cmd/.reg/.ps1 from the Desktop folders and waits. Returns $true or $false by its exit code, $null when it is still
 # running after the time limit.
 # -Answer: for a .bat that asks something or ends with "pause". It runs without a window and gets this as its input ('' = no
-# input at all), so that nothing waits unseen. Its exit code then says nothing ("timeout" fails without a keyboard): done = $true.
+# input at all), so that nothing waits unseen. It then often ends with an error although all went well ("timeout" needs a
+# keyboard), so whoever calls this has to look at what the script has changed: see Invoke-TweakScript.
 function Invoke-DesktopScript {
     param([Parameter(Mandatory)][string]$Path, [string]$Answer, [double]$TimeoutMinutes = 20)
     if (-not (Test-Path -LiteralPath $Path)) { Write-Log "Not found: $Path" 'Warn'; return $false }
@@ -333,12 +360,12 @@ function Invoke-DesktopScript {
     if ($PSBoundParameters.ContainsKey('Answer')) {
         $line = if ($Answer) { '/c "echo {0}| "{1}""' -f $Answer, $Path } else { '/c ""{0}" < nul"' -f $Path }
         $code = Invoke-Program -FilePath $cmd -Arguments $line -Hidden -TimeoutMinutes $TimeoutMinutes
-        return $(if ($null -eq $code) { $null } else { $true })
+        return $(if ($null -eq $code) { $null } else { $code -eq 0 })
     }
     $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
     switch ($ext) {
         '.reg' { $code = Invoke-Program -FilePath "$env:windir\System32\reg.exe" -Arguments ('import "{0}"' -f $Path) -Hidden }
-        '.ps1' { $code = Invoke-Program -FilePath 'powershell.exe' -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $Path) -TimeoutMinutes $TimeoutMinutes }
+        '.ps1' { $code = Invoke-Program -FilePath "$PSHOME\powershell.exe" -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $Path) -TimeoutMinutes $TimeoutMinutes }
         default { $code = Invoke-Program -FilePath $cmd -Arguments ('/c ""{0}""' -f $Path) -TimeoutMinutes $TimeoutMinutes }
     }
     return $(if ($null -eq $code) { $null } else { $code -eq 0 })
@@ -482,29 +509,34 @@ function Get-WingetPath {
 # Makes sure winget exists. Tries re-registering App Installer first, then installs it from GitHub.
 function Initialize-Winget {
     if (Get-WingetPath) { return $true }
+    if ($script:IsDryRun) { Write-Log "winget not found - would register Windows' App Installer, or install it from GitHub" 'Dry'; return $true }
     Write-Log 'winget not found - trying to register App Installer...' 'Warn'
     try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop } catch {}
     if (Get-WingetPath) { return $true }
-    if ($script:IsDryRun) { Write-Log 'would download and install winget from GitHub' 'Dry'; return $true }
 
     Write-Log 'Installing winget (App Installer) from github.com/microsoft/winget-cli ...'
     try {
-        $rel = Get-WebJson -Url 'https://api.github.com/repos/microsoft/winget-cli/releases/latest'
-        $bundle = $rel.assets | Where-Object { $_.name -like '*.msixbundle' } | Select-Object -First 1
-        $deps = $rel.assets | Where-Object { $_.name -eq 'DesktopAppInstaller_Dependencies.zip' } | Select-Object -First 1
+        $rel = Get-GitHubRelease -Repo 'microsoft/winget-cli'
         $dl = Join-Path $script:WorkRoot 'Downloads\winget'
-        New-Item -ItemType Directory -Force -Path $dl | Out-Null
-        if ($deps) {
-            $zip = Save-WebFile -Url $deps.browser_download_url -Destination (Join-Path $dl $deps.name)
+        # What it needs comes first, then App Installer itself.
+        foreach ($name in 'DesktopAppInstaller_Dependencies.zip', '*.msixbundle') {
+            $asset = @($rel.assets | Where-Object { $_.name -like $name })[0]
+            if (-not $asset) { if ($name -like '*.zip') { continue } else { throw "release $($rel.tag_name) has no $name" } }
+            $file = Save-WebFile -Url $asset.browser_download_url -Destination (Join-Path $dl $asset.name)
+            Assert-FileHash -Path $file -Sha256 (Get-DigestSha256 $asset.digest) -From 'GitHub'
+            if ($name -notlike '*.zip') {
+                Assert-FileSignedBy -Path $file -Signer '^Microsoft Corporation$'
+                Add-AppxPackage -Path $file -ErrorAction Stop
+                continue
+            }
             $depDir = Join-Path $dl 'deps'
-            Expand-Archive -LiteralPath $zip -DestinationPath $depDir -Force
+            if (Test-Path -LiteralPath $depDir) { Remove-Item -LiteralPath $depDir -Recurse -Force }
+            Expand-Archive -LiteralPath $file -DestinationPath $depDir -Force
             $arch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
-            Get-ChildItem -LiteralPath $depDir -Recurse -Include *.appx, *.msix |
-                Where-Object { $_.FullName -match "\\$arch\\" } |
-                ForEach-Object { try { Add-AppxPackage -Path $_.FullName -ErrorAction Stop } catch { Write-Log "Dependency $($_.Name): $($_.Exception.Message)" 'Warn' } }
+            foreach ($p in Get-ChildItem -LiteralPath $depDir -Recurse -File | Where-Object { $_.Extension -in '.appx', '.msix' -and $_.FullName -match "\\$arch\\" }) {
+                try { Assert-FileSignedBy -Path $p.FullName -Signer '^Microsoft '; Add-AppxPackage -Path $p.FullName -ErrorAction Stop } catch { Write-Log "Dependency $($p.Name): $($_.Exception.Message)" 'Warn' }
+            }
         }
-        $b = Save-WebFile -Url $bundle.browser_download_url -Destination (Join-Path $dl $bundle.name)
-        Add-AppxPackage -Path $b -ErrorAction Stop
     } catch {
         Write-Log "winget install failed: $($_.Exception.Message)" 'Error'
     }
@@ -594,8 +626,11 @@ function Install-WingetPackage {
     )
     $url = if ($App) { [string]$App.Url } else { '' }
     $w = Get-WingetPath
-    if (-not $w) { Add-Result -Task $Name -Status Failed -Detail 'winget is not available' -Url $url; return $false }
-    if (Test-WingetInstalled -Id $Id) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
+    if (-not $w -and -not $script:IsDryRun) { Add-Result -Task $Name -Status Failed -Detail 'winget is not available' -Url $url; return $false }   # (a dry run would have installed it: Initialize-Winget)
+    # An app that has to have a certain version (MinVersion) isn't there yet when it is older: winget updates it then.
+    $min = [string]$App.MinVersion
+    $have = Test-WingetInstalled -Id $Id
+    if ($(if ($min) { @(Get-InstalledApps -Apps @($App)).Count } else { $have })) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
 
     $wargs = @('install', '--id', $Id, '--exact', '--source', $Source,
         '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
@@ -633,6 +668,7 @@ function Install-WingetPackage {
         return $false
     }
     if ($code -eq 0) { Add-Result -Task $Name -Status OK; return $true }
+    if ($min -and $have -and $script:WingetAlreadyInstalled -contains $code) { Add-Result -Task $Name -Status Failed -Detail "an older version is installed and winget has nothing newer: version $min or later is needed" -Url $url; return $false }
     if ($script:WingetAlreadyInstalled -contains $code) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
     if ($script:WingetRebootCodes -contains $code) { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'reboot required'; return $true }
     Add-Result -Task $Name -Status Failed -Detail (Get-WingetErrorText -Code $code) -Url $url

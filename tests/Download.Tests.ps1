@@ -47,9 +47,14 @@ try {
     Is 'an answer in JSON, umlauts included' "$($j.tag_name) $($j.name)" "v9.9.9 Gr$([char]0xFC)$([char]0xDF)e"
     $f = "$W\deep\down\a.zip"
     Is 'a file: its path comes back' (Fetch '/file.zip' $f) $f
-    Ok '... every byte is right, and nothing else is left' ((Same $f) -and @(Get-ChildItem -LiteralPath (Split-Path $f)).Count -eq 1)
+    Ok '... every byte is right, and only its SHA-256 lies next to it' ((Same $f) -and (@(Get-ChildItem -LiteralPath (Split-Path $f) | Sort-Object Name | ForEach-Object Name) -join ' ') -eq 'a.zip a.zip.sha256' -and (Get-Content -LiteralPath "$f.sha256") -eq (Get-FileHash -LiteralPath $f).Hash)
     Ok 'servers see a browser, not PowerShell' ($seen[0] -match '\|Mozilla/5\.0 .*Chrome/')
     $n = $seen.Count; [void](Fetch '/file.zip' $f); Is 'a file that is there already is not fetched again' $seen.Count $n
+    $b = [IO.File]::ReadAllBytes($f); $b[1000] = $b[1000] -bxor 1; [IO.File]::WriteAllBytes($f, $b); [void](Fetch '/file.zip' $f)
+    Ok 'one that has changed since is fetched again' ($seen.Count -eq $n + 1 -and (Same $f))
+    Remove-Item -LiteralPath "$f.sha256"; [void](Fetch '/file.zip' $f); Ok 'so is one nobody knows the SHA-256 of' ($seen.Count -eq $n + 2 -and (Same $f))
+    [IO.File]::WriteAllText($f, 'something else'); $script:IsDryRun = $true; [void](Fetch '/file.zip' $f); $script:IsDryRun = $false
+    Ok 'a dry run leaves it as it is' ($seen.Count -eq $n + 2 -and [IO.File]::ReadAllText($f) -eq 'something else')
     Ok 'an address that leads somewhere else' ((Fetch '/moved.zip' "$W\b.zip") -and (Same "$W\b.zip"))
     $r = Fetch '/cut.zip' "$W\c.zip"
     Ok 'cut off in the middle: an error, no file that looks complete' ($r -like 'threw: *' -and -not (Test-Path -LiteralPath "$W\c.zip") -and (Get-Item -LiteralPath "$W\c.zip.part").Length -gt 0)

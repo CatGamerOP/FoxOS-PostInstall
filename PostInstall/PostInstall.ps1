@@ -14,19 +14,28 @@
     Made by CatGamerOP - links are in the window header and in "Credits" in config\settings.json.
 
 .PARAMETER DryRun
-    Detect, look up and show the window, but download and install nothing.
+    Detect, look up and show the window, but download and install nothing. The choices are kept in Logs\last-dry-run.json.
 
 .PARAMETER NoUpdate
     Don't check GitHub for a newer version. (Otherwise the app updates itself when it starts.)
 
 .PARAMETER SelectionFile
-    Skip the window and reuse the choices saved by an earlier run (Logs\last-selection.json in the work folder).
+    Skip the window and use the choices saved by an earlier run (Logs\last-selection.json in the work folder). Only what the file
+    names is done, and a file that isn't all right is refused before anything happens. Exit code: 0 when everything worked, 1 when
+    something failed or couldn't be found, 2 when the file can't be used.
 
 .PARAMETER DesktopRoot
     Folder holding Browsers, 1. Drivers and 2. Tweaking. Found automatically when omitted.
 
 .PARAMETER Theme
     Dark (black window, the default from config\settings.json) or Light.
+
+.PARAMETER RestoreAutostart
+    Switch every program on again that FoxOS Post-Install has kept from starting with Windows, and do nothing else.
+
+.PARAMETER SnapshotDir
+    Only make pictures for this folder: every tab of the setup window as it looks on this PC, and the finish window with
+    made-up results. Nothing is downloaded, installed or saved, and it needs no administrator rights.
 
 .EXAMPLE
     .\PostInstall.ps1 -DryRun
@@ -38,26 +47,49 @@ param(
     [string]$SelectionFile,
     [string]$DesktopRoot,
     [ValidateSet('', 'Dark', 'Light')][string]$Theme = '',
+    [switch]$RestoreAutostart,
     [string]$SnapshotDir
 )
 
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot
-foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report') { . (Join-Path $here "lib\$lib.ps1") }
+foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report', 'Choices') { . (Join-Path $here "lib\$lib.ps1") }
+
+# ---------------------------------------------------------------- what kind of run this is
+
+# Settled before the start as administrator and before an update, and handed on by both. Pictures only: never more than a dry run.
+$preview = [bool]$SnapshotDir
+if ($preview) { $DryRun = $true }
+foreach ($name in 'SelectionFile', 'DesktopRoot', 'SnapshotDir') {   # full paths: started as administrator, the current folder is another one
+    $value = Get-Variable -Name $name -ValueOnly
+    if ($value) { Set-Variable -Name $name -Value $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value) }
+}
+if ($preview -and $SelectionFile) { Write-Host "-SnapshotDir only makes pictures of the windows, it can't run saved choices." -ForegroundColor Red; exit 2 }
+$saved = $null
+if ($SelectionFile) {
+    try { $saved = Read-SavedChoices -Path $SelectionFile }
+    catch [Management.Automation.CommandNotFoundException] { }   # an update that was cut off has left out lib\Choices.ps1: the one below repairs it
+    catch { Write-Host "The saved choices can't be used, so nothing was done: $($_.Exception.Message)" -ForegroundColor Red; exit 2 }
+}
 
 # ---------------------------------------------------------------- elevation / STA
 
-$needRelaunch = -not (Test-IsAdmin) -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA'
-if ($needRelaunch) {
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
+$needAdmin = -not $preview -and -not (Test-IsAdmin)
+if ($needAdmin -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+    $quote = { param($Text) '"' + $Text + $(if ($Text.EndsWith('\')) { '.' }) + '"' }   # a backslash before the quote would take it away
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', (& $quote $PSCommandPath))
     if ($DryRun) { $argList += '-DryRun' }
     if ($NoUpdate) { $argList += '-NoUpdate' }
-    if ($SelectionFile) { $argList += @('-SelectionFile', ('"{0}"' -f $SelectionFile)) }
-    if ($DesktopRoot) { $argList += @('-DesktopRoot', ('"{0}"' -f $DesktopRoot)) }
+    if ($SelectionFile) { $argList += @('-SelectionFile', (& $quote $SelectionFile)) }
+    if ($DesktopRoot) { $argList += @('-DesktopRoot', (& $quote $DesktopRoot)) }
     if ($Theme) { $argList += @('-Theme', $Theme) }
-    $sp = @{ FilePath = 'powershell.exe'; ArgumentList = ($argList -join ' ') }
-    if (-not (Test-IsAdmin)) { $sp.Verb = 'RunAs' }
-    try { Start-Process @sp } catch { Write-Host "Administrator rights are required: $($_.Exception.Message)" -ForegroundColor Red; Start-Sleep 5 }
+    if ($RestoreAutostart) { $argList += '-RestoreAutostart' }
+    if ($SnapshotDir) { $argList += @('-SnapshotDir', (& $quote $SnapshotDir)) }
+    $sp = @{ FilePath = (Join-Path $PSHOME 'powershell.exe'); ArgumentList = ($argList -join ' '); PassThru = $true }
+    if ($needAdmin) { $sp.Verb = 'RunAs' }
+    try { $started = Start-Process @sp } catch { Write-Host "Administrator rights are required: $($_.Exception.Message)" -ForegroundColor Red; Start-Sleep 5; exit 1 }
+    # Whoever starts a run without the window wants to know how it went.
+    if ($SelectionFile -or $preview) { $null = $started.Handle; $started.WaitForExit(); exit $started.ExitCode }
     exit
 }
 
@@ -66,7 +98,12 @@ if ($needRelaunch) {
 $settings = Read-JsonFile (Join-Path $here 'config\settings.json')
 $apps = @(Read-JsonFile (Join-Path $here 'config\apps.json'))
 $script:IsDryRun = [bool]$DryRun
-$workRoot = [Environment]::ExpandEnvironmentVariables($settings.WorkFolder)
+$workRoot = if ($preview) { Join-Path ([IO.Path]::GetTempPath()) 'FoxOS-PostInstall-preview' } else { [Environment]::ExpandEnvironmentVariables($settings.WorkFolder) }
+$folderNote = ''
+if (-not $preview) {
+    try { $folderNote = Protect-WorkFolder -Path $workRoot -OnlyNew:$script:IsDryRun }
+    catch { $folderNote = "Couldn't make $workRoot a folder only administrators can change: $($_.Exception.Message)" }
+}
 Initialize-Environment -WorkRoot $workRoot
 $script:DesktopDir = Resolve-DesktopRoot -ScriptRoot $here -Override $DesktopRoot
 try { $Host.UI.RawUI.WindowTitle = $settings.Title } catch {}
@@ -79,7 +116,10 @@ if ($settings.Credits.MadeBy) {
 Write-Log "Version        : $((Get-AppVersion -AppDir $here).ToString(3))"
 Write-Log "Log file       : $($script:LogFile)"
 Write-Log "Desktop folder : $($script:DesktopDir)"
-if ($script:IsDryRun) { Write-Log 'DRY RUN - nothing will be downloaded or installed.' 'Dry' }
+if ($preview) { Write-Log "PICTURES ONLY - for $SnapshotDir. Nothing will be downloaded or installed." 'Dry' }
+elseif ($script:IsDryRun) { Write-Log 'DRY RUN - nothing will be downloaded or installed.' 'Dry' }
+if ($folderNote) { Write-Log $folderNote }
+if ($RestoreAutostart) { Restore-Autostarts; Start-Sleep -Seconds 5; exit [int](@($script:Results | Where-Object Status -eq 'Failed').Count -gt 0) }
 
 $online = Test-Internet
 if ($online) { Write-Log 'Internet connection OK' 'Ok' } else { Write-Log 'No internet connection - online steps will fail. Connect and run again for drivers and apps.' 'Error' }
@@ -89,7 +129,7 @@ if ($online) { Write-Log 'Internet connection OK' 'Ok' } else { Write-Log 'No in
 # An older copy replaces itself with the latest GitHub release, then runs that in this window.
 # An update that was cut off leaves files of two versions, and this has to work with any mix of them to repair the copy:
 # everything the update uses keeps its name and parameters, see "For a new release" in README.md.
-if ($online -and -not $NoUpdate -and $settings.Update.Enabled) {
+if ($online -and -not $NoUpdate -and -not $preview -and $settings.Update.Enabled) {
     if (-not (Test-UpdatableInstall -AppDir $here)) {
         Write-Log 'This copy is in a git checkout or a kept older version - it does not update itself.'
     } elseif (Update-PostInstallApp -AppDir $here -Config $settings.Update) {
@@ -99,28 +139,32 @@ if ($online -and -not $NoUpdate -and $settings.Update.Enabled) {
         if ($SelectionFile) { $fwd += @('-SelectionFile', $SelectionFile) }
         if ($DesktopRoot) { $fwd += @('-DesktopRoot', $DesktopRoot) }
         if ($Theme) { $fwd += @('-Theme', $Theme) }
-        if ($SnapshotDir) { $fwd += @('-SnapshotDir', $SnapshotDir) }
         & (Join-Path $PSHOME 'powershell.exe') @fwd
         exit $LASTEXITCODE
     }
 }
+if ($SelectionFile -and -not $saved) { Write-Log "This copy isn't complete, so the saved choices can't be read. Nothing was done: open FoxOS Post-Install once by hand." 'Error'; exit 2 }
 
 Write-Log 'Detecting hardware...' 'Step'
 $hw = Get-HardwareInfo
 Write-HardwareSummary -Hw $hw
 
 $catalog = Get-DriverCatalog -Hw $hw -Offline:(-not $online)
-# NVIDIA drivers: those on the FoxOS Google Drive that support this card, and NVIDIA's own newest one for it.
-$nvDrivers = @(); $nvUnfit = 0; $nvListFailed = $false; $nvOfficial = $null
+# NVIDIA drivers: those on the FoxOS Google Drive that support this card (and are known, see Get-KnownNvidiaDrivers), and NVIDIA's own
+# newest one for it.
+$nvDrivers = @(); $nvUnfit = 0; $nvUnknown = @(); $nvListFailed = $false; $nvOfficial = $null
 if ($hw.HasNvidia -and $online) {
-    $nvCard = [string]@($hw.Gpus | Where-Object Vendor -eq 'NVIDIA' | Sort-Object { [regex]::Match([string]$_.PnpId, 'DEV_[0-9A-F]{4}').Value } -Descending)[0].PnpId   # two cards: the newer one
+    $nvCard = Get-NvidiaCardId -Hw $hw
     $nvOfficial = Get-NvidiaCardDriver -PnpId $nvCard -Build ([int](($hw.OsBuild -split '\.')[0]))
     if ($nvOfficial) { Write-Log "NVIDIA's newest driver for this card: $($nvOfficial.Version) ($($nvOfficial.Name))" }
     if ($settings.Nvidia.DriveFolderId) {
         try {
-            $all = @(Get-NvidiaDriveDrivers -FolderId $settings.Nvidia.DriveFolderId)
-            $nvDrivers = @($all | Where-Object { Test-NvidiaVersionFits -Version $_.Version -PnpId $nvCard -CardDriver $nvOfficial })
-            $nvUnfit = $all.Count - $nvDrivers.Count
+            $all = @(Get-NvidiaDriveDrivers -FolderId $settings.Nvidia.DriveFolderId -Known (Get-KnownNvidiaDrivers -Url $settings.Nvidia.KnownDriversUrl))
+            $fit = @($all | Where-Object { Test-NvidiaVersionFits -Version $_.Version -PnpId $nvCard -CardDriver $nvOfficial })
+            $nvUnfit = $all.Count - $fit.Count
+            $nvDrivers = @($fit | Where-Object Sha256)
+            $nvUnknown = @($fit | Where-Object { -not $_.Sha256 })
+            if ($nvUnknown) { Write-Log "Not offered, because their SHA-256 isn't on the list of FoxOS drivers yet: $(@($nvUnknown | ForEach-Object Name) -join ', ')" }
             Write-Log ('FoxOS NVIDIA drivers on Google Drive: ' + $(if ($nvDrivers.Count) { (@($nvDrivers | ForEach-Object { $_.Label -replace '\s+\(.*$' }) -join ', ') } else { 'none for this card' }) + $(if ($nvUnfit) { " ($nvUnfit left out: they don't support this card)" }))
         } catch { $nvListFailed = $true; Write-Log "Couldn't list the FoxOS NVIDIA driver folder on Google Drive: $($_.Exception.Message)" 'Warn' }
     }
@@ -135,8 +179,9 @@ if ($online) {
 
 Initialize-Gui -Theme $(if ($Theme) { $Theme } else { $settings.Theme })
 if ($SelectionFile) {
-    $sel = Read-JsonFile $SelectionFile
+    $sel = $saved
     Write-Log "Using saved choices from $SelectionFile"
+    foreach ($u in @(Get-UnmatchedChoices -Choices $sel -Apps $apps -Browsers $settings.Browsers -Catalog $catalog -Hw $hw -Online $online -Installed (Get-InstalledPackages))) { Add-Result -Task $u.Task -Status $u.Status -Detail $u.Detail }
 } else {
     $installedApps = @(Get-InstalledApps -Apps $apps)
     if ($installedApps) { Write-Log ('Already installed (left unticked): ' + ($installedApps -join ', ')) }
@@ -146,10 +191,15 @@ if ($SelectionFile) {
         else { Write-Log 'OpenRGB and PawnIO are already installed - step 9 left unticked' }
     }
     Write-Log 'Waiting for your choices in the setup window...' 'Step'
-    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -NvidiaUnfit $nvUnfit -NvidiaListFailed:$nvListFailed -NvidiaOfficial $nvOfficial -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
+    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -NvidiaUnfit $nvUnfit -NvidiaUnknown $nvUnknown -NvidiaListFailed:$nvListFailed -NvidiaOfficial $nvOfficial -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
+    if ($preview) {
+        Show-SampleFinishWindow -Settings $settings -LogFile $script:LogFile -SnapshotDir $SnapshotDir
+        Write-Log "The pictures are in $SnapshotDir" 'Ok'
+        exit 0
+    }
     if (-not $sel) { Write-Log 'Cancelled - nothing was changed.' 'Warn'; Start-Sleep -Seconds 2; exit }
 }
-try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot 'Logs\last-selection.json') -Encoding UTF8 } catch {}
+try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot "Logs\$(if ($script:IsDryRun) { 'last-dry-run' } else { 'last-selection' }).json") -Encoding UTF8 } catch {}
 
 # One part of the run. -Tab: the tab of the setup window that its boxes are on, for the advice when something fails.
 function Invoke-Section {
@@ -199,7 +249,7 @@ $listed = @($catalog.Items | ForEach-Object { $_.Targets } | ForEach-Object { $_
 $unchecked = @($catalog.Status.Unchecked | Where-Object { $_.State -eq 'Missing' -and $listed -notcontains $_.PnpId } | ForEach-Object PnpId)
 foreach ($id in $unchecked) { $script:DeviceNotes[$id] = "couldn't be looked up (the Update Catalog didn't answer)" }
 if (-not $online) { foreach ($d in @($hw.Devices | Where-Object State -eq 'Missing')) { $script:DeviceNotes[$d.PnpId] = "couldn't be looked up (no internet connection)" } }
-$rescan = $online -and $sel.RescanDevices -ne $false -and ($selectedDrivers.Count -or $unchecked)
+$rescan = $online -and $sel.RescanDevices -and ($selectedDrivers.Count -or $unchecked)
 if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingDevices.Count) {
     Invoke-Section 'Drivers' -Tab 'Drivers' {
         foreach ($d in $selectedDrivers) { Install-DriverItem -Item $d -Silent:([bool]$sel.DriversSilent) }
@@ -218,7 +268,7 @@ if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingD
 }
 
 if ($hw.HasNvidia -and ($sel.Nvidia.DriverMethod -ne 'Skip' -or $sel.Nvidia.ControlPanel -or $sel.Nvidia.Profile -or $sel.Nvidia.App)) {
-    Invoke-Section 'NVIDIA (guide steps 4 and 4.1)' -Tab 'GPU' { Invoke-NvidiaSetup -Options $sel.Nvidia -Settings $settings -Hw $hw }
+    Invoke-Section 'NVIDIA (guide steps 4 and 4.1)' -Tab 'GPU' { Invoke-NvidiaSetup -Options $sel.Nvidia -Settings $settings -Hw $hw -Official $nvOfficial }
 }
 # What the drivers have added (Realtek's sound service, say) stays on.
 if ($sel.NoAutostart) { $autostartBefore += @(Get-AutostartEntries | ForEach-Object Id | Where-Object { $autostartBrowsers -notcontains $_ }) }
@@ -250,7 +300,7 @@ if (($sel.BrowserTweaks -and $selectedBrowsers.Count) -or $sel.DiscordDebloat -o
 }
 
 if ($sel.NoAutostart -and ($selectedApps.Count -or $selectedBrowsers.Count)) {
-    Invoke-Section 'Autostart' -Tab 'System & Tweaks' { Disable-NewAutostarts -Before $autostartBefore -Keep $settings.AutostartKeep }
+    Invoke-Section 'Autostart' -Tab 'System & Tweaks' { Disable-NewAutostarts -Before $autostartBefore -Keep $settings.AutostartKeep -Apps (@($selectedApps) + @($selectedBrowsers)) }
 }
 
 if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
@@ -263,6 +313,9 @@ if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
 # ---------------------------------------------------------------- summary
 
 Update-LateApps
+# Restarting would break off what is still being installed, so then it is left to the customer.
+$openInstallers = @(Get-OpenInstallers | Select-Object -Unique)
+if ($sel.Reboot -and $openInstallers.Count) { Add-ManualStep -Title 'Restart the PC when everything is closed' -Note "it isn't restarted automatically, because this may still be installing: $($openInstallers -join ', ')" }
 $elapsed = $clock.Elapsed
 Write-Log ('Done in {0:00}:{1:00}' -f [math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds) 'Title'
 foreach ($r in $script:Results) {
@@ -310,17 +363,22 @@ $report = Get-SupportReport -Hw $hw -Results $script:Results -Version $appVersio
 $stepsFile = Save-StepsPage -OnlyUpdate:($checklist.Count -eq 0) -Html (ConvertTo-StepsPage -Steps $checklist -Results $script:Results -Report $report -Version $appVersion -HelpUrl $settings.SupportUrl -LogFile $script:LogFile)
 if ($stepsFile) { Write-Log "Everything that is left is saved on the Desktop: $stepsFile" 'Ok' }
 
-$action = 'Close'
-if ($SnapshotDir -or -not $SelectionFile) {
-    $action = Show-FinishWindow -Results $script:Results -ManualSteps $checklist -RebootNeeded $script:RebootNeeded -Title $settings.Title -LogFile $script:LogFile -Credits $settings.Credits -Report $report -StepsFile $stepsFile -SnapshotDir $SnapshotDir
+# The restart that was asked for comes instead of the finish window: with a minute to stop it, and never by force (/t 0: Windows asks
+# before it closes a program with unsaved work; with a waiting time shutdown.exe closes everything).
+$failed = @($script:Results | Where-Object Status -eq 'Failed').Count
+$restart = $false
+if ($sel.Reboot -and -not $openInstallers.Count) {
+    if ($script:IsDryRun) { Write-Log 'would restart the PC after a minute' 'Dry' }
+    else { $restart = Show-WaitWindow -Title 'Restart' -Ok 'Restart now' -Skip 'Not now' -Minutes 1 -OkWhenOver -Countdown 'The PC restarts in' -Text (
+            "Everything is done$(if ($failed) { ", $failed item(s) didn't work" }).$(if ($checklist.Count) { "`r`n`r`nWhat is left for you is on your Desktop after the restart: $script:StepsFileName" })") }
 }
-
-if ($sel.Reboot -or $action -eq 'Restart') {
+if (-not $restart -and -not $SelectionFile) {
+    $restart = (Show-FinishWindow -Results $script:Results -ManualSteps $checklist -RebootNeeded $script:RebootNeeded -Title $settings.Title -LogFile $script:LogFile -Credits $settings.Credits -Report $report -StepsFile $stepsFile) -eq 'Restart'
+}
+if ($restart) {
     if ($script:IsDryRun) { Write-Log 'would restart the PC now' 'Dry' }
-    else {
-        Write-Log 'Restarting in 15 seconds (run "shutdown /a" to cancel)...' 'Warn'
-        & shutdown.exe /r /t 15 /c "Post-install finished - restarting"
-    }
+    else { Write-Log 'Restarting the PC...' 'Warn'; & shutdown.exe /r /t 0 }
 } elseif ($script:RebootNeeded) {
     Write-Log 'Restart the PC to finish the driver installs.' 'Warn'
 }
+exit [int]($SelectionFile -and $failed)

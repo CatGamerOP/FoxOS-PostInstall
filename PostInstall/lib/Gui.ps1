@@ -159,9 +159,10 @@ function Set-AccentButton {
     $Button.FlatAppearance.MouseOverBackColor = $script:AccentHot
 }
 
-# Saves what the window looks like on screen (testing aid for -SnapshotDir).
+# Saves what the window looks like on screen (for -SnapshotDir).
 function Save-UiSnapshot {
     param([Parameter(Mandatory)][Windows.Forms.Form]$Form, [Parameter(Mandatory)][string]$Path)
+    [void][IO.Directory]::CreateDirectory((Split-Path $Path -Parent))
     $Form.Refresh()
     [Windows.Forms.Application]::DoEvents()
     Start-Sleep -Milliseconds 400
@@ -354,11 +355,12 @@ function New-ScrollPage {
 # ---------------------------------------------------------------- waiting for the customer
 
 # A small window on top of everything for something only the customer can do. A question in the console would go unnoticed
-# behind other windows, so it's asked here, and the run goes on by itself after -Minutes. Returns $true for the first button.
+# behind other windows, so it's asked here, and the run goes on by itself after -Minutes. Returns $true for the first button;
+# -OkWhenOver: also when nobody has answered in time.
 function Show-WaitWindow {
-    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Text, [string]$Ok = 'Done', [string]$Skip = 'Skip', [double]$Minutes = 15)
-    Write-Log "Waiting for you ($Title): see the small window on top - goes on by itself after $Minutes minutes." 'Warn'
-    $state = @{ Ok = $false; Until = (Get-Date).AddMinutes($Minutes) }
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Text, [string]$Ok = 'Done', [string]$Skip = 'Skip', [double]$Minutes = 15, [switch]$OkWhenOver, [string]$Countdown = 'Goes on by itself in')
+    Write-Log "Waiting for you ($Title): see the small window on top - it goes on by itself after $Minutes minute$(if ($Minutes -ne 1) { 's' })." 'Warn'
+    $state = @{ Ok = $false; Clock = [Diagnostics.Stopwatch]::StartNew() }
     $w = New-Object Windows.Forms.Form
     $w.Text = "FoxOS Post-Install - $Title"
     $w.Font = $script:FontUi
@@ -389,8 +391,8 @@ function Show-WaitWindow {
     $timer = New-Object Windows.Forms.Timer
     $timer.Interval = 500
     $tick = {
-        $rest = $state.Until - (Get-Date)
-        if ($rest.TotalSeconds -le 0) { $timer.Stop(); $w.Close() } else { $left.Text = 'Goes on by itself in {0}:{1:00}' -f [int][math]::Floor($rest.TotalMinutes), $rest.Seconds }
+        $rest = [TimeSpan]::FromMinutes($Minutes) - $state.Clock.Elapsed
+        if ($rest.TotalSeconds -le 0) { $timer.Stop(); if ($OkWhenOver) { $state.Ok = $true }; $w.Close() } else { $left.Text = '{0} {1}:{2:00}' -f $Countdown, [int][math]::Floor($rest.TotalMinutes), $rest.Seconds }
     }
     $timer.Add_Tick($tick)
     $w.Add_Shown({ & $tick; $timer.Start(); $w.Activate() })
@@ -428,11 +430,12 @@ function Show-PostInstallGui {
         [bool]$Online = $true,
         $NvidiaDrivers = @(),   # Get-NvidiaDriveDrivers: the FoxOS drivers on Google Drive that support this card
         [int]$NvidiaUnfit = 0,  # how many there are that don't
+        $NvidiaUnknown = @(),   # those that do, but whose SHA-256 isn't known: the app doesn't start them
         [switch]$NvidiaListFailed,  # the folder couldn't be read, so nobody knows what is in it
         $NvidiaOfficial = $null,  # Get-NvidiaCardDriver: NVIDIA's own newest driver for this card
         [string[]]$InstalledApps = @(),   # Get-InstalledApps: shown as installed and left unticked
         $RgbInstalled = $null,  # Get-RgbToolsInstalled: step 9 is left unticked when OpenRGB and PawnIO both are (and OpenRGB's service is off)
-        [string]$SnapshotDir    # testing aid: save a PNG of every tab and close instead of waiting for the user
+        [string]$SnapshotDir    # save a picture of every tab and close without a choice, instead of waiting for the user
     )
     $wide = 940   # usable content width in unscaled pixels
     $state = @{ Result = $null; Page = 0 }
@@ -615,11 +618,12 @@ function Show-PostInstallGui {
         $nv.DriveList.Font = $script:FontUi
         $nv.DriveList.Margin = New-Object Windows.Forms.Padding((S 24), 0, (S 3), (S 6))
         if ($nvList.Count) { foreach ($d in $nvList) { [void]$nv.DriveList.Items.Add($d.Label) } }
+        elseif (@($NvidiaUnknown).Count) { [void]$nv.DriveList.Items.Add('Too new for this version to check - the folder opens in your browser') }
         elseif ($NvidiaUnfit) { [void]$nv.DriveList.Items.Add('None of the FoxOS drivers supports this card') }
         else { [void]$nv.DriveList.Items.Add("Couldn't list the folder - it opens in your browser instead") }
         $nv.DriveList.SelectedIndex = 0
         Set-UiCombo $nv.DriveList
-        $choice = Get-NvidiaChoice -Drivers $nvList -Unfit $NvidiaUnfit -ListFailed:$NvidiaListFailed -Official $NvidiaOfficial -Installed $nvInstalled -DriverOk ([bool]$Hw.NvidiaDriverOk)
+        $choice = Get-NvidiaChoice -Drivers $nvList -Unfit $(if (@($NvidiaUnknown).Count) { 0 } else { $NvidiaUnfit }) -ListFailed:($NvidiaListFailed -or @($NvidiaUnknown).Count) -Official $NvidiaOfficial -Installed $nvInstalled -DriverOk ([bool]$Hw.NvidiaDriverOk)
         $nv.Drive.Enabled = $choice.Drive
         $nv.Official = if ($choice.Official) { New-RadioButton -Text "NVIDIA's own driver $($NvidiaOfficial.Version), the newest one for this card - downloads it and opens its installer" } else { $null }
         $nv.NVCleanstall = New-RadioButton -Text 'NVCleanstall (from the Desktop, or installed with winget) - builds the newest driver without the NVIDIA App'
@@ -629,7 +633,8 @@ function Show-PostInstallGui {
         $nv[$choice.Pick].Checked = $true
         $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0
         $nv.Drive.Add_CheckedChanged({ $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0 })
-        $nvNote = $choice.Note + ' In the installer, leave "NVIDIA App" unticked unless you clip with it: the driver alone gives better latency.'
+        $byHand = @($NvidiaUnknown | ForEach-Object { $_.Label -replace '\s+\(.*$' }) -join ', '
+        $nvNote = $choice.Note + $(if ($nvList.Count -and $byHand) { " Also in the FoxOS folder on Google Drive, to install by hand: $byHand." }) + ' In the installer, leave "NVIDIA App" unticked unless you clip with it: the driver alone gives better latency.'
         $in.Controls.Add((New-Label -Text $nvNote -Color (Get-UiColor 'Dim') -MaxWidth (S ($wide - 50))))
         $gpuFlow.Controls.Add($grp)
 
@@ -837,7 +842,7 @@ function Show-PostInstallGui {
                 & $selectPage $i
                 Save-UiSnapshot -Form $form -Path (Join-Path $SnapshotDir ('tab{0}.png' -f $i))
             }
-            $start.PerformClick()
+            $cancel.PerformClick()
         }
     })
 
@@ -943,7 +948,7 @@ function Show-FinishWindow {
         $Credits,              # "Credits" from config\settings.json
         [string]$Report,       # Get-SupportReport: what "Copy report" copies
         [string]$StepsFile,    # Save-StepsPage: the same list as a page on the Desktop
-        [string]$SnapshotDir   # testing aid: save a PNG and close
+        [string]$SnapshotDir   # save a picture and close, instead of waiting for the user
     )
     $failed = @($Results | Where-Object Status -eq 'Failed').Count
 
@@ -1072,4 +1077,18 @@ function Show-FinishWindow {
     [void]$form.ShowDialog()
     $form.Dispose()
     return $state.Action
+}
+
+# The finish window with made-up results: one of each kind (for -SnapshotDir).
+function Show-SampleFinishWindow {
+    param([Parameter(Mandatory)]$Settings, [string]$LogFile, [Parameter(Mandatory)][string]$SnapshotDir)
+    $results = foreach ($r in @('Time zone', 'OK', 'W. Europe Standard Time'), @('Driver: Realtek Audio 6.0.9889.1', 'OK', 'Realtek High Definition Audio: 6.0.9700.1 -> 6.0.9889.1'), @('Steam', 'OK', ''),
+        @('7-Zip', 'Skipped', 'already installed'), @('Razer Synapse 4', 'Manual', 'its installer is open now and needs your clicks'), @('Battle.net', 'Failed', 'its download server refused (winget 0x80190193)')) {
+        [pscustomobject]@{ Task = $r[0]; Status = $r[1]; Detail = $r[2]; Url = ''; Tab = 'Apps' }
+    }
+    $steps = foreach ($s in @("Battle.net didn't work", 'its download server refused (winget 0x80190193)', 'https://download.battle.net/en-us/desktop', 'What went wrong: this is only a sample.'),
+        @('Finish installing Razer Synapse 4', 'click through its installer; if you closed it, get it here', 'https://www.razer.com/synapse-4', ''), @('Steam: log in', '', '', '')) {
+        [pscustomobject]@{ Title = $s[0]; Note = $s[1]; Url = $s[2]; Details = $s[3] }
+    }
+    [void](Show-FinishWindow -Results @($results) -ManualSteps @($steps) -RebootNeeded $true -Title $Settings.Title -LogFile $LogFile -Credits $Settings.Credits -Report 'a sample' -StepsFile "C:\Users\you\Desktop\$script:StepsFileName" -SnapshotDir $SnapshotDir)
 }

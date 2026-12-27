@@ -16,11 +16,11 @@
   { "Category": "Game Launchers", "Name": "EA app", "Id": "ElectronicArts.EADesktop", "Url": "https://www.ea.com/ea-app" },
   { "Category": "Game Launchers", "Name": "Ubisoft Connect", "Id": "Ubisoft.Connect", "Url": "https://ubisoftconnect.com/" },
   { "Category": "Game Launchers", "Name": "GOG Galaxy", "Id": "GOG.Galaxy", "Url": "https://www.gog.com/galaxy" },
-  { "Category": "Game Launchers", "Name": "VALORANT (Riot Client)", "Id": "RiotGames.Valorant.EU", "Url": "https://playvalorant.com/", "Note": "Region can be changed in the Riot Client" },
-  { "Category": "Game Launchers", "Name": "League of Legends (Riot Client)", "Id": "RiotGames.LeagueOfLegends.EUW", "Url": "https://www.leagueoflegends.com/", "Note": "Region can be changed in the Riot Client" },
+  { "Category": "Game Launchers", "Name": "VALORANT (Riot Client)", "Id": "RiotGames.Valorant.EU", "Autostart": "\\\\Riot Games\\\\Riot Client\\\\", "Url": "https://playvalorant.com/", "Note": "Region can be changed in the Riot Client" },
+  { "Category": "Game Launchers", "Name": "League of Legends (Riot Client)", "Id": "RiotGames.LeagueOfLegends.EUW", "Autostart": "\\\\Riot Games\\\\Riot Client\\\\", "Url": "https://www.leagueoflegends.com/", "Note": "Region can be changed in the Riot Client" },
   { "Category": "Game Launchers", "Name": "Minecraft Launcher", "Id": "Mojang.MinecraftLauncher", "Url": "https://www.minecraft.net/en-us/download", "Appx": "^Microsoft\\.4297127D64EC6$" },
   { "Category": "Game Launchers", "Name": "Prism Launcher (Minecraft)", "Id": "PrismLauncher.PrismLauncher", "Url": "https://prismlauncher.org/download/" },
-  { "Category": "Game Launchers", "Name": "CurseForge", "Id": "Overwolf.CurseForge", "Url": "https://www.curseforge.com/download/app" },
+  { "Category": "Game Launchers", "Name": "CurseForge", "Id": "Overwolf.CurseForge", "Autostart": "\\\\Overwolf\\\\", "Url": "https://www.curseforge.com/download/app" },
 
   { "Category": "Peripherals & RGB", "Name": "SteelSeries GG", "Id": "SteelSeries.GG", "Url": "https://steelseries.com/gg" },
   { "Category": "Peripherals & RGB", "Name": "Razer Synapse 4", "Id": "RazerInc.RazerInstaller.Synapse4", "Clicks": true, "Match": "^Razer Synapse", "Note": "Its installer needs your clicks (you accept Razer's license there), so it comes last.", "Url": "https://www.razer.com/synapse-4" },
@@ -44,7 +44,7 @@
   { "Category": "Networking", "Name": "qBittorrent", "Id": "qBittorrent.qBittorrent", "Url": "https://www.qbittorrent.org/download" },
 
   { "Category": "Remote Desktop", "Name": "AnyDesk", "Id": "AnyDesk.AnyDesk", "Url": "https://anydesk.com/en/downloads/windows", "Note": "Remote desktop: control this PC from another one, or help someone else. Runs a service in the background. Only let people you know connect." },
-  { "Category": "Remote Desktop", "Name": "RustDesk (open source)", "GitHub": "rustdesk/rustdesk", "Asset": "^rustdesk-[\\d.]+-x86_64\\.msi$", "Url": "https://github.com/rustdesk/rustdesk/releases/latest", "Note": "Free, open-source AnyDesk alternative. Not in winget, so the latest .msi comes from RustDesk's GitHub releases. Runs a service in the background. Only let people you know connect." },
+  { "Category": "Remote Desktop", "Name": "RustDesk (open source)", "GitHub": "rustdesk/rustdesk", "Asset": "^rustdesk-[\\d.]+-x86_64\\.msi$", "Signer": "^Purslane", "Url": "https://github.com/rustdesk/rustdesk/releases/latest", "Note": "Free, open-source AnyDesk alternative. Not in winget, so the latest .msi comes from RustDesk's GitHub releases. Runs a service in the background. Only let people you know connect." },
   { "Category": "Remote Desktop", "Name": "Parsec (low latency, for games)", "Id": "Parsec.Parsec", "Url": "https://parsec.app/downloads", "Note": "Low-latency remote desktop made for games: play on this PC from another device, or with friends." },
   { "Category": "Remote Desktop", "Name": "TeamViewer", "Id": "TeamViewer.TeamViewer", "Url": "https://www.teamviewer.com/en/download/windows/", "Note": "Remote desktop. Runs a service in the background. Only let people you know connect." },
 

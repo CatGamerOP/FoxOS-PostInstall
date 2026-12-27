@@ -12,7 +12,7 @@ if ($env:FOXOS_TEST_CULTURE) {
     [Threading.Thread]::CurrentThread.CurrentCulture = $c; [Globalization.CultureInfo]::DefaultThreadCurrentCulture = $c
 }
 if (-not $NoApp) {
-    foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report') { . (Join-Path $script:AppDir "lib\$lib.ps1") }
+    foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report', 'Choices') { . (Join-Path $script:AppDir "lib\$lib.ps1") }
     Initialize-Environment -WorkRoot (Join-Path $script:Tmp 'work')
 }
 

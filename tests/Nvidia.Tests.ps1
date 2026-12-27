@@ -24,7 +24,7 @@ $script:Answer = '(404) Not Found'; Is 'no answer' (Get-NvidiaCardDriver -PnpId 
 Is 'another maker''s card' (Get-NvidiaCardDriver -PnpId 'PCI\VEN_1002&DEV_744C&SUBSYS_0E3B1002') ''
 
 # ---------------- the result after the installer was closed
-$script:Now = ''
+$script:Now = ''; $realVersion = ${function:Get-NvidiaDriverVersion}
 function Get-NvidiaDriverVersion { return $script:Now }
 function Test-NvidiaDriver { return [bool]$script:Now }   # not whether this PC has one
 function Closed { param($Before, $After, $Wanted, [switch]$StillOpen) Clear-Results; $script:Now = $After; Add-NvidiaDriverResult -Task 'NVIDIA driver' -Before $Before -Wanted $Wanted -Url 'https://x' -Closed:(-not $StillOpen) 6>$null; return "$(Get-ResultText) [$($script:Manual.Count) step]" }
@@ -34,6 +34,9 @@ Is 'cancelled, older driver there' (Closed '596.36' '596.36' '621.35') 'Manual N
 Is 'same version installed again' (Closed '621.35' '621.35' '621.35') 'OK NVIDIA driver: driver 621.35 is installed [0 step]'
 Is 'NVCleanstall closed without doing anything' (Closed '596.36' '596.36' '') 'Skipped NVIDIA driver: closed - the card still uses driver 596.36 [0 step]'
 Is 'NVCleanstall installed a newer one' (Closed '596.36' '621.47' '') 'OK NVIDIA driver: driver 621.47 is installed [0 step]'
+Is 'NVCleanstall installed an older one' (Closed '596.36' '582.66' '') 'OK NVIDIA driver: driver 582.66 is installed, older than 596.36 before [0 step]'
+Is 'another version than the one that was picked, older than before' (Closed '580.00' '570.00' '591.00') 'Manual NVIDIA driver: the card uses 570.00 now, not the 591.00 that was picked (before: 580.00) [1 step]'
+Is 'another version on a card that had none' (Closed '' '582.66' '621.35') 'Manual NVIDIA driver: the card uses 582.66 now, not the 621.35 that was picked [1 step]'
 Is 'installer still open' (Closed '' '' '621.35' -StillOpen) 'Manual NVIDIA driver: its installer is still open - finish it [0 step]'
 
 # ---------------- what the GPU tab offers and preselects
@@ -54,9 +57,43 @@ Ok '... and no claim about newer ones' ($script:Note -eq 'Installed now: 610.10.
 Is 'GTX 10, the folder could not be read' (Choice @() 0 $ended '' -Failed) 'Official, offered: FoxOS NVIDIA'
 Is 'nothing could be asked' (Choice @() 0 $null '' -Failed) 'Drive, offered: FoxOS'
 
-# ---------------- Google Drive refuses the download, and the customer clicks "Later"
+# ---------------- FoxOS drivers: only those whose SHA-256 is known
+$sha = 'ab' * 32
+$all = @([pscustomobject]@{ Name = 'NVIDIA 621.35 (stripped).exe'; Id = 'd1'; Sha256 = $sha }, [pscustomobject]@{ Name = 'NVIDIA 617.42 Studio.exe'; Id = ''; Sha256 = 'cd' * 32 }, [pscustomobject]@{ Name = 'broken line.exe'; Id = 'd9'; Sha256 = 'oops' })
+$script:Answer = $all; $known = @(Get-KnownNvidiaDrivers -Url 'https://x/list.json')
+Is 'the list on GitHub, without a line that is not right' (@($known | ForEach-Object Name) -join ', ') 'NVIDIA 621.35 (stripped).exe, NVIDIA 617.42 Studio.exe'
+$script:Answer = 'no connection'; Is 'GitHub does not answer: the list of this version' (@(Get-KnownNvidiaDrivers -Url 'https://x/list.json' 6>$null | ForEach-Object Name) -join ', ') (@(Read-JsonFile "$script:AppDir\config\nvidia-drivers.json" | ForEach-Object { $_ } | ForEach-Object Name) -join ', ')
+function Get-GoogleDriveFolderFiles { param($FolderId) return @([pscustomobject]@{ Id = 'd1'; Name = 'renamed 621.35.exe'; Modified = '' }, [pscustomobject]@{ Id = 'new'; Name = 'NVIDIA 617.42 Studio.exe'; Modified = '' }, [pscustomobject]@{ Id = 'd3'; Name = 'NVIDIA 625.10.exe'; Modified = '' }) }
+Is 'in the folder: known by its ID, by its name, and an unknown one' (@(Get-NvidiaDriveDrivers -FolderId 'abc' -Known $known | ForEach-Object { "$($_.Version) $(if ($_.Sha256) { 'known' } else { 'unknown' })" }) -join ', ') '625.10 unknown, 621.35 known, 617.42 known'
+
 $hw = [pscustomobject]@{ Gpus = @([pscustomobject]@{ Vendor = 'NVIDIA'; PnpId = (& $card '2786') }) }
 $settings = [pscustomobject]@{ Nvidia = [pscustomobject]@{ DriveFolderId = 'abc'; DriverPageUrl = 'https://www.nvidia.com/' } }
+$opt = [pscustomobject]@{ DriverMethod = 'Drive'; DriveFileId = 'd1'; DriveFileName = 'NVIDIA 621.35 (stripped).exe'; OfficialVersion = ''; OfficialUrl = ''; App = $false; ControlPanel = $false; Profile = $false }
+$realKnown = ${function:Get-KnownNvidiaDrivers}
+function Get-KnownNvidiaDrivers { param($Url) return $known }
+function Save-GoogleDriveFile { param($Id, $Destination) $script:Steps += "download $Id"; [void][IO.Directory]::CreateDirectory((Split-Path $Destination)); Set-Content -LiteralPath $Destination -Value $script:Content; return $Destination }
+function Save-WebFile { param($Url, $Destination) $script:Steps += "download $Url"; return $Destination }
+function Install-NvidiaPackage { param($Path, $Task, $Wanted, $Url, $PnpId) $script:Steps += "START $Wanted on $($PnpId.Substring(0, 21))"; $script:Started = $Path }
+$script:Content = 'the real driver'; Set-Content -LiteralPath "$script:Tmp\x" -Value $script:Content; $known[0].Sha256 = (Get-FileHash -LiteralPath "$script:Tmp\x").Hash
+function Setup { param([hashtable]$Change = @{}, $Official) Clear-Results; $script:Steps = @(); $o = $opt | ConvertTo-Json | ConvertFrom-Json; foreach ($k in $Change.Keys) { $o.$k = $Change[$k] }; Invoke-NvidiaSetup -Options $o -Settings $settings -Hw $hw -Official $Official 6>$null; return "$($script:Steps -join ', ') | $(Get-ResultText) | $(@($script:Manual | ForEach-Object { "$($_.Title) -> $($_.Url)" }) -join ', ')" }
+Is 'a known driver: checked, then started for the card' (Setup) 'download d1, START 621.35 on PCI\VEN_10DE&DEV_2786 |  | '
+$script:Content = 'something else'; $r = Setup
+Ok 'the file has changed: not started, deleted, and nobody is sent to that file' ($r -like 'download d1 | Failed NVIDIA driver (NVIDIA 621.35 (stripped)): NVIDIA_621.35_(stripped).exe was not started: it isn''t the file the FoxOS list names* | Install the NVIDIA driver from nvidia.com -> https://www.nvidia.com/' -and -not (Test-Path -LiteralPath "$script:WorkRoot\Downloads\NVIDIA\NVIDIA_621.35_(stripped).exe"))
+$script:Content = 'the real driver'
+Is 'saved choices with a file nobody knows: not even downloaded' (Setup @{ DriveFileId = 'evil'; DriveFileName = 'NVIDIA 999.99.exe' }) " | Failed NVIDIA driver (NVIDIA 999.99): it was not downloaded: it isn't one of the FoxOS drivers this app knows | Install the NVIDIA driver -> "
+$script:Content = 'evil'; Ok 'saved choices with a known name and another file: not started' ((Setup @{ DriveFileId = 'evil' }) -like 'download evil | Failed *was not started*'); $script:Content = 'the real driver'
+Is 'nothing picked: the newest known one, although there is a newer unknown one' (Setup @{ DriveFileId = ''; DriveFileName = '' }) 'download d1, START 621.35 on PCI\VEN_10DE&DEV_2786 |  | '
+
+# ---------------- NVIDIA's own driver from saved choices
+function Assert-FileSignedBy { param($Path, $Signer) $script:Steps += "signer $Signer" }
+$old = @{ DriverMethod = 'Official'; OfficialVersion = '580.01'; OfficialUrl = 'https://us.download.nvidia.com/old.exe' }
+Is 'NVIDIA has a newer one by now: that one' (Setup $old $ended) 'download https://us.download.nvidia.com/x.exe, signer ^NVIDIA Corporation, START 582.78 on PCI\VEN_10DE&DEV_2786 |  | '
+Is 'NVIDIA does not answer: the saved one, from NVIDIA and signed by it' (Setup $old) 'download https://us.download.nvidia.com/old.exe, signer ^NVIDIA Corporation, START 580.01 on PCI\VEN_10DE&DEV_2786 |  | '
+$old.OfficialUrl = 'https://nvidia.com.evil.test/x.exe'; Is 'an address that is not NVIDIA''s' (Setup $old) " | Failed NVIDIA driver 580.01 (from nvidia.com): the address isn't one of NVIDIA's: https://nvidia.com.evil.test/x.exe | Install the NVIDIA driver 580.01 -> https://www.nvidia.com/"
+Set-Item function:Get-KnownNvidiaDrivers $realKnown; Remove-Item function:Install-NvidiaPackage
+
+# ---------------- Google Drive refuses the download, and the customer clicks "Later"
+function Get-KnownNvidiaDrivers { param($Url) return @([pscustomobject]@{ Name = '621.35 Game Ready.exe'; Id = 'x'; Sha256 = $sha }) }
 $opt = [pscustomobject]@{ DriverMethod = 'Drive'; DriveFileId = 'x'; DriveFileName = '621.35 Game Ready.exe'; App = $false; ControlPanel = $false; Profile = $false }
 function Save-GoogleDriveFile { throw 'its download limit is used up' }
 function Open-Url { param($Url) $script:Opened = $Url }
@@ -75,6 +112,15 @@ Is '"later" is not followed by the next question' "$(Refused '' '' $false) $($sc
 $script:Online = $false
 Is 'no internet: no window, no folder' "$(Refused '' '' $false) $($script:Asked.Count) window $($script:Opened)" 'Skipped NVIDIA Control Panel / profile: no NVIDIA driver installed - open FoxOS Post-Install again once there is one [Install the NVIDIA driver] 0 window '
 Is '... and says so' "$($script:Results[0].Status): $($script:Results[0].Detail)" 'Manual: there is no internet connection'
+
+# ---------------- two cards: the driver of the one that is meant
+Set-Item function:Get-NvidiaDriverVersion $realVersion
+function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) return @('PCI\VEN_8086&DEV_A780\3', (& $card '1B80'), (& $card '2786')) | ForEach-Object { [pscustomobject]@{ PNPDeviceID = $_ } } }
+function Get-DeviceDriver { param($PnpId) $v = switch -Regex ($PnpId) { 'DEV_1B80' { '32.0.15.8278' } 'DEV_2786' { '32.0.16.2135' } default { return $null } }; return [pscustomobject]@{ DriverProviderName = 'NVIDIA'; DriverVersion = $v } }
+Is 'the newer card, the older card, any card' "$(Get-NvidiaDriverVersion -PnpId (& $card '2786')) $(Get-NvidiaDriverVersion -PnpId (& $card '1B80')) $(Get-NvidiaDriverVersion)" '621.35 582.78 582.78'
+Is 'a card that is not there' (Get-NvidiaDriverVersion -PnpId (& $card '9999')) ''
+Is 'the driver is meant for the newer card' (Get-NvidiaCardId -Hw ([pscustomobject]@{ Gpus = @([pscustomobject]@{ Vendor = 'NVIDIA'; PnpId = (& $card '1B80') }, [pscustomobject]@{ Vendor = 'NVIDIA'; PnpId = (& $card '2786') }) })) (& $card '2786')
+Remove-Item function:Get-CimInstance
 
 # ---------------- version numbers
 foreach ($c in @('32.0.15.8278', '582.78'), @('32.0.16.2135', '621.35'), @('31.0.15.5222', '552.22'), @('1.2', '')) { Is "Windows' $($c[0])" (ConvertTo-NvidiaVersion $c[0]) $c[1] }

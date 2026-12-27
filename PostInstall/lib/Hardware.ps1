@@ -106,9 +106,10 @@ function Get-DeviceSearchIds {
     }
 }
 
-# Maps a device (by hardware/compatible IDs and name) to the driver category that would fix it.
+# Maps a device to the driver category that would fix it: by its hardware/compatible IDs and by what Windows takes it for (-Class,
+# empty while it has no driver). Its name only counts where these leave it open: a "Wireless Mouse" is no Wi-Fi adapter.
 function Get-DeviceDriverCategory {
-    param([string]$Name, [string[]]$Ids)
+    param([string]$Name, [string[]]$Ids, [string]$Class)
     $s = (($Ids + $Name) -join ' ').ToUpperInvariant()
     if ($s -match '(^|\s)SWC\\')                                                   { return 'Software' }
     if ($s -match '(^|\s)MONITOR\\')                                               { return 'Monitor' }
@@ -117,11 +118,17 @@ function Get-DeviceDriverCategory {
     if ($s -match 'ACPI\\(INT34|INT33C|INTC10[0-9A-F]{2})')                        { return 'SerialIO' }
     if ($s -match 'PCI\\VEN_8086' -and $s -match 'CC_0780|MANAGEMENT ENGINE|HECI')  { return 'ME' }
     if ($s -match 'PCI\\VEN_8086' -and $s -match 'CC_0C80|CC_0700|SERIAL')          { return 'SerialIO' }
+    # Mice, keyboards, controllers and the like, whatever they are called.
+    if ($Class -in 'Mouse', 'Keyboard', 'HIDClass', 'XnaComposite', 'XboxComposite', 'Battery', 'Camera', 'Image', 'Printer', 'WPD' -or $s -match '(^|\s)HID(\\|_DEVICE)') {
+        return $(if ($s -match 'ACPI\\(AMDI|INT)') { 'Chipset' } else { 'Other' })
+    }
     if ($s -match 'CC_0200|ETHERNET')                                              { return 'LAN' }
     if ($s -match 'CC_0280')                                                       { return 'WLAN' }
     # Before the Wi-Fi name check: Intel's adapter is called "Intel(R) Wireless Bluetooth(R)".
     if ($s -match 'BLUETOOTH|USB\\VID_8087|BTH|CLASS_E0&SUBCLASS_01&PROT_01')      { return 'Bluetooth' }
-    if ($s -match 'WI-?FI|WIRELESS|WLAN')                                          { return 'WLAN' }
+    if ($Class -eq 'Net' -and $s -match 'WI-?FI|WIRELESS|WLAN|802\.11')            { return 'WLAN' }
+    if (-not $Class -and $Name -match 'WI-?FI|WLAN|802\.11|WIRELESS[ -]*(LAN|NETWORK|NIC|ADAPTER|N|AC|AX|BE)\b' -and
+        $Name -notmatch 'MOUSE|KEYBOARD|HEADSET|HEADPHONE|EARBUD|SPEAKER|CONTROLLER|GAMEPAD|RECEIVER|CHARG|DISPLAY|PRINTER|CAMERA') { return 'WLAN' }
     if ($s -match 'CC_0403|HDAUDIO\\|AUDIO')                                       { return 'Audio' }
     if ($s -match 'CC_0104|CC_0106|CC_0108|RAID|NVME')                             { return 'Storage' }
     if ($s -match 'CC_0C03|USB4|THUNDERBOLT')                                      { return 'USB' }
@@ -196,7 +203,7 @@ function Get-DeviceInventory {
             Name           = if ($d.Name) { $d.Name } else { 'Unknown device' }
             PnpId          = $pnpId
             Ids            = $ids
-            Category       = Get-DeviceDriverCategory -Name $d.Name -Ids ($all + $ids)
+            Category       = Get-DeviceDriverCategory -Name $d.Name -Ids ($all + $ids) -Class ([string]$d.PNPClass)
             Vendor         = Get-IdVendor -Ids ($all + $pnpId)
             ErrorCode      = $code
             State          = $state

@@ -26,6 +26,7 @@
       "Name": "Google Chrome",
       "LocalFilter": "ChromeSetup*.exe",
       "LocalArgs": "/silent /install",
+      "Signer": "^Google LLC$",
       "WingetId": "Google.Chrome",
       "Url": "https://www.google.com/chrome/",
       "DetectPaths": [
@@ -44,6 +45,7 @@
       "Name": "Brave",
       "LocalFilter": "BraveBrowserSetup*.exe",
       "LocalArgs": "/silent /install",
+      "Signer": "^Brave Software, Inc\\.$",
       "WingetId": "Brave.Brave",
       "Url": "https://brave.com/download/",
       "DetectPaths": [
@@ -58,6 +60,7 @@
       "Key": "firefox",
       "Name": "Firefox",
       "LocalFilter": "Firefox Installer*.exe",
+      "Signer": "^Mozilla Corporation$",
       "PreferWinget": true,
       "WingetId": "Mozilla.Firefox",
       "Url": "https://www.firefox.com/en-US/download/all/",
@@ -99,13 +102,17 @@
 
   "Nvidia": {
     "DriveFolderId": "1tAamiBrxpW5SwtS5GfS2c_jWUtm_VNJd",
+    "KnownDriversUrl": "https://raw.githubusercontent.com/CatGamerOP/FoxOS-PostInstall/main/PostInstall/config/nvidia-drivers.json",
     "NVCleanstallUrl": "https://www.techpowerup.com/download/techpowerup-nvcleanstall/",
     "NVCleanstallWingetId": "TechPowerUp.NVCleanstall",
+    "NVCleanstallSigner": "^TechPowerUp",
     "ControlPanelFolder": "2. Tweaking\\GPU\\NVIDIA",
     "ControlPanelFilter": "*NVIDIAControlPanel*.appx",
+    "ControlPanelPublisher": "CN=D6816951-877F-493B-B4EE-41AB9419C326",
     "ControlPanelStoreId": "9NF8H0H7WMLT",
     "ControlPanelStoreUrl": "https://apps.microsoft.com/detail/9NF8H0H7WMLT",
     "ProfileInspector": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\nvidiaProfileInspector.exe",
+    "ProfileInspectorFiles": [ "nvidiaProfileInspector.exe.config", "Reference.xml" ],
     "ProfileFile": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\FoxOS Main.nip",
     "DriverPageUrl": "https://www.nvidia.com/en-us/drivers/",
     "NvidiaAppStoreId": "XP8CLZL93F5Z4P",

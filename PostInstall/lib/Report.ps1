@@ -17,6 +17,7 @@ function Get-ResultSteps {
         $do = @(
             if ($r.Task -eq 'winget') { 'Open the Microsoft Store, search for "App Installer" and install or update it. Then open FoxOS Post-Install again and press Start.' }
             elseif ($r.Detail -like "*.inf files don't list*") { "Trying again won't help: this driver isn't made for your device after all." }
+            elseif ($r.Detail -like '* was not started: *') { "It is only started when it's certain who made it, and this file didn't pass. Trying again only helps when the download was damaged." }
             else { "Open FoxOS Post-Install again$(if ($r.Tab) { ", $box once more on the $($r.Tab) tab" }), untick what you don't want to run again and press Start." }
             if ($url) { "$(if ($r.Detail -like "*.inf files don't list*") { 'Look for one here' } else { "If it doesn't work again, get it by hand" }): $url" }
             "If you're stuck, click 'Copy report' and send it in the FoxOS Discord: $HelpUrl")

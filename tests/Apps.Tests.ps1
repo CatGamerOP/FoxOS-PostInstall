@@ -1,5 +1,5 @@
-# Installing apps: honest results, time limit, order, plain error texts, scripts that must not wait. winget is a small script here,
-# nothing is installed.
+# Installing apps and browsers: honest results, time limit, order, plain error texts, and only files whose maker is certain. winget is a
+# small script here, nothing is installed. (The scripts from the Desktop folders are in Scripts.Tests.ps1.)
 . "$PSScriptRoot\lib\TestHelpers.ps1" -Name 'apps'
 
 # ---------------- a winget that does what the app id says: exit0, exit<code>, sleep<seconds>
@@ -57,58 +57,9 @@ Is 'apps that need clicks come last' (@($script:Results | ForEach-Object Task) -
 Is 'the script for an app runs right after it, and not after a failure' "$script:Then $script:ThenAfter" '1 1'
 Is 'login step only for what is there' (@($script:Manual | ForEach-Object Title) -join ' | ') 'Discord: log in | Finish installing Razer'
 
-# ---------------- scripts from the Desktop folders that ask something or wait for a key
-$bat = Join-Path $script:Tmp 'ask me (twice).bat'
-Set-Content -LiteralPath $bat -Encoding ASCII -Value "@echo off`r`nCHOICE /C YN >nul 2>&1`r`nIF %ERRORLEVEL% EQU 1 (echo yes>""%~dp0answer.txt"") ELSE (echo no>""%~dp0answer.txt"")`r`npause`r`necho end>>""%~dp0answer.txt"""
-foreach ($a in @('N', 'no end'), @('Y', 'yes end'), @('', 'no end')) {
-    $sw.Restart(); $r = Invoke-DesktopScript -Path $bat -Answer $a[0] -TimeoutMinutes 0.3 6>$null
-    Is "answer '$($a[0])'" "$r $((Get-Content -LiteralPath (Join-Path $script:Tmp 'answer.txt')) -join ' ')" "True $($a[1])"
-    Ok "... without waiting ($([math]::Round($sw.Elapsed.TotalSeconds, 1)) s)" ($sw.Elapsed.TotalSeconds -lt 8)
-}
-Set-Content -LiteralPath $bat -Encoding ASCII -Value '@exit /b 3'; Is 'a script that reports an error' (Invoke-DesktopScript -Path $bat 6>$null) $false
-foreach ($r in @($true, 'OK X: fine'), @($false, 'Failed X: the script reported an error'), @($null, 'Manual X: it is still running - look for its window')) { Clear-Results; Add-ScriptResult -Task 'X' -Done $r[0] -Detail 'fine' 6>$null; Is "result of a script ($($r[0]))" (Get-ResultText) $r[1] }
-Clear-Results; Add-ScriptResult -Task 'X' -Done $null -Hidden 6>$null; Ok 'a script without a window: nobody is told to look for one' ((Get-ResultText) -eq "Manual X: it didn't finish - restart the PC, then tick it again in FoxOS Post-Install")
 Clear-Results; Install-SelectedApps -Apps @((App 'Discord' 'exit0'), (App 'Steam' 'exit0')) -Then @{ Discord = { throw 'surprise' } } 6>$null
 Is 'an error in what comes after an app does not stop the other apps' (Get-ResultText -Last 9) 'OK Discord:  | Failed Discord debloat: surprise | OK Steam: '
 Is '... and is about the tab where its box is' "$($script:Results[1].Tab)|$($script:Results[2].Tab)" 'System & Tweaks|'
-
-# ---------------- Discord's modules
-$env:LOCALAPPDATA = Join-Path $script:Tmp 'local'
-foreach ($m in 1..7) { [void][IO.Directory]::CreateDirectory("$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m$m-1") }
-Is 'counts the modules, not their folder' @(Get-DiscordModules).Count 7
-# Discord's updater log, as it was on 2026-12-27: 6 modules first, then Discord starts and asks for the others.
-$env:APPDATA = Join-Path $script:Tmp 'roaming'; $log = "$env:APPDATA\discord\logs\Discord_updater_rCURRENT.log"; [void][IO.Directory]::CreateDirectory((Split-Path $log))
-$update = '[2026-12-27 21:19:16.96 +04:00] INFO [updater_client]: Updater received command 0: UpdateToLatest { options: Some(UpdateOptions { skip_host_delta: false }) }'
-$ask = { param($M) "[2026-12-27 21:19:20.49 +04:00] INFO [updater_client]: Updater received command 8: InstallModule { name: ""discord_$M"", options: Some(UpdateOptions { skip_host_delta: false }) }" }
-$got = { param($M) "[2026-12-27 21:19:20.69 +04:00] INFO [updater_client::install]: Install of module discord_$M finished successfully." }
-function Get-Process { return 'it is running' }
-function Start-Process { throw 'nothing may be started in a test' }
-function Wait-For { param([string[]]$Lines, [int]$Seconds = 5) if ($Lines) { Set-Content -LiteralPath $log -Value $Lines -Encoding UTF8 } else { Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue }; $sw.Restart(); $r = Wait-DiscordModules -Seconds $Seconds -Calm 2 -CalmBlind 3 6>$null; return "$r after $([int][math]::Floor($sw.Elapsed.TotalSeconds)) s" }
-Is 'everything it asked for is there' (Wait-For @($update, (& $ask 'zstd'), (& $ask 'media'), (& $got 'zstd'), (& $got 'media'))) 'True after 2 s'
-Is 'between the two steps: only the updater is done' (Wait-For @($update)) 'False after 5 s'
-Is 'one part is still missing' (Wait-For @($update, (& $ask 'zstd'), (& $ask 'media'), (& $got 'zstd'))) 'False after 5 s'
-Is 'what an earlier start had asked for does not count' (Wait-For @($update, (& $ask 'zstd'), (& $got 'zstd'), $update)) 'False after 5 s'
-Is 'no log: nothing new for longer' (Wait-For @()) 'True after 3 s'
-Is 'another kind of log: the same' (Wait-For @('Discord updater 9.0 says hello')) 'True after 3 s'
-Remove-Item -LiteralPath "$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m1-1", "$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m2-1", "$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m3-1"
-Is 'hardly any part there' (Wait-For @($update, (& $ask 'zstd'), (& $got 'zstd'))) 'False after 5 s'
-Remove-Item function:Get-Process, function:Start-Process
-
-# ---------------- the Discord script: not on a Discord that is still downloading, and only the page its own installer has opened
-$set = [pscustomobject]@{ AppTweaks = [pscustomobject]@{ DiscordDebloat = 'discord.bat' } }
-Set-Content -LiteralPath (Join-Path $script:Tmp 'discord.bat') -Value '@exit /b 0'; $script:DesktopDir = $script:Tmp
-$script:Closed = 0; $page = [pscustomobject]@{ MainWindowTitle = 'Discord | Login' }; $page | Add-Member ScriptMethod CloseMainWindow { $script:Closed++; return $true }
-$wait = ${function:Wait-DiscordModules}
-function Wait-DiscordModules { return $script:Loaded }
-function Get-BrowserWindow { return $page }
-function Get-Process { }   # a Discord that runs here has to stay open
-function Debloat { param($Loaded, [bool]$BrowserWasOpen, [switch]$JustInstalled) Clear-Results; $script:Debloated = @{}; $script:Closed = 0; $script:Loaded = $Loaded; $script:BrowserWasOpen = $BrowserWasOpen; Invoke-DiscordDebloat -Settings $set -JustInstalled:$JustInstalled 6>$null; return "$(Get-ResultText) [$($script:Manual.Count) step, done: $($script:Debloated['Discord']), closed: $($script:Closed)]" }
-Is 'right after the installation: runs, and closes the sign-in page' (Debloat $true $false -JustInstalled) 'OK Discord debloat: nothing left to remove [0 step, done: True, closed: 1]'
-Is 'a browser that was open before stays open' (Debloat $true $true -JustInstalled) 'OK Discord debloat: nothing left to remove [0 step, done: True, closed: 0]'
-Is 'at the end of the run no browser is closed' (Debloat $true $false) 'OK Discord debloat: nothing left to remove [0 step, done: True, closed: 0]'
-Is 'still downloading: left for the end' (Debloat $false $false -JustInstalled) ' [0 step, done: False, closed: 0]'
-Is 'still downloading at the end: a step, not OK' (Debloat $false $false) "Manual Discord debloat: Discord hasn't finished downloading its parts [1 step, done: True, closed: 0]"
-Remove-Item function:Get-Process, function:Get-BrowserWindow; Set-Item function:Wait-DiscordModules $wait
 
 # ---------------- browsers: winget's OK is checked, and what counts is the last try
 $exe = Join-Path $script:Tmp 'browser.exe'
@@ -116,15 +67,43 @@ $fox = [pscustomobject]@{ Name = 'Firefox'; WingetId = 'exit1603'; LocalFilter =
 function Confirm-AppInstalled { param($App, $Tries) return (Test-AnyPath $App.Detect) }
 function Find-DesktopFile { return $script:Local }
 function Start-Sleep { }
+$signed = ${function:Assert-FileSignedBy}
+function Assert-FileSignedBy { param($Path, $Signer, [switch]$Keep) if (-not $Keep) { throw 'a file of the customer would be deleted' }; if ($script:NotSigned) { throw "$(Split-Path $Path -Leaf) was not started: it has no digital signature" } }
 function Invoke-Program { param($FilePath, $Arguments, $TimeoutMinutes, [switch]$Hidden) if ($script:Installs) { Set-Content -LiteralPath $exe -Value 'x' }; return $script:Code }
 function Browser { param($Id, $Local, [bool]$Installs, $Code = 0) Clear-Results; Remove-Item -LiteralPath $exe -ErrorAction SilentlyContinue; $fox.WingetId = $Id; $script:Local = $Local; $script:Installs = $Installs; $script:Code = $Code; $r = Install-Browser -Browser $fox -Hw ([pscustomobject]@{ CpuHasAvx2 = $true }) 6>$null; return "$r $(Get-ResultText -Last 9) [$(@($script:Manual | ForEach-Object Title) -join ', ')]" }
 Is 'winget fails, the installer from the Desktop works: only that counts' (Browser 'exit1603' 'C:\Firefox Installer.exe' $true) 'True OK Firefox: installer finished []'
 Is 'winget says OK without a browser, then the same' (Browser 'exit0' 'C:\Firefox Installer.exe' $true) 'True OK Firefox: installer finished []'
 Is 'its installer was closed' (Browser 'exit1603' 'C:\Firefox Installer.exe' $false) 'False Failed Firefox: its installer was closed before it was done []'
 Is 'winget says OK, but there is no browser: one step' (Browser 'exit0' $null $false) "False Manual Firefox: winget is done, but Firefox isn't among the installed apps - look for an installer window that is still open [Finish installing Firefox]"
+$script:NotSigned = $true; Is 'an installer on the Desktop that nobody has signed is not started, winget comes instead' (Browser 'exit1603' 'C:\Firefox Installer.exe' $true) 'False Failed Firefox: Text from winget itself (winget 0x00000643) []'; $script:NotSigned = $false
 Is 'winget fails' (Browser 'exit1603' $null $false) 'False Failed Firefox: Text from winget itself (winget 0x00000643) []'
 Is '... its website is there for the checklist' $script:Results[0].Url 'https://x/firefox'
-Remove-Item function:Start-Sleep
+Remove-Item function:Start-Sleep; Set-Item function:Assert-FileSignedBy $signed
+
+# ---------------- an app that has to have a certain version (the guide needs Afterburner 4.6.7)
+function Test-WingetInstalled { param($Id) return $true }   # winget knows an older one
+function Confirm-AppInstalled { param($App, $Tries) return $script:Have -contains $App.Name }
+$ab = @{ MinVersion = '4.6.7' }
+$script:Have = @(); Is 'winget has nothing newer than the old one: not a success' (Install (App 'Afterburner' 'exit-1978335189' $ab)) 'Failed Afterburner: an older version is installed and winget has nothing newer: version 4.6.7 or later is needed [0 step]'
+$script:Have = @('Afterburner'); Is 'new enough: left alone' (Install (App 'Afterburner' 'exit1' $ab)) 'Skipped Afterburner: already installed [0 step]'
+$script:Asked = 0; function Get-InstalledApps { param($Apps) $script:Asked++; if ($script:Asked -gt 1) { return @('Afterburner') } }
+Is 'an older version is there: it is updated' (Install (App 'Afterburner' 'exit0' $ab)) 'OK Afterburner:  [0 step]'
+function Get-InstalledApps { param($Apps) return @() }
+Set-Item function:Confirm-AppInstalled $script:RealConfirm; Ok 'that winget knows an older one is no proof' (-not (Confirm-AppInstalled -App (App 'Afterburner' 'x' $ab) -Tries 1) -and (Confirm-AppInstalled -App (App 'Other' 'x') -Tries 1))
+
+# ---------------- RustDesk from GitHub: only the file GitHub gives the SHA-256 of, with its maker's signature
+$good = 'sha256:' + ('ab' * 32)
+function Get-GitHubRelease { param($Repo) return [pscustomobject]@{ tag_name = '1.5.5'; assets = @([pscustomobject]@{ name = 'rustdesk-1.5.5-x86_64.msi'; digest = $script:Digest; browser_download_url = 'https://x/r.msi' }) } }
+function Save-WebFile { param($Url, $Destination) $script:Steps += 'download'; return $Destination }
+function Assert-FileHash { param($Path, $Sha256, $From) $script:Steps += "hash $($Sha256.Substring(0, 4))"; if ($script:Wrong -eq 'hash') { throw 'not the file GitHub names' } }
+function Assert-FileSignedBy { param($Path, $Signer, [switch]$Keep) $script:Steps += "signer $Signer"; if ($script:Wrong -eq 'signer') { throw 'not signed by its maker' } }
+function Invoke-Program { param($FilePath, $Arguments, $TimeoutMinutes) $script:Steps += 'START'; return 0 }
+$rust = App 'RustDesk' '' @{ GitHub = 'rustdesk/rustdesk'; Asset = '^rustdesk-[\d.]+-x86_64\.msi$'; Signer = '^Purslane' }
+function Rust { param([string]$Digest = $good, [string]$Wrong) Clear-Results; $script:Steps = @(); $script:Digest = $Digest; $script:Wrong = $Wrong; [void](Install-GitHubReleaseApp -App $rust 6>$null); return "$($script:Steps -join ', '): $(Get-ResultText)" }
+Is 'everything right: started after both checks' (Rust) 'download, hash abab, signer ^Purslane, START: OK RustDesk:'
+Is 'another file than GitHub names' (Rust -Wrong 'hash') 'download, hash abab: Failed RustDesk: not the file GitHub names'
+Is 'signed by somebody else' (Rust -Wrong 'signer') 'download, hash abab, signer ^Purslane: Failed RustDesk: not signed by its maker'
+foreach ($d in '', 'sha256:123', ('md5:' + 'ab' * 32)) { Is "GitHub gives '$d': not even downloaded" (Rust -Digest $d) ": Failed RustDesk: GitHub gives no SHA-256 for rustdesk-1.5.5-x86_64.msi, so the download can't be checked" }
 
 # ---------------- exit codes in words
 Is 'Windows Installer 1603' (Get-InstallerErrorText -Code 1603) 'its installer reported an error - restart the PC and try again (installer exit code 1603)'
