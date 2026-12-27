@@ -994,7 +994,8 @@ function Invoke-SpotifyDebloat {
 # ---------------------------------------------------------------- autostart
 
 # Programs that start with Windows: the Run keys and the Startup folders of everyone and of the signed-in user, each with the
-# switch Task Manager > Startup apps uses for it (Explorer\StartupApproved). Returns Id, Name, Command, Switch, Value, Off.
+# switch Task Manager > Startup apps uses for it (Explorer\StartupApproved), and scheduled tasks that do nothing else than start a
+# program when someone signs in (ExitLag, Samsung Magician; Switch is 'task' then). Returns Id, Name, Command, Switch, Value, Off.
 function Get-AutostartEntries {
     $sid = Get-ConsoleUserSid
     $user = if ($sid -and (Test-Path -LiteralPath "Registry::HKEY_USERS\$sid")) { "Registry::HKEY_USERS\$sid" } else { 'Registry::HKEY_CURRENT_USER' }
@@ -1021,6 +1022,12 @@ function Get-AutostartEntries {
         $key = Get-Item -LiteralPath $e.Switch -ErrorAction SilentlyContinue
         if ($key) { $b = $key.GetValue($e.Value); $e.Off = $b -is [byte[]] -and $b.Length -and [bool]($b[0] -band 1) }   # 02 = on, 03 = off
     }
+    # Updaters run every day too, so they aren't meant.
+    foreach ($t in Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and "$($_.TaskName) $(@($_.Actions)[0].Execute)" -notmatch 'Updat' }) {
+        $kinds = @($t.Triggers | Where-Object { $_ } | ForEach-Object { $_.CimClass.CimClassName })
+        if (-not $kinds -or @($kinds | Where-Object { $_ -notmatch 'Logon|Boot' }).Count -or -not @($t.Actions)[0].Execute) { continue }
+        $list.Add([pscustomobject]@{ Id = "task|$($t.TaskPath)$($t.TaskName)"; Name = ($t.TaskName -replace '[-_ ]*S-1-5-[\d-]+$', ''); Command = "$(@($t.Actions)[0].Execute) $(@($t.Actions)[0].Arguments)"; Switch = 'task'; Value = "$($t.TaskPath)$($t.TaskName)"; Off = [string]$t.State -eq 'Disabled' })
+    }
     return $list.ToArray()
 }
 
@@ -1044,6 +1051,7 @@ function Disable-NewAutostarts {
     $task = 'Installed apps: start with Windows'
     if ($script:IsDryRun) { Write-Log 'would turn off the autostart entries that came with the installed apps' 'Dry'; Add-Result -Task $task -Status OK; return }
     $off = New-Object System.Collections.Generic.List[string]
+    $own = New-Object System.Collections.Generic.List[string]   # of these, the ones Task Manager doesn't show
     $on = New-Object System.Collections.Generic.List[string]
     $bad = ''
     foreach ($e in @(Get-AutostartEntries | Where-Object { $Before -notcontains $_.Id -and -not $_.Off })) {
@@ -1051,6 +1059,12 @@ function Disable-NewAutostarts {
         $title = Get-AutostartTitle $e
         if ($Keep -and "$($e.Name) $($e.Command)" -match $Keep) { if (-not $on.Contains($title)) { $on.Add($title) }; continue }
         try {
+            if ($e.Switch -eq 'task') {
+                $at = $e.Value.LastIndexOf('\') + 1
+                Disable-ScheduledTask -TaskPath $e.Value.Substring(0, $at) -TaskName $e.Value.Substring($at) -ErrorAction Stop | Out-Null
+                if (-not $off.Contains($title)) { $off.Add($title); $own.Add($title) }
+                continue
+            }
             if (-not (Test-Path -LiteralPath $e.Switch)) { New-Item -Path $e.Switch -Force -ErrorAction Stop | Out-Null }
             $value = [byte[]](@(3, 0, 0, 0) + [BitConverter]::GetBytes([datetime]::UtcNow.ToFileTimeUtc()))
             New-ItemProperty -LiteralPath $e.Switch -Name $e.Value -Value $value -PropertyType Binary -Force -ErrorAction Stop | Out-Null
@@ -1059,7 +1073,10 @@ function Disable-NewAutostarts {
     }
     $also = if ($on.Count) { "; still on: $($on -join ', ')" } else { '' }
     if ($bad) { Add-Result -Task $task -Status Failed -Detail $bad }
-    elseif ($off.Count) { Add-Result -Task $task -Status OK -Detail "turned off for $($off -join ', ')$also (to change it: Task Manager > Startup apps)" }
+    elseif ($off.Count) {
+        $how = @($(if ($off.Count -gt $own.Count) { 'Task Manager > Startup apps' }), $(if ($own.Count) { "for $($own -join ' and ') the settings in the program itself" }) | Where-Object { $_ }) -join ', '
+        Add-Result -Task $task -Status OK -Detail "turned off for $($off -join ', ')$also (to change it: $how)"
+    }
     else { Add-Result -Task $task -Status Skipped -Detail "none of them does$also" }
 }
 

@@ -48,7 +48,7 @@ $app = "$W\app"; Copy-Item -LiteralPath $script:AppDir -Destination $app -Recurs
 Set-Content -LiteralPath "$app\fakes.ps1" -Encoding ASCII -Value @'
 # Never on a real PC. (A function is found before a program or cmdlet of the same name.)
 foreach ($n in 'Start-Process', 'Stop-Process', 'Set-TimeZone', 'Set-Service', 'Start-Service', 'Stop-Service', 'New-ItemProperty', 'Set-ItemProperty', 'Remove-ItemProperty', 'Add-AppxPackage', 'Invoke-CimMethod', 'Set-CimInstance',
-    'Register-ScheduledTask', 'Start-ScheduledTask', 'Restart-Computer', 'shutdown.exe', 'w32tm.exe', 'sc.exe', 'reg.exe', 'winget.exe', 'taskkill.exe', 'pnputil.exe', 'powercfg.exe') {
+    'Register-ScheduledTask', 'Start-ScheduledTask', 'Disable-ScheduledTask', 'Restart-Computer', 'shutdown.exe', 'w32tm.exe', 'sc.exe', 'reg.exe', 'winget.exe', 'taskkill.exe', 'pnputil.exe', 'powercfg.exe') {
     Set-Item -LiteralPath "function:$n" -Value ([scriptblock]::Create("`$global:Trace.Add('FORBIDDEN $n ' + (`$args -join ' '))"))
 }
 function Test-IsAdmin { return $true }
