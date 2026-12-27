@@ -331,7 +331,9 @@ function Select-MatchingDrivers {
     }
     # Candidates: (driver, device) pairs. Exact = the driver version is the real driver version for
     # that device (from its .inf, the catalog, or Intel's own package), so it can be compared.
+    # InfDate and InfIds: what the .inf that lists the device says itself, for what Windows would do with it.
     $cands = New-Object System.Collections.Generic.List[object]
+    $held = @{}
     foreach ($it in $rest) {
         if ($mePick -and $it.Id -eq $mePick.Id) {
             $it.Match = 'ME controller'
@@ -341,6 +343,7 @@ function Select-MatchingDrivers {
         # Its .inf files: read from the website above, or when it was unpacked (Install-DriverItem keeps what they list if that is more
         # than its page says).
         $scan = if ((Test-ScannablePackage $it) -or $cache.ContainsKey($it.Url)) { Get-PackageHardwareIds -Item $it -Cache $cache } else { $null }
+        if ($scan -and $scan.Held.Count) { $held[$it.Id] = $scan.Held }
         if ($it.HardwareIds.Count) {
             $it.Match = 'hardware ID'
             $by = @{}
@@ -352,7 +355,7 @@ function Select-MatchingDrivers {
             }
             foreach ($inf in @(if ($scan) { $scan.Infs })) {
                 foreach ($d in $devices | Where-Object { -not $by[$_.PnpId] -and (Get-MatchRank -Device $_ -DriverIds $inf.Set) -ge 0 }) {
-                    $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }) })
+                    $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }); InfDate = $inf.Date; InfIds = $inf.Set })
                 }
             }
             continue
@@ -365,7 +368,7 @@ function Select-MatchingDrivers {
                 $common.IntersectWith($allIds)
                 foreach ($id in $common) {
                     foreach ($d in $index[$id]) {
-                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }) })
+                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }); InfDate = $inf.Date; InfIds = $inf.Set })
                     }
                 }
             }
@@ -379,14 +382,21 @@ function Select-MatchingDrivers {
         }
     }
 
-    # The devices a package would change without being asked: see above.
+    # The devices a package would change without being asked: see above. Once more with what its .inf says itself, as the installation will
+    # do it; what was offered so far stays offered.
     $chosen = { param($Device) -not $Only -or $Only -contains $Device.PnpId }
     $settled = @($devices | Where-Object { -not (& $chosen $_) } | ForEach-Object PnpId)
     $side = @{}
+    $note = { param($Item, $Device) if (-not $side.ContainsKey($Item.Id)) { $side[$Item.Id] = [ordered]@{} }; $side[$Item.Id][$Device.PnpId] = $Device }
     foreach ($c in $cands) {
-        if (-not (Test-UnaskedChange -Cand $c -Settled:($settled -contains $c.Device.PnpId))) { continue }
-        if (-not $side.ContainsKey($c.Item.Id)) { $side[$c.Item.Id] = [ordered]@{} }
-        $side[$c.Item.Id][$c.Device.PnpId] = $c.Device
+        $done = $settled -contains $c.Device.PnpId
+        $hit = Test-UnaskedChange -Cand $c -Settled:$done
+        if (-not $hit -and $c.InfIds) { $hit = Test-UnaskedChange -Settled:$done -Cand ([pscustomobject]@{ Item = $c.Item; Device = $c.Device; Ver = $c.Ver; Exact = $c.Exact; Date = $c.InfDate; Ids = $c.InfIds }) }
+        if ($hit) { & $note $c.Item $c.Device }
+    }
+    # And those it was held back for the last time, as long as they still have the driver they had then.
+    foreach ($it in $rest) {
+        foreach ($h in @($held[$it.Id])) { foreach ($d in $devices | Where-Object { $h -and $_.PnpId -eq $h.Id -and [string]$_.DriverVersion -eq $h.Ver }) { & $note $it $d } }
     }
 
     # Best package per device: of those worth offering (all, if none is) the exact match first, then the newest driver

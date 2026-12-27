@@ -9,7 +9,7 @@
 
 $script:MaxInfBytes = 4MB
 $script:MaxInfFiles = 120
-$script:HwIdCacheVersion = 6   # goes up when IDs are read differently, so that kept lists are read again
+$script:HwIdCacheVersion = 7   # goes up when more or other things are read, so that kept lists are read again
 # Intel Wi-Fi chips the current Intel package no longer supports (7260, 3160, 7265, 3165, 3168, 8260, 8265).
 $script:IntelLegacyWifiRx = 'PCI\\VEN_8086&DEV_(08B[1-4]|095[AB]|316[56]|24F[3-6]|24FB|24FD)'
 
@@ -236,7 +236,13 @@ function Get-InfHardwareIds {
     return , @(if ($inf) { $inf.Ids })
 }
 
-# Hardware IDs per .inf in a remote driver zip: @{ Infs = @( @{ Name; Ver; Ids } ); InfFiles }.
+# An .inf file as it is kept in the cache. (The date as text that doesn't depend on the region of the PC.)
+function ConvertTo-InfEntry {
+    param([Parameter(Mandatory)]$Inf, [string]$Name)
+    return [pscustomobject]@{ Name = $Name; Ver = $Inf.Version; Date = $(if ($Inf.Date) { $Inf.Date.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } else { '' }); Ids = @($Inf.Ids) }
+}
+
+# What a remote driver zip is for: @{ Infs = @( @{ Name; Ver; Date; Ids } ); InfFiles }.
 function Read-PackageHardwareIds {
     param([Parameter(Mandatory)][string]$Url, [hashtable]$Headers = @{})
     $zip = Read-RemoteZipInfList -Url $Url -Headers $Headers
@@ -244,7 +250,7 @@ function Read-PackageHardwareIds {
     if ($zip.Infs.Count) {
         foreach ($f in (Get-RemoteZipInfs -Url $Url -Headers $Headers -Entries $zip.Infs -Total $zip.Total)) {
             $inf = Read-InfBytes -Bytes $f.Bytes
-            if ($inf -and $inf.Kind -eq 'Driver' -and $inf.Ids.Count) { $infs.Add([pscustomobject]@{ Name = $f.Name; Ver = $inf.Version; Ids = @($inf.Ids) }) }
+            if ($inf -and $inf.Kind -eq 'Driver' -and $inf.Ids.Count) { $infs.Add((ConvertTo-InfEntry -Inf $inf -Name $f.Name)) }
         }
     }
     return [pscustomobject]@{ Infs = $infs.ToArray(); InfFiles = $zip.Infs.Count; Read = (Get-Date).ToString('s') }
@@ -270,11 +276,12 @@ function Save-HwIdCache {
     } catch { Write-Log "Couldn't save the hardware ID cache: $($_.Exception.Message)" 'Warn' }
 }
 
-# Keeps what the .inf files of an unpacked package list, for the next start: its page can say less (Select-MatchingDrivers).
+# Keeps what the .inf files of an unpacked package list, for the next start: its page can say less. -Held: the devices because of which it was
+# held back (Id = PnpId, Ver = their driver then), so that they are named and asked about (Select-MatchingDrivers).
 function Add-HwIdCache {
-    param([Parameter(Mandatory)][string]$Url, $Infs)
+    param([Parameter(Mandatory)][string]$Url, $Infs, $Held = @())
     $cache = Read-HwIdCache
-    $cache[$Url] = [pscustomobject]@{ Infs = @($Infs | Where-Object { $_.Kind -eq 'Driver' -and $_.Ids.Count } | ForEach-Object { [pscustomobject]@{ Name = [IO.Path]::GetFileName($_.Path); Ver = $_.Version; Ids = @($_.Ids) } }); InfFiles = @($Infs).Count; Read = (Get-Date).ToString('s') }
+    $cache[$Url] = [pscustomobject]@{ Infs = @($Infs | Where-Object { $_.Kind -eq 'Driver' -and $_.Ids.Count } | ForEach-Object { ConvertTo-InfEntry -Inf $_ -Name ([IO.Path]::GetFileName($_.Path)) }); InfFiles = @($Infs).Count; Read = (Get-Date).ToString('s'); Held = @($Held) }
     Save-HwIdCache $cache
 }
 
@@ -320,17 +327,18 @@ function Read-PackageHardwareIdsParallel {
     return $results
 }
 
-# Returns @{ Ok; Infs = @( @{ Name; Ver; Set } ) } for a driver item from the cache filled by
-# Read-PackageHardwareIdsParallel. Ok = $false when the package could not be read.
+# Returns @{ Ok; Infs = @( @{ Name; Ver; Date; Set } ); Held } for a driver item from the cache filled by Read-PackageHardwareIdsParallel
+# and Add-HwIdCache. Ok = $false when the package could not be read.
 function Get-PackageHardwareIds {
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][hashtable]$Cache)
     $entry = $Cache[$Item.Url]
-    if (-not $entry) { return [pscustomobject]@{ Ok = $false; Infs = @() } }
+    if (-not $entry) { return [pscustomobject]@{ Ok = $false; Infs = @(); Held = @() } }
     $infs = foreach ($inf in @($entry.Infs)) {
         if (-not $inf -or -not $inf.Ids) { continue }
-        [pscustomobject]@{ Name = $inf.Name; Ver = $inf.Ver; Set = [Collections.Generic.HashSet[string]]::new([string[]]@($inf.Ids)) }
+        $m = [regex]::Match("$($inf.Date)", '^(\d{4})-(\d\d)-(\d\d)$')
+        [pscustomobject]@{ Name = $inf.Name; Ver = $inf.Ver; Date = $(if ($m.Success) { New-Object datetime ([int]$m.Groups[1].Value), ([int]$m.Groups[2].Value), ([int]$m.Groups[3].Value) }); Set = [Collections.Generic.HashSet[string]]::new([string[]]@($inf.Ids)) }
     }
-    return [pscustomobject]@{ Ok = $true; Infs = @($infs) }
+    return [pscustomobject]@{ Ok = $true; Infs = @($infs); Held = @($entry.Held | Where-Object { $_ }) }
 }
 
 # ---------------------------------------------------------------- unpacked packages
@@ -394,7 +402,10 @@ function Get-UnaskedInfs {
     if (-not $targets.Count) { return }
     $picked = @($targets | ForEach-Object PnpId)
     $rest = @($Devices | Where-Object { $picked -notcontains $_.PnpId -and -not @($_.Ids | Where-Object { $_ -like 'SWC\*' }).Count })
-    foreach ($i in $Infs | Where-Object Kind -ne 'Component') {
+    # (Most files are for no device of this PC: those are out with one look, a board's sound package has hundreds.)
+    $there = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($d in $rest) { foreach ($id in @($d.Ids)) { if ($id) { [void]$there.Add((ConvertTo-MatchId $id)) } } }
+    foreach ($i in $Infs | Where-Object { $_.Kind -ne 'Component' -and $_.Ids.Overlaps($there) }) {
         $others = @($rest | Where-Object { Test-InfLists -Inf $i -Device $_ })
         if (-not $others) { continue }
         $for = @($targets | Where-Object { Test-InfLists -Inf $i -Device $_ })
@@ -402,12 +413,16 @@ function Get-UnaskedInfs {
             $others = @($others | Where-Object { @($Item.AlsoIds) -notcontains $_.PnpId -and (Test-InfChanges -Inf $i -Device $_ -Item $Item) })
             if (-not $others) { continue }
         }
-        [pscustomobject]@{ Path = $i.Path; For = @($for | ForEach-Object PnpId); Devices = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique) }
+        [pscustomobject]@{
+            Path = $i.Path; For = @($for | ForEach-Object PnpId)
+            Devices = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique)
+            Others = @($others | ForEach-Object { [pscustomobject]@{ Id = $_.PnpId; Ver = [string]$_.DriverVersion } })
+        }
     }
 }
 
 # Which version does the package really have for each of the item's devices? Its page can say another one, and a board's package can
-# hold several. Wanted: what Windows should pick; Versions: all it can pick from.
+# hold several. Wanted: the one that Windows should pick; Versions: all of them.
 function Set-WantedVersions {
     param([Parameter(Mandatory)]$Item, $Infs)
     $order = @{ e = { Get-MatchRank -Device $t -DriverIds $_.Ids } }, @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $true }, @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }

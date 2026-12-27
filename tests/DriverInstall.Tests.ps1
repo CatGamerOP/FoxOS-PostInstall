@@ -147,6 +147,32 @@ Ok '... and the step says why' ($script:Manual[0].Details -like 'New RAID was le
 $script:Folder = New-Folder 'x.txt'; Write-Inf 'raid.inf' 'SCSIAdapter' 'PCI\VEN_8086&DEV_0002'; Write-Inf 'both-ext.inf' 'Extension' (& $ids '0001', '0002'); $item.Targets[0].Ids = $raid.Ids; $item.Targets[0].Wanted = '2.0'; $script:All = @($raid, $nvme); $script:Now = @{ $raid.PnpId = '2.0' }
 $r = Install $item; Ok 'an extension for both is left out, the driver is not' ($r -like '*raid.inf*' -and $r -notlike '*both-ext.inf*' -and $r -like '*| OK Driver: RAID 2.0: New RAID: no driver -> 2.0 `[`]')
 
+# Two folders: the step has to name the one with the file for the device.
+$script:Folder = New-Folder 'Chipset\readme.txt', 'RAID\readme.txt'; Write-Inf 'Chipset\a.inf' 'System' (& $ids '0006'); Write-Inf 'RAID\b.inf' 'System' (& $ids '0001', '0002'); $ctl = Device '0006' 'New controller' 'Missing' '' 'Chipset'; $script:All = @($raid, $nvme, $ctl); $script:Now = @{ $ctl.PnpId = '2.0' }
+$i = Package 'Board' @('0002', '0006') '2.0' 'Chipset'; $i.Targets = @(foreach ($d in $raid, $ctl) { [pscustomobject]@{ PnpId = $d.PnpId; Name = $d.Name; Category = $d.Category; Ids = $d.Ids; Version = ''; State = 'Missing'; Wanted = '2.0' } })
+Ok 'a package with several folders: the other device gets its driver' ((Install $i) -like "*START pnputil.exe /add-driver ""*Chipset\*.inf"" /install | Manual Driver: Board 2.0: only 1 of 2 devices have it: New controller: no driver -> 2.0; New RAID was left out *")
+Ok '... and the step names the folder with the file that was left out' ($script:Manual[0].Details -like "*Paste this folder and click Next: $($script:Folder)\RAID`n*")
+# The other device has this version already, so nothing is installed for it: that is no failure of the installer.
+$i.Targets[1].Version = '2.0'; $i.Targets[1].State = 'Vendor'; Ok 'one left out, the other one had it already' ((Install $i) -like '*| Manual Driver: Board 2.0: New RAID was left out - its file would also change Working NVMe (now 1.0) *')
+Is '... the list of devices without a driver has the reason' $script:DeviceNotes[$raid.PnpId] 'a driver was found, but its file would also change Working NVMe (now 1.0)'
+
+# Held back once, named and asked about at the next start: also when only the file itself shows that Windows would change the other device (its date,
+# or that it is made for exactly that card).
+$exact = Device '0001' 'Working NVMe' 'Vendor' '5.0'; $exact.Ids = @('PCI\VEN_8086&DEV_0001&SUBSYS_12345678', 'PCI\VEN_8086&DEV_0001'); $realMatching = ${function:Get-DeviceMatchingId}; function Get-DeviceMatchingId { param($PnpId) if ($PnpId -eq $exact.PnpId) { return 'PCI\VEN_8086&DEV_0001' } }
+$old = Dated (Device '0001' 'Working NVMe' 'Vendor' '5.0') '2024-01-01'
+foreach ($c in @('a later date', $old, 'PCI\VEN_8086&DEV_0001'), @('made for exactly that card', $exact, 'PCI\VEN_8086&DEV_0001&SUBSYS_12345678')) {
+    $page = "Page $($c[0])"; Is "$($c[0]), first start" (Match (Package $page '0002' '2.0' 'Chipset') @($raid, $c[1])) "[x] $page`: New RAID - no driver"
+    Ok '... held back' ((One @{ 'one.inf' = @('PCI\VEN_8086&DEV_0002', $c[2]) } $raid @($raid, $c[1]) -Name $page) -like "*not installed, because it would also change Working NVMe (now 5.0)*")
+    Is '... second start' (Match (Package $page '0002' '2.0' 'Chipset') @($raid, $c[1])) "[ ] $page`: Also changes Working NVMe (now 5.0)! New RAID - no driver"
+    $newer = $c[1].PSObject.Copy(); $newer.DriverVersion = '2.0'; Is '... the other device has the package''s driver by now' (Match (Package $page '0002' '2.0' 'Chipset') @($raid, $newer)) "[x] $page`: New RAID - no driver"
+    # A board's zip: its files are read before the window opens, so it is named at the first start already.
+    $zip = New-DriverItem -Title "Board $($c[0])" -Version '2.0' -Url "https://x/$($c[0]).zip" -Source 'asus.com' -Category 'Storage'
+    function Read-PackageHardwareIdsParallel { param($Items) $h = @{}; foreach ($i in $Items) { $h[$i.Url] = [pscustomobject]@{ Ok = $true; Entry = [pscustomobject]@{ Infs = @(Read-InfFolders -Folders $script:Folder | ForEach-Object { ConvertTo-InfEntry -Inf $_ -Name 'one.inf' }) } } }; return $h }
+    Is "$($c[0]), in a board's zip" (Match $zip @($raid, $c[1])) "[ ] Board $($c[0]): Also changes Working NVMe (now 5.0)! New RAID - no driver"
+}
+Set-Item function:Get-DeviceMatchingId $realMatching
+Is 'what is kept for the next start can be read in any region' (@((Read-HwIdCache)['https://x/a later date.zip'].Infs)[0].Date) '2026-01-01'
+
 # ---------------- which version is the right one says the package itself
 $part = Device '0006' 'Part' 'Vendor' '1.0' 'ME'
 function Versions { param([hashtable]$Infs, $Now, $Wanted = '3.0', $File = 'https://x/V.cab', $Name = 'V')
@@ -158,9 +184,22 @@ function Versions { param([hashtable]$Infs, $Now, $Wanted = '3.0', $File = 'http
 Is 'its page says 3.0, its file 2.5' (Versions @{ 'a.inf' = '01/01/2026,2.5' } '2.5') 'OK Driver: V 3.0: Part: 1.0 -> 2.5 []'
 Is 'two files for the device: either of them' (Versions @{ 'a.inf' = '01/01/2026,3.0'; 'b.inf' = '01/01/2025,2.8' } '2.8') 'OK Driver: V 3.0: Part: 1.0 -> 2.8 []'
 Ok '... but nothing else' ((Versions @{ 'a.inf' = '01/01/2026,3.0'; 'b.inf' = '01/01/2025,2.8' } '2.6') -like 'Manual Driver: V 3.0: the installer finished, but Part has 2.6 now, not the 3.0 of the package - *')
+Is 'it keeps the older of two, although Windows should take the newer' (Versions @{ 'a.inf' = '01/01/2026,3.0'; 'b.inf' = '01/01/2025,1.0' } '1.0') 'Failed Driver: V 3.0: the installer finished, but Part still has 1.0 - Windows prefers the installed one [Pick the driver by hand: V]'
+Is 'it goes back to an older one in the package' (Versions @{ 'a.inf' = '01/01/2026,3.0'; 'b.inf' = '01/01/2025,0.9' } '0.9') "Failed Driver: V 3.0: the installer finished, but Part went back from 1.0 to 0.9 - that isn't the 3.0 of the package [Pick the driver by hand: V]"
+Ok '... none of these counts as installed' ((Get-InstalledPackages) -contains 'https://x/V.cab')   # (from the good ones above)
 Is 'an installer with the files next to it: the same' (Versions @{ 'a.inf' = '01/01/2026,2.5' } '2.5' '' 'https://x/ME.zip' 'ME') 'OK Driver: ME 3.0: Part: 1.0 -> 2.5 []'
 Ok '... with another version than any of them' ((Versions @{ 'a.inf' = '01/01/2026,2.5' } '2.2' '' 'https://x/ME.zip' 'ME') -like 'Manual Driver: ME 3.0: *Part has 2.2 now, not the 2.5 of the package*')
 Is 'no file says it: the number of a package proves nothing' (Versions @{ } '2.2' '' 'https://x/ME.zip' 'ME') 'OK Driver: ME 3.0: Part: 1.0 -> 2.2 []'
+Is '... also when nothing changes' (Versions @{ } '1.0' '' 'https://x/ME.zip' 'ME') 'Skipped Driver: ME 3.0: the installer is done, Part keeps 1.0 (3.0 is the number of the package, its driver can have another) []'
+# Files for another Windows next to an installer say nothing about this one.
+$script:Folder = New-Folder 'SetupME.exe', 'WIN11\readme.txt', 'WIN10\readme.txt', 'WIN11\WinPE\readme.txt'; foreach ($f in 'WIN11\a.inf', 'WIN10\a.inf', 'WIN11\WinPE\a.inf') { Write-Inf $f 'System' $part.Ids }
+foreach ($f in 'WIN10\a.inf', 'WIN11\WinPE\a.inf') { $p = "$script:Folder\$f"; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace '01/01/2026,2\.0', '06/01/2026,4.0')) }
+$i = Package 'ME' '0006' '9.9' 'ME'; $i.Url = 'https://x/ME.zip'; $i.Targets = @([pscustomobject]@{ PnpId = $part.PnpId; Name = 'Part'; Category = 'ME'; Ids = $part.Ids; Version = '1.0'; State = 'Vendor'; Wanted = '' }); $script:Now = @{ $part.PnpId = '2.0' }
+Ok 'files for another Windows next to an installer do not count' ((Install $i) -like '*| OK Driver: ME 9.9: Part: 1.0 -> 2.0 `[`]')
+# The page named two devices, the files are for one of them.
+$i = Package 'Page' @('0006', '0003') '2.0' 'LAN'; $script:Folder = New-Folder 'x.txt'; Write-Inf 'a.inf' 'Net' $part.Ids; $i.Targets = @(foreach ($d in $part, $lan) { [pscustomobject]@{ PnpId = $d.PnpId; Name = $d.Name; Category = $d.Category; Ids = $d.Ids; Version = '1.0'; State = 'Vendor'; Wanted = '2.0' } }); $script:All = @($part, $lan); $script:Now = @{ $part.PnpId = '2.0'; $lan.PnpId = '1.0' }
+Ok 'its page named a device the files are not for' ((Install $i) -like '*| Manual Driver: Page 2.0: only 1 of 2 devices have it: Part: 1.0 -> 2.0; Network card still has 1.0 `[Look for a driver for Network card`]')
+Ok '... and nobody is sent to pick an entry that is not there' ($script:Manual[0].Details -like "Network card still has 1.0: the package isn't made for it after all.*" -and $script:Manual[0].Details -notlike '*Let me pick*')
 
 # ---------------- the result: every device counts
 $script:DriverSupportUrl = 'https://board.example/support'
@@ -179,10 +218,15 @@ $script:RebootNeeded = $false; Is 'Windows says itself that it needs a restart' 
 Ok '... and the end of the run says so too' $script:RebootNeeded
 Is 'every device has it, one works after a restart' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '3.0'; B = '3.0' } @{ B = 14 }) 'OK: A: 2.0 -> 3.0 (+1 more); restart the PC to finish'
 foreach ($nr in 43, 12, 31, 38, 52) { Is "one of two reports error $nr" (Check @((T 'A' '2.0'), (T 'B' '2.0')) @{ A = '3.0'; B = '3.0' } @{ B = $nr }) "Manual: only 1 of 2 devices have it: A: 2.0 -> 3.0; B has 3.0 now but doesn't work (code $nr)" }
-Ok '... with the way back' ($script:C.Title -eq "Look after B: not working with the new driver" -and $script:C.Manual -like '*Roll Back Driver*')
+Ok '... with the way back' ($script:C.Title -eq "Look after B: it reports an error with its driver" -and $script:C.Manual -like '*Roll Back Driver*')
 Is 'one of two gets another version' (Check @((T 'A' '2.0'), (T 'B' '2.0')) @{ A = '3.0'; B = '2.5' }) 'Manual: only 1 of 2 devices have it: A: 2.0 -> 3.0; B has 2.5 now, not the 3.0 of the package'
 Is '... and it is that one that is left' (@($script:C.Left | ForEach-Object Name) -join ', ') 'B'
 Is 'installed, but the device does not start' (Check @(T 'A' '2.0') @{ A = '3.0' } @{ A = 10 }) "Failed: the installer finished, but A has 3.0 now but doesn't work (code 10) - the driver may be the wrong one for it"
+Ok '... look after the device' ($script:C.Title -eq 'Look after A: it reports an error with its driver')
+Is 'it had this version before, and reports an error' (Check @((T 'A' '2.0'), (T 'B' '3.0')) @{ A = '3.0'; B = '3.0' } @{ B = 43 }) 'Manual: only 1 of 2 devices have it: A: 2.0 -> 3.0; B still has 3.0'
+Ok '... then there is nothing to roll back' ($script:C.Manual -like '*B still has 3.0: it doesn''t work with it (code 43).*' -and $script:C.Manual -notlike '*Roll Back*')
+Is 'it did not work before, and Windows keeps that driver' (Check @(T 'A' '2.0' 'Missing') @{ A = '2.0' } @{ A = 10 }) "Failed: the installer finished, but A still has 2.0 - it doesn't work with it (code 10)"
+Ok '... pick the new one by hand' ($script:C.Title -like 'Pick the driver by hand*' -and $script:C.Manual -notlike '*Roll Back*')
 Is 'nothing newer in it' (Check @(T 'A' '3.0') @{ A = '3.0' }) 'Skipped: nothing newer in the package - A keeps 3.0'
 Is 'nothing newer for one of two' (Check @((T 'A' '3.0'), (T 'B' '1.0')) @{ A = '3.0'; B = '3.0' }) 'OK: B: 1.0 -> 3.0; unchanged: A'
 Is 'Windows keeps the old one' (Check @(T 'A' '2.0') @{ A = '2.0' }) 'Failed: the installer finished, but A still has 2.0 - Windows prefers the installed one'

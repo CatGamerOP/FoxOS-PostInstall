@@ -186,8 +186,9 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
    updater installs about six modules, then Discord starts and asks for as many more. Its updater log
    (`%APPDATA%\discord\logs`) shows when that is over, usually after 15 to 40 seconds; if it isn't after two minutes, the
    script runs at the end instead.
-   What a tweak script reports is the exit code of just any of its lines, so what counts is whether its work is done: the services,
-   settings and files it names, the parts of Discord, the languages of Spotify.
+   What a tweak script reports is the exit code of just any of its lines. So when one ends with an error, what counts is whether its
+   work is done: the services, settings and files it names. The Discord and Spotify scripts are always looked at like that: which
+   parts of Discord, which languages of Spotify are still there.
    Also on the System & Tweaks tab, ticked by default:
    - installed apps don't start with Windows: the autostart entries that came with the browsers and apps are switched off
      the way Task Manager does it, so Task Manager > Startup apps turns each one on again. Scheduled tasks that do nothing
