@@ -1,13 +1,15 @@
 # Loaded first by every test: the app's functions, a folder of its own in TEMP, and Is / Ok. Nothing here installs anything or
-# writes outside that folder.
-param([Parameter(Mandatory)][string]$Name)
+# writes outside that folder. -NoApp: without the app's functions (a test that loads other versions of them itself).
+param([Parameter(Mandatory)][string]$Name, [switch]$NoApp)
 $script:Repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$script:App = Join-Path $script:Repo 'PostInstall'
+$script:AppDir = Join-Path $script:Repo 'PostInstall'
 $script:Tmp = Join-Path ([IO.Path]::GetTempPath()) "foxos-tests\$Name"
 if (Test-Path -LiteralPath $script:Tmp) { Remove-Item -LiteralPath $script:Tmp -Recurse -Force }
 [void][IO.Directory]::CreateDirectory($script:Tmp)
-foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report') { . (Join-Path $script:App "lib\$lib.ps1") }
-Initialize-Environment -WorkRoot (Join-Path $script:Tmp 'work')
+if (-not $NoApp) {
+    foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report') { . (Join-Path $script:AppDir "lib\$lib.ps1") }
+    Initialize-Environment -WorkRoot (Join-Path $script:Tmp 'work')
+}
 
 $script:Passed = 0; $script:FailedTests = 0
 # Same text?

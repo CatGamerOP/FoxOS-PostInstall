@@ -206,7 +206,7 @@ function Install-ReleaseUpdate {
         }
         foreach ($f in Get-ChildItem -LiteralPath (Join-Path $new 'config') -File -Filter *.json) {
             try {
-                if (-not ([string](Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 -ErrorAction Stop)).Trim()) { throw 'it is empty' }
+                if (-not "$(Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 -ErrorAction Stop)".Trim()) { throw 'it is empty' }
                 [void](Read-JsonFile $f.FullName)
             } catch { throw "$($f.Name) in the new version is not valid JSON: $($_.Exception.Message)" }
         }
