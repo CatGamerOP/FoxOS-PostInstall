@@ -26,6 +26,15 @@ Write-Inf 'SoftwareComponent' @('%A% = I,SWC\VID8086_IPFEF_1.0', '%B% = I,PCI\VE
 Ok 'an ID with a dot' (Fits $dir 'SWC\VID8086_IPFEF_1.0'); Ok '... is not cut off there' (-not (Fits $dir 'SWC\VID8086_IPFEF_1'))
 Ok 'a software component drives only its component' (-not (Fits $dir 'PCI\VEN_8086&DEV_1111'))
 Is 'IDs read from a package on a website, with the dot' ((Get-InfHardwareIds -Text '%A% = I,SWC\VID8086_IPFEF_1.0') -join ' ') 'SWC\VID8086_IPFEF_1.0'
+# IDs built from pieces that are defined in [Strings] (Brocade's bfadfcoe.inf in Windows Server, found by the first run on GitHub), and
+# a ; inside quotes, which is no comment.
+[IO.File]::WriteAllText("$dir\x.inf", (@('[Version]', 'Class = SCSIAdapter', '[Manufacturer]', '%M% = Std,NTamd64', '[Std.NTamd64]', '%A% = I, PCI\%VENDOR%&%DEVICE_1%&CC_0C0400', '"Adapter; dual port" = I, PCI\VEN_1657&DEV_0099 ; PCI\VEN_1657&DEV_0098', '%B% = I, %WHOLE%', '%C% = I, %BUS%\VID_1532&PID_0084', '%D% = I, PCI\VEN_1657&%NOT_DEFINED%',
+            'CopyFiles = "%12%\drivers\x;y.sys"', '[Strings]', 'M = "Maker"', 'VENDOR = "VEN_1657"', 'DEVICE_1= "DEV_0014"', 'WHOLE = "PCI\VEN_1657&DEV_0022&SUBSYS_00221657"', 'BUS = USB', '[Strings.0409]', 'VENDOR = "VEN_FFFF"') -join "`r`n"))
+foreach ($id in 'PCI\VEN_1657&DEV_0014&CC_0C0400', 'PCI\VEN_1657&DEV_0099', 'PCI\VEN_1657&DEV_0022&SUBSYS_00221657', 'USB\VID_1532&PID_0084') { Ok "put together: $id" (Fits $dir $id) }
+foreach ($id in 'PCI\VEN_1657&DEV_0098', 'PCI\VEN_FFFF&DEV_0014&CC_0C0400', 'PCI\VEN_1657') { Ok "not in it: $id" (-not (Fits $dir $id)) }
+$ids = Get-InfHardwareIds -Text ([IO.File]::ReadAllText("$dir\x.inf"))
+Is 'the same for a package on a website: missing' (@('PCI\VEN_1657&DEV_0014&CC_0C0400', 'PCI\VEN_1657&DEV_0099', 'PCI\VEN_1657&DEV_0022&SUBSYS_00221657', 'USB\VID_1532&PID_0084' | Where-Object { $ids -notcontains $_ }) -join ' ') ''
+Ok '... and nothing from the comment' (-not @($ids -like '*DEV_0098*').Count)
 Write-Inf 'Extension' @('%A% = I,PCI\VEN_8086&DEV_1111'); Ok 'an extension alone is no driver for the device' (-not (Fits $dir 'PCI\VEN_8086&DEV_1111'))
 foreach ($e in [Text.Encoding]::Unicode, [Text.Encoding]::BigEndianUnicode, (New-Object Text.UTF8Encoding($true))) { Write-Inf 'System' @('%A% = I,PCI\VEN_8086&DEV_7A68') $e; Ok "file in $($e.EncodingName)" (Fits $dir 'PCI\VEN_8086&DEV_7A68') }
 
@@ -75,8 +84,8 @@ foreach ($p in $packages) {
     if ($t) { $others += $t.Count; $not = @(Get-UnlistedTargets -Folders $p.Dir.FullName -Targets $t | ForEach-Object Name); foreach ($x in $t) { if ($not -notcontains $x.Name) { $accepted.Add("$($p.Dir.Name): $($x.Name)") } } }
 }
 Ok "there are driver packages to look at ($(@($packages).Count), $n devices)" ($n -gt 300)
-# Left out: two HP rack parts and a tape drive in Windows' own scsidev.inf and tape.inf, whose SCSI IDs hold a ; or a space.
-$wrong = @($refused | Where-Object { $_ -notmatch ': SCSI\\.*[\s;]' } | Select-Object -First 10)
+# Left out: a tape drive in Windows' own tape.inf, whose SCSI ID holds a space.
+$wrong = @($refused | Where-Object { $_ -notmatch ': SCSI\\.*\s' } | Select-Object -First 10)
 Is "devices of their own package that are refused (of $n)" ($wrong -join "`n") ''
 # The lines about them, to see what the app doesn't understand.
 foreach ($w in $wrong | Select-Object -First 3) {

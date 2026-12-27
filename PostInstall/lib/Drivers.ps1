@@ -274,12 +274,14 @@ function Get-LocalDriverItems {
 $script:InfIdRx = New-Object Text.RegularExpressions.Regex (
     '(?i)(?<![\w\\])(?:(?:PCI|USB|HDAUDIO|ACPI|HID|BTHENUM|BTH|INTELAUDIO|SD|SDIO|USB4|TBT|NVME|MEI|SWC|MONITOR)\\[^\s,;"%]+|\*[A-Z]{3,4}[0-9A-F]{4}\b)'),
     ([Text.RegularExpressions.RegexOptions]::Compiled)
+$script:InfCommentRx = New-Object Text.RegularExpressions.Regex ('("[^"\r\n]*")|;[^\r\n]*', [Text.RegularExpressions.RegexOptions]::Compiled)
+$script:InfBuiltIdRx = New-Object Text.RegularExpressions.Regex ('(?<![^\s,="])(?=[^\s,="]*\\)(?=[^\s,="]*%[^\s,="%\\]+%)[^\s,="]+', [Text.RegularExpressions.RegexOptions]::Compiled)   # words with a \ and a %NAME%
 $script:MaxInfBytes = 4MB
 $script:MaxInfFiles = 120
 # Extension and software-component INFs only add to another driver; they don't drive the device.
 $script:AddOnInfClassRx = '(?im)^\s*Class\s*=\s*"?(Extension|SoftwareComponent)\b|^\s*ClassGuid\s*=\s*\{?(e2f84ce7-8efa-411c-aa69-97454ca4cb57|5c4c3332-344d-483c-8739-259e934c9cc8)'
 $script:SoftwareInfClassRx = '(?im)^\s*Class\s*=\s*"?SoftwareComponent\b|^\s*ClassGuid\s*=\s*\{?5c4c3332-344d-483c-8739-259e934c9cc8'
-$script:HwIdCacheVersion = 4   # goes up when IDs are read differently, so that kept lists are read again
+$script:HwIdCacheVersion = 5   # goes up when IDs are read differently, so that kept lists are read again
 # Intel Wi-Fi chips the current Intel package no longer supports (7260, 3160, 7265, 3165, 3168, 8260, 8265).
 $script:IntelLegacyWifiRx = 'PCI\\VEN_8086&DEV_(08B[1-4]|095[AB]|316[56]|24F[3-6]|24FB|24FD)'
 
@@ -425,9 +427,24 @@ function Get-RemoteZipInfTexts {
     }
 }
 
+# The text of an .inf without its comments, and with IDs that are built from pieces put together, as Windows reads it: a ; inside
+# quotes doesn't start a comment, and %NAME% stands for a text in [Strings] (PCI\%VENDOR%&%DEVICE%).
+function ConvertTo-PlainInf {
+    param([string]$Text)
+    $clean = $script:InfCommentRx.Replace($Text, '$1')
+    if (-not $script:InfBuiltIdRx.IsMatch($clean)) { return $clean }
+    $strings = @{}
+    foreach ($part in [regex]::Matches($clean, '(?ims)^[ \t]*\[Strings[^\]\r\n]*\](.*?)(?=^[ \t]*\[|\z)')) {
+        foreach ($m in [regex]::Matches($part.Groups[1].Value, '(?m)^[ \t]*"?([^\s"=]+)"?[ \t]*=[ \t]*"?([^"\r\n]*?)"?[ \t]*\r?$')) {
+            if (-not $strings.ContainsKey($m.Groups[1].Value)) { $strings[$m.Groups[1].Value] = $m.Groups[2].Value }
+        }
+    }
+    return $script:InfBuiltIdRx.Replace($clean, { param($w) [regex]::Replace($w.Value, '%([^%]+)%', { param($t) if ($strings.ContainsKey($t.Groups[1].Value)) { $strings[$t.Groups[1].Value] } else { $t.Value } }) })
+}
+
 function Get-InfHardwareIds {
     param([string]$Text)
-    $clean = [regex]::Replace($Text, ';[^\r\n]*', '')
+    $clean = ConvertTo-PlainInf $Text
     $set = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($m in $script:InfIdRx.Matches($clean)) { [void]$set.Add((ConvertTo-MatchId $m.Value)) }
     return , @($set)
@@ -1520,7 +1537,7 @@ function Get-UnlistedTargets {
         if ($addOn -and $text -notmatch $script:SoftwareInfClassRx) { continue }
         # Every word with a backslash, whatever kind of ID it is (RZCONTROL\VID_1532&PID_0084, SWC\VID8086_IPFEF_1.0): an ID
         # this misses would keep a driver that fits from being installed. '*INT34C5' is 'ACPI\INT34C5'.
-        foreach ($m in [regex]::Matches([regex]::Replace($text, ';[^\r\n]*', ''), '[^\s,="%\\]+\\[^\s,"%]+|\*[^\s,="%]+')) {
+        foreach ($m in [regex]::Matches((ConvertTo-PlainInf $text), '[^\s,="%\\]+\\[^\s,"%]+|\*[^\s,="%]+')) {
             $id = if ($m.Value[0] -eq '*') { 'ACPI\' + $m.Value.Substring(1) } else { $m.Value }
             # A software component's .inf drives only that component (SWC\...).
             if (-not $addOn -or $id -like 'SWC\*') { [void]$listed.Add($id) }
