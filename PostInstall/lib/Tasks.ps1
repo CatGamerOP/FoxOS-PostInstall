@@ -957,6 +957,7 @@ function Invoke-DiscordDebloat {
     if (-not (Test-Path -LiteralPath $bat)) { Add-Result -Task $task -Status Skipped -Detail 'script not found on Desktop'; return }
     Write-Log $task 'Step'
     if ($script:IsDryRun) { Write-Log "would wait for Discord's modules, close Discord and run $bat" 'Dry'; Add-Result -Task $task -Status OK; return }
+    Write-Log 'Waiting until Discord has downloaded all its parts (usually less than a minute)...'
     if (-not (Wait-DiscordModules)) {
         if ($JustInstalled) {
             $script:Debloated['Discord'] = $false

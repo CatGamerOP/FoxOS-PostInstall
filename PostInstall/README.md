@@ -137,13 +137,17 @@ For a new release:
    with the built-in Administrator account. ExitLag brings out a new version every few weeks and has no "latest" link, so
    the script asks its download server for the version numbers that can follow the one in `config\apps.json` and takes
    the newest.
-   Every app and browser installed with winget is looked up afterwards (Programs and Features, or its files): winget also says
-   OK when an installer has only opened. Those that wait for clicks (`Clicks` in `config\apps.json`, today Razer Synapse) come last, and an installer
-   that isn't done after 30 minutes is stopped, so the rest doesn't wait for it.
-   Browser tweaks are ticked by default (skipped if the browser wasn't picked). So are the Discord and Spotify debloat scripts,
-   unless that app was there before. They close their app, so they run right after it was installed, without a window or a
-   question: whether Discord's overlay goes too is a box of its own (off by default). For Discord the script first waits until
-   its modules are there, which takes about ten seconds; if they aren't after two minutes, it runs at the end instead.
+   Every app and browser installed with winget is looked up afterwards (Programs and Features, winget's own list, or its
+   files): winget also says OK when an installer has only opened. What isn't there yet is looked for again at the end, since
+   some installers go on in the background (iCUE). Those that wait for clicks (`Clicks` in `config\apps.json`, today Razer
+   Synapse) come last, and an installer that isn't done after 30 minutes is stopped, so the rest doesn't wait for it.
+   Browser tweaks are ticked by default (skipped if the browser wasn't picked). So are the Discord and Spotify debloat
+   scripts, unless that app was there before. They close their app, so they run right after it was installed, without a
+   window or a question: whether Discord's overlay goes too is a box of its own (off by default). For Discord the script
+   first waits until Discord has everything it asks for, because the removed parts only stay away when they were there: its
+   updater installs about six modules, then Discord starts and asks for as many more. Its updater log
+   (`%APPDATA%\discord\logs`) shows when that is over, usually after 15 to 40 seconds; if it isn't after two minutes, the
+   script runs at the end instead.
    Also on the System & Tweaks tab, ticked by default:
    - installed apps don't start with Windows: the autostart entries that came with the browsers and apps are switched off the
      way Task Manager does it, so Task Manager > Startup apps turns each one on again. Left on: what the drivers bring along
