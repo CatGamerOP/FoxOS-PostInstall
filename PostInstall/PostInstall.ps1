@@ -220,7 +220,7 @@ $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contain
 $chosenDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url })
 $selectedDrivers = @($chosenDrivers | Where-Object { -not (Get-UnapprovedChanges -Item $_ -Choices $sel) } |
     Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } })
-foreach ($d in $chosenDrivers | Where-Object { $selectedDrivers -notcontains $_ }) { foreach ($t in $d.Targets) { $script:DeviceNotes[$t.PnpId] = "a driver was found, but it would also change $($d.AlsoChanges -join ', ')" } }
+foreach ($d in $chosenDrivers | Where-Object { $selectedDrivers -notcontains $_ }) { foreach ($t in $d.Targets) { $script:DeviceNotes[$t.PnpId] = "a driver was found, but it would change $(Get-UnapprovedChanges -Item $d -Choices $sel)" } }
 
 $needsWinget = @($selectedApps | Where-Object Id).Count -or $selectedBrowsers.Count -or $sel.Rgb -or $sel.Nvidia.App -or   # the other apps don't use winget
     $sel.Nvidia.ControlPanel -or $sel.Nvidia.DriverMethod -eq 'NVCleanstall'   # their Store / winget fallback when the Desktop file is missing

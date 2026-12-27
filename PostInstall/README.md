@@ -121,9 +121,11 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
      would take the package's driver all the same: it goes by the driver's date first, then by its version.
      Before installing, the unpacked .inf files are compared with all devices of the PC once more, since the page a package was
      found on can say less. Files that are only for devices it wasn't picked for are left out, except software components such as
-     sound effects: they belong to the driver next to them. A file that is for a picked device and would also change another one
-     nobody was asked about isn't installed: the checklist then has the way to install it for the one device only (Device
-     Manager), and at the next start the row names the other device. What you have unticked stays as it is as well.
+     sound effects: they belong to the driver next to them. So are files that would take a device back to an older version, or that
+     have nothing newer for it. A file that is for a picked device and would also change another one nobody was asked about isn't
+     installed: the checklist then has the way to install it for the one device only (Device Manager). The next start goes by
+     the package's own files, so the row names the other device if Windows would still change it. What you have unticked stays as
+     it is as well.
    - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
    - After installing, the script checks every device the package was picked for: does it use the version the package has for it
      (read from its .inf files), and does it work? OK means yes for all of them, or after a restart when Windows says so about
@@ -280,8 +282,9 @@ A run with `-SelectionFile` does only what the file names (a small file like `{ 
 for new devices only when `RescanDevices` is true in it. A file that isn't all right (not there, a wrong name, a text instead of true)
 is refused before anything happens. Exit code: 0 all done, 1 something failed, isn't there any more or isn't finished (the
 checklist says what), 2 the file can't be used.
-A driver that would also change another device that works needs that device's path in `DriversAlsoChange`: the window saves it when
-you have said yes to its question. Without it that driver isn't installed.
+A driver that would also change another device that works, or that is for a working disk controller or graphics card itself, needs
+that device's path in `DriversAlsoChange`: the window saves it when you have ticked such a driver and said yes to its question.
+Without it that driver isn't installed.
 A dry run changes nothing: it keeps its choices in `Logs\last-dry-run.json`, not in place of the last real ones.
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.

@@ -18,6 +18,7 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | Drivers, Catalog | which devices are looked up, which driver is newer, what is offered and ticked (made-up devices) |
 | DriverFit | a package that fits a device is never refused, and one that doesn't is: small examples, then the packages Windows keeps on this PC (`-All` for every one) and the drivers in use |
 | DriverInstall | packages and single driver files that would change other devices too, which installer of a package is started, which version is the right one, and the result for every device |
+| DriverRandom | packages and PCs thrown together by chance, installed by a small stand-in for Windows: no working disk controller or graphics card changes without a question, no device that isn't done hides behind an OK (`-Cases` and `-Seed` for more) |
 | Nvidia | the right driver per card, only known FoxOS drivers, and an honest result: installer closed, another version installed, a card that reports an error |
 | Apps | results, time limit and order of the installs, browsers, RustDesk from GitHub |
 | Scripts, Discord | the FoxOS scripts from the Desktop folders: they never wait, their result is what they have changed; Discord's waits until Discord is ready |

@@ -44,10 +44,14 @@ Ok 'saved choices that cannot all be found: the rest is done, exit code 1' ($scr
 # A driver that would also change a device that works: the window asks, saved choices have to say that it's fine.
 $driver.AlsoChanges = @('Working NVMe (now 1.0)'); $driver | Add-Member AlsoIds @('PCI\NVME')
 [IO.File]::WriteAllText("$W\also.json", '{ "Drivers": [ "https://x/audio.zip" ] }'); Start-App 'customer' @{ SelectionFile = "$W\also.json" }
-Ok 'saved choices with a driver that would change more than they say: not installed, exit code 1' ($script:Exit -eq 1 -and -not ($global:Trace -like 'driver *') -and $script:Said -match 'Manual +Driver: Realtek Audio 1\.0 - not installed: it would also change Working NVMe \(now 1\.0\)')
+Ok 'saved choices with a driver that would change more than they say: not installed, exit code 1' ($script:Exit -eq 1 -and -not ($global:Trace -like 'driver *') -and $script:Said -match 'Manual +Driver: Realtek Audio 1\.0 - not installed: it would change Working NVMe \(now 1\.0\)')
 [IO.File]::WriteAllText("$W\also.json", '{ "Drivers": [ "https://x/audio.zip" ], "DriversAlsoChange": [ "PCI\\NVME" ] }'); Start-App 'customer' @{ SelectionFile = "$W\also.json" }
 Ok '... they do say it: installed' ($global:Trace -contains 'driver Realtek Audio [Drivers]')
-$driver.AlsoChanges = @(); $driver.AlsoIds = @()
+# The same package is for a disk controller that works by now, not for the part it was chosen for.
+$driver.AlsoChanges = @(); $driver.AlsoIds = @(); $driver.Targets = @([pscustomobject]@{ PnpId = 'PCI\NVME'; Name = 'Working NVMe'; Version = '1.0'; Ask = $true })
+Start-App 'customer' @{ SelectionFile = "$W\also.json" }; Ok '... ticked by hand for a disk controller, and saved like that: installed' ($global:Trace -contains 'driver Realtek Audio [Drivers]')
+[IO.File]::WriteAllText("$W\also.json", '{ "Drivers": [ "https://x/audio.zip" ] }'); Start-App 'customer' @{ SelectionFile = "$W\also.json" }
+Ok 'saved choices with a package that is for a working disk controller by now: not installed' ($script:Exit -eq 1 -and -not ($global:Trace -like 'driver *') -and $script:Said -match 'not installed: it would change Working NVMe \(now 1\.0\)'); $driver.Targets = @()
 $global:NvidiaResult = 'Manual'; [IO.File]::WriteAllText("$W\nv.json", '{ "Nvidia": { "DriverMethod": "Official" } }'); Start-App 'customer' @{ SelectionFile = "$W\nv.json" }; $global:NvidiaResult = 'OK'
 Ok 'something that still needs the customer is not "all done": exit code 1' ($script:Exit -eq 1 -and $script:Said -match 'Manual +NVIDIA driver')
 Start-App 'customer' @{ SelectionFile = "$W\few.json" }

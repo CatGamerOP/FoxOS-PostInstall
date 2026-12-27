@@ -53,13 +53,22 @@ function Read-SavedChoices {
     return $c
 }
 
-# Which working devices would a chosen driver package change besides those it is for, without the choices agreeing to that? The window
-# asks about them before it starts and saves the answer (DriversAlsoChange: device paths); a run with saved choices has nobody to ask.
+# Devices somebody has to agree to before a driver package is installed: working ones that it would change besides those it is for, and working
+# disk controllers and graphics cards it is for itself. (The same package can be for another device by now than when it was chosen.)
+function Get-DevicesToApprove {
+    param([Parameter(Mandatory)]$Item)
+    return @(@($Item.AlsoIds) + @($Item.Targets | Where-Object Ask | ForEach-Object PnpId) | Where-Object { $_ })
+}
+
+# Which of them do the choices not agree to? The window asks about them, or they were ticked there by hand, and it saves that
+# (DriversAlsoChange: device paths); a run with saved choices has nobody to ask.
 function Get-UnapprovedChanges {
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Choices)
     $fine = @($Choices.DriversAlsoChange)
-    if (@($Item.AlsoIds | Where-Object { $_ -and $fine -notcontains $_ }).Count) { return ($Item.AlsoChanges -join ', ') }
-    return ''
+    $names = @()
+    if (@($Item.AlsoIds | Where-Object { $_ -and $fine -notcontains $_ }).Count) { $names += @($Item.AlsoChanges) }
+    $names += @($Item.Targets | Where-Object { $_.Ask -and $fine -notcontains $_.PnpId } | ForEach-Object { "$($_.Name)$(if ($_.Version) { " (now $($_.Version))" })" })
+    return (@($names | Select-Object -Unique) -join ', ')
 }
 
 # What the file asks for and this PC or this version of the app doesn't have, as results (Task, Status, Detail). A driver that isn't
@@ -74,7 +83,7 @@ function Get-UnmatchedChoices {
         $item = @($Catalog.Items | Where-Object Url -eq $u)[0]
         if ($item) {
             $also = Get-UnapprovedChanges -Item $item -Choices $Choices
-            if ($also) { & $row "Driver: $($item.Title) $($item.Version)" 'Manual' "not installed: it would also change $also, and the saved choices don't agree to that. Open FoxOS Post-Install and tick it on the Drivers tab: it asks about it" }
+            if ($also) { & $row "Driver: $($item.Title) $($item.Version)" 'Manual' "not installed: it would change $also, and the saved choices don't agree to that. Open FoxOS Post-Install and tick it on the Drivers tab" }
             continue
         }
         $name = "Driver: $(try { [IO.Path]::GetFileName(([uri]$u).AbsolutePath) } catch { $u })"

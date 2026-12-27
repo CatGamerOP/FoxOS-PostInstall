@@ -95,7 +95,7 @@ function New-DriverItem {
         HardwareIds = @()   # set when the source already says which hardware IDs the driver is for
         Installed   = ''
         # Devices it is offered for, checked after installing: PnpId, Name, Category, Ids, Version and State before, Wanted (the version
-        # the package has for it, '' when only the package's own version is known).
+        # the package has for it, '' when only the package's own version is known), Ask (a disk controller or graphics card that works).
         Targets     = @()
         AlsoChanges = @()   # names of other devices it would change, see Select-MatchingDrivers
         AlsoIds     = @()   # their PnpIds: named in the question before Start, so approved when it gets installed

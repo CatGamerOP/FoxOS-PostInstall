@@ -232,12 +232,15 @@ function Get-DeviceProblem {
 # What has become of one device a driver was installed for. Kind: 'done' (it uses the package's driver and works), 'kept' (the package has
 # nothing newer for it) or 'left': Text says what is wrong, Why the reason, Reason which steps help (Get-DriverSteps). Restart: Windows
 # says that the device works after one. On the target, from Install-DriverItem: Held and HeldIn (its file was left out because of these
-# devices, the folder of that file), Unlisted (none of the files is for it).
+# devices, the folder of that file), Unlisted (none of the files is for it), Same (none of them is newer than what it has).
 function Get-TargetOutcome {
     param([Parameter(Mandatory)]$Target, [string]$PackageVersion)
     $row = [pscustomobject]@{ Name = $Target.Name; PnpId = $Target.PnpId; Kind = 'left'; Text = ''; Why = ''; Reason = 'unused'; Now = ''; Wanted = ''; Changed = $false; Folder = "$($Target.HeldIn)"; Restart = $false }
-    if ($Target.Held) { $row.Text = "$($Target.Name) was left out"; $row.Why = "its file would also change $(@($Target.Held) -join ', ')"; $row.Reason = 'held'; return $row }
     $now = [string](Get-DeviceDriverVersion $Target.PnpId)
+    if ($Target.Held) {   # (another file of the package can have brought it something in between)
+        $row.Text = $(if ($now -and $now -ne [string]$Target.Version) { "$($Target.Name) has $now now, its newer one was left out" } else { "$($Target.Name) was left out" })
+        $row.Why = "its file would also change $(@($Target.Held) -join ', ')"; $row.Reason = 'held'; $row.Changed = $now -ne [string]$Target.Version; return $row
+    }
     $code = Get-DeviceProblem $Target.PnpId
     $had = [string]$Target.Version
     $was = if ($had) { $had } else { 'no driver' }
@@ -261,11 +264,12 @@ function Get-TargetOutcome {
     } elseif (-not $row.Changed) {
         # Fine when the package holds nothing newer (the number of Windows' own driver says nothing about that); else the change that was
         # asked for did not happen.
-        if ($right -or ($Target.State -eq 'Vendor' -and $wanted -and (Test-SameDriverLine $wanted $now) -and (Compare-DriverVersion $wanted $now) -le 0)) { $row.Kind = 'kept' }
+        if ($right -or $Target.Same -or ($Target.State -eq 'Vendor' -and $wanted -and (Test-SameDriverLine $wanted $now) -and (Compare-DriverVersion $wanted $now) -le 0)) { $row.Kind = 'kept' }
         elseif ($Target.State -eq 'Vendor' -and -not $sure) { $row.Kind = 'kept'; $row.Text = "the installer is done, $($Target.Name) keeps $now ($wanted is the number of the package, its driver can have another)" }
         else { $row.Text = "$($Target.Name) still has $now"; $row.Why = $(if ($Target.Unlisted) { "the package isn't made for it after all" } elseif ($Target.State -eq 'Vendor') { 'Windows prefers the installed one' } else { 'Windows kept its driver' }) }
-    } elseif (-not $right -and $had -and $Target.State -ne 'Generic' -and (Test-SameDriverLine $now $had) -and (Compare-DriverVersion $now $had) -lt 0) {
-        $row.Text = "$($Target.Name) went back from $was to $now"; $row.Why = $(if ($wanted) { "that isn't the $wanted of the package" } else { 'the package may hold an older one' })
+    } elseif ($had -and $Target.State -ne 'Generic' -and (Test-SameDriverLine $now $had) -and (Compare-DriverVersion $now $had) -lt 0) {
+        # Never what was asked for, also when the package has that older one for exactly this card.
+        $row.Reason = 'back'; $row.Text = "$($Target.Name) went back from $was to $now"; $row.Why = $(if ($right -or $other) { 'the package has that older one for it, and Windows took it' } elseif ($wanted) { "that isn't the $wanted of the package" } else { 'the package may hold an older one' })
     } elseif ($right -or $other -or $newer -or -not $sure) {
         $row.Kind = 'done'; $row.Text = "$($Target.Name): $was -> $now$(if ($newer -and -not $other) { " (newer than the $wanted of the package)" })"
     } else {
@@ -278,10 +282,11 @@ function Get-TargetOutcome {
 function Get-DriverSteps {
     param([Parameter(Mandatory)]$Rows, [Parameter(Mandatory)]$Item, [switch]$RebootPending)
     $names = { param($List) @($List | ForEach-Object Name | Select-Object -Unique) -join ', ' }
-    $unused = @($Rows | Where-Object Reason -in 'unused', 'other'); $broken = @($Rows | Where-Object Reason -eq 'broken'); $held = @($Rows | Where-Object Reason -eq 'held'); $unlisted = @($Rows | Where-Object Reason -eq 'unlisted')
+    $unused = @($Rows | Where-Object Reason -in 'unused', 'other'); $broken = @($Rows | Where-Object Reason -eq 'broken'); $held = @($Rows | Where-Object Reason -eq 'held'); $unlisted = @($Rows | Where-Object Reason -eq 'unlisted'); $back = @($Rows | Where-Object Reason -eq 'back')
     $page = "the support page of your motherboard or PC$(if ($script:DriverSupportUrl) { ": $script:DriverSupportUrl" })"
-    $text = @(@($Rows | ForEach-Object { "$($_.Text): $($_.Why)." }) -join "`n")
-    if ($RebootPending -and ($unused -or $broken)) { $text += 'Restart the PC first, that may be all it takes. Then start FoxOS Post-Install again: a device that still needs its driver is on the Drivers tab.' }
+    # Before the restart that an installer has asked for, nobody knows why a device still has its old driver.
+    $text = @(@($Rows | ForEach-Object { if ($RebootPending -and $_.Reason -eq 'unused') { "$($_.Text)." } else { "$($_.Text): $($_.Why)." } }) -join "`n")
+    if ($RebootPending -and ($unused -or $broken -or $back)) { $text += 'Restart the PC first, that may be all it takes. Then start FoxOS Post-Install again: a device that still needs its driver is on the Drivers tab.' }
     if ($held) {
         $folders = @($held | ForEach-Object Folder | Select-Object -Unique)
         $text += "The file for $(& $names $held) also fits other devices of this PC, and Windows would change those too. To install it only for $($held[0].Name):`n" +
@@ -296,17 +301,19 @@ function Get-DriverSteps {
             $b = @($broken | Where-Object Changed)
             if ($b) { "open Device Manager, double-click $($b[0].Name) and choose Driver tab > Roll Back Driver: that brings back the driver it had before, if there was one. Or " }) + "take the driver from $page"
     }
+    if ($back) { $text += "To bring back the newer driver of $(& $names $back): open Device Manager, double-click $($back[0].Name) and choose Driver tab > Roll Back Driver." }
     if ($unlisted) { $text += "For $(& $names $unlisted) there is nothing in this package. If it needs a driver, take it from $page" }
     if ($unused) {
         $l = $unused[0]
-        $text += "Windows has the driver$(if ($l.Wanted) { " ($($l.Wanted))" }) but doesn't use it for $(& $names $unused). To look at it yourself:`n" +
+        $text += $(if ($RebootPending) { "If $(& $names $unused) still has the old one after the restart:`n" } else { "Windows has the driver$(if ($l.Wanted) { " ($($l.Wanted))" }) but doesn't use it for $(& $names $unused). To look at it yourself:`n" }) +
             "1. Open Device Manager and double-click $($l.Name).`n" +
             "2. Driver tab > Update Driver > Browse my computer for drivers > Let me pick from a list of available drivers.`n" +
             "3. Leave 'Show compatible hardware' ticked, pick the $($l.Wanted) entry and click Next.`n" +
             "If it isn't in that list, it isn't made for this device: take the driver from $page"
     }
-    $title = if ($RebootPending -and ($unused -or $broken)) { "Restart the PC, then check $(& $names @($unused + $broken))" }
+    $title = if ($RebootPending -and ($unused -or $broken -or $back)) { "Restart the PC, then check $(& $names @($unused + $broken + $back))" }
         elseif ($unused) { "Pick the driver by hand: $($Item.Title)" }
+        elseif ($back) { "Bring back the newer driver of $(& $names $back)" }
         elseif ($broken) { "Look after $(& $names $broken): it reports an error with its driver" }
         elseif ($held) { "Install $($Item.Title) only for $(& $names $held)" }
         else { "Look for a driver for $(& $names $unlisted)" }
@@ -318,14 +325,14 @@ function Get-DriverSteps {
 # result: OK (every device has the package's driver and works, some perhaps after a restart), Skipped (nothing newer in the
 # package), Manual (some have it, or it takes a restart to know) or Failed (none). Left: the devices that aren't done, one by one: a
 # restart that another device needs doesn't settle them. Title and Manual: the step for the checklist.
-# -RebootPending: the installer asked for a restart.
+# -RebootPending: the installer asked for a restart. -NotRun: there was nothing to install, so there is nothing to wait for either.
 function Get-DriverInstallCheck {
-    param([Parameter(Mandatory)]$Item, [switch]$RebootPending)
+    param([Parameter(Mandatory)]$Item, [switch]$RebootPending, [switch]$NotRun)
     # A device can take a moment to start with its new driver.
     for ($try = 1; $try -le 4; $try++) {
-        Start-Sleep -Seconds 2
+        if (-not $NotRun) { Start-Sleep -Seconds 2 }
         $rows = @(foreach ($t in @($Item.Targets)) { Get-TargetOutcome -Target $t -PackageVersion $Item.Version })
-        if (-not @($rows | Where-Object { $_.Kind -eq 'left' -and $_.Reason -notin 'held', 'unlisted' }).Count) { break }
+        if ($NotRun -or -not @($rows | Where-Object { $_.Kind -eq 'left' -and $_.Reason -notin 'held', 'unlisted' }).Count) { break }
     }
     if (@($rows | Where-Object Restart).Count) { $RebootPending = $true; $script:RebootNeeded = $true }
     $done = @($rows | Where-Object Kind -eq 'done'); $kept = @($rows | Where-Object Kind -eq 'kept'); $left = @($rows | Where-Object Kind -eq 'left')
@@ -339,11 +346,12 @@ function Get-DriverInstallCheck {
     $what = @($left | ForEach-Object Text) -join ', '
     $why = if ($left.Count -eq 1) { "$what - $($left[0].Why)" } else { @($left | ForEach-Object { "$($_.Text) ($($_.Why))" }) -join ', ' }
     $status = 'Manual'
-    if ($RebootPending -and @($left | Where-Object Reason -in 'unused', 'other', 'broken').Count) { $detail = "restart the PC first - so far $what$(if ($done) { "; already done: $(& $names $done)" })" }
+    if ($RebootPending -and @($left | Where-Object Reason -in 'unused', 'other', 'broken', 'back').Count) { $detail = "restart the PC first - so far $what$(if ($done) { "; already done: $(& $names $done)" })" }
     elseif ($done) { $detail = "only $($done.Count) of $($rows.Count) devices have it: $($done[0].Text)$(& $more $done); $what" }
-    elseif (-not @($left | Where-Object Reason -ne 'held').Count) { $detail = $why }
+    elseif (-not @($left | Where-Object { $_.Reason -ne 'held' -or $_.Changed }).Count) { $detail = "not installed, because it would also change $(@($Item.Targets | ForEach-Object Held | Where-Object { $_ } | Select-Object -Unique) -join ', ')" }
+    elseif (-not @($left | Where-Object Reason -notin 'held', 'unlisted').Count) { $detail = $why; if (-not @($left | Where-Object Reason -eq 'held').Count) { $status = 'Failed' } }
     else {
-        $detail = "the installer finished, but $why"
+        $detail = "$(if (-not $NotRun) { 'the installer finished, but ' })$why"
         if (-not @($left | Where-Object Reason -eq 'other').Count) { $status = 'Failed' }   # (another version than asked for is still a change)
     }
     return @{ Status = $status; Detail = $detail; Title = $steps.Title; Manual = $steps.Details; Left = $left }
@@ -390,44 +398,57 @@ function Install-DriverItem {
         # What the package really holds for this Windows, whatever its page says. (An installer: from the files next to it.)
         $infs = @(if (-not @($Item.Targets).Count) { } elseif ($plan.Kind -eq 'Inf') { Read-InfFolders -Folders $plan.Folders }
             elseif ($plan.Folder) { Read-InfFolders -Folders @(Select-DriverInfFolders -Root $plan.Folder) })
-        if ($plan.Kind -ne 'Inf') { Set-WantedVersions -Item $Item -Infs $infs }
+        Set-WantedVersions -Item $Item -Infs $infs
         # Drivers without an installer are checked by Windows (it only takes signed ones), installers here.
         if ($plan.Kind -in 'Exe', 'Msi', 'Interactive') { Assert-FileSignedBy -Path $plan.Path -Signer $plan.Signer -Keep:($plan.Path -ne $file -or $Item.Source -eq 'Desktop') }
         $resultsBefore = $script:Results.Count
+        $nothing = $false   # none of its files is to be installed
         switch ($plan.Kind) {
             'Inf' {
-                $unlisted = @(if (@($Item.Targets).Count) { Get-UnlistedTargets -Infs $infs -Targets $Item.Targets })
-                # Windows gives a file to every device it lists: what nobody was asked about stays out.
-                $unasked = @(if (@($Item.Targets).Count) { Get-UnaskedInfs -Item $Item -Infs $infs -Devices @(Get-DeviceInventory) })
-                $use = @($infs | Where-Object { @($unasked | ForEach-Object Path) -notcontains $_.Path })
-                foreach ($t in @($Item.Targets)) {
-                    $because = @(); $in = ''
-                    if (-not @($use | Where-Object { Test-InfDrives -Inf $_ -Device $t }).Count) {
-                        $because = @($unasked | Where-Object { $_.For -contains $t.PnpId } | ForEach-Object Devices | Select-Object -Unique)
-                        $in = @($infs | Where-Object { Test-InfDrives -Inf $_ -Device $t } | ForEach-Object { Split-Path $_.Path -Parent })[0]
-                    }
-                    $t | Add-Member -NotePropertyMembers @{ Held = $because; HeldIn = $in; Unlisted = [bool](@($unlisted | Where-Object PnpId -eq $t.PnpId).Count) } -Force
-                }
-                $held = @($Item.Targets | Where-Object Held)
-                if ($held) { Add-HwIdCache -Url $Item.Url -Infs $infs -Held @($unasked | Where-Object { $_.For.Count } | ForEach-Object Others) }   # the next start names those devices and asks
-                if ($unlisted.Count -and $unlisted.Count -eq @($Item.Targets).Count) {
+                $targets = @($Item.Targets); $out = @()
+                $unlisted = @(if ($targets) { Get-UnlistedTargets -Infs $infs -Targets $targets })
+                if ($unlisted.Count -and $unlisted.Count -eq $targets.Count) {
                     $u = $unlisted[0]
                     Add-Result -Task $name -Status Failed -Detail "the package's .inf files don't list $($u.Name) ($(@($u.Ids)[0])) - not installed"
                     if ($Item.Category -eq 'WLAN' -and $Item.ChipVendor -eq 'Intel') {
                         Add-ManualStep -Title 'Install the Intel Wi-Fi driver from intel.com' -Task $name -Url $script:IntelWifiDownloadUrl -Note "the package found for it doesn't list $($u.Name)"
                     }
-                } elseif ($held -and $held.Count + $unlisted.Count -ge @($Item.Targets).Count) {
-                    $rows = @($held | ForEach-Object { Get-TargetOutcome -Target $_ })
-                    $steps = Get-DriverSteps -Rows $rows -Item $Item
-                    Add-Result -Task $name -Status Manual -Detail "not installed, because it would also change $(@($held | ForEach-Object Held | Select-Object -Unique) -join ', ')"
-                    Add-ManualStep -Title $steps.Title -Task $name -Url 'devmgmt.msc' -Details $steps.Details
-                    foreach ($t in $held) { $script:DeviceNotes[$t.PnpId] = "a driver was found, but it would also change $($t.Held -join ', ')" }
-                } else {
-                    foreach ($u in $unasked) { Write-Log "Leaving out $([IO.Path]::GetFileName($u.Path)): it would also change $($u.Devices -join ', '), which this driver wasn't picked for." }
-                    Set-WantedVersions -Item $Item -Infs $use
-                    Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
-                    Install-InfFolders -Folders $plan.Folders -Name $name -Skip @($unasked | ForEach-Object Path)
+                    break
                 }
+                if ($targets) {
+                    # Windows gives a file to every device it lists: what nobody was asked about stays out, and so does what is no newer driver.
+                    $devices = @(Get-DeviceInventory)
+                    foreach ($t in $targets) {
+                        $mine = @(Get-InfsFor -Target $t -Infs $infs)
+                        $same = $mine.Count -and -not (Test-BringsNewer -Infs $mine -Device ($devices | Where-Object PnpId -eq $t.PnpId | Select-Object -First 1))
+                        $t | Add-Member -NotePropertyMembers @{ Unlisted = $unlisted -contains $t; Same = $same; Held = @(); HeldIn = '' } -Force
+                    }
+                    $unasked = @(Get-UnaskedInfs -Item $Item -Infs $infs -Devices $devices)
+                    foreach ($u in $unasked) { Write-Log "Leaving out $([IO.Path]::GetFileName($u.Path)): it would also change $($u.Devices -join ', '), which this driver wasn't picked for." }
+                    $out = @($unasked | ForEach-Object Path)
+                    foreach ($t in $targets) {
+                        # What it should get: the file Windows would take for it, or the next one when that is out and the next one is as new.
+                        $mine = @(Get-InfsFor -Target $t -Infs $infs); if (-not $mine) { continue }
+                        $best = $mine[0]; $next = $mine | Where-Object { $out -notcontains $_.Path } | Select-Object -First 1
+                        if ($out -contains $best.Path -and $next -and (Compare-DriverVersion $next.Version $best.Version) -ge 0) { $best = $next }
+                        if ($best.Version) { $t | Add-Member -NotePropertyMembers @{ Wanted = $best.Version; Versions = @($mine | ForEach-Object Version | Where-Object { $_ } | Select-Object -Unique) } -Force }
+                        if ($t.Same -or $out -notcontains $best.Path) { continue }
+                        # It goes without, unless Windows would have kept the installed driver anyway.
+                        $has = $devices | Where-Object PnpId -eq $t.PnpId | Select-Object -First 1
+                        if ($has.State -eq 'Vendor' -and $has.DriverDate -and $best.Date -and -not (Test-WindowsPrefers -Version $best.Version -Date $best.Date -Device $has -Ids $best.Ids)) { continue }
+                        $t.Held = @($unasked | Where-Object Path -eq $best.Path | ForEach-Object Devices); $t.HeldIn = Split-Path $best.Path -Parent
+                    }
+                    if (@($targets | Where-Object Held)) { Add-HwIdCache -Url $Item.Url -Infs $infs }   # the next start goes by them, names those devices and asks
+                    # An older file for a device that goes without: only when it has no maker's driver yet, that beats none. And no file just for
+                    # devices it has nothing newer for.
+                    $go = @($targets | Where-Object { -not $_.Same -and -not ($_.Held -and $_.State -eq 'Vendor') })
+                    $out += @($infs | Where-Object { $i = $_; $out -notcontains $i.Path -and @($targets | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count -and -not @($go | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count } | ForEach-Object Path)
+                    $use = @($infs | Where-Object { $out -notcontains $_.Path })
+                    $nothing = -not @($use | Where-Object { $i = $_; @($go | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count }).Count
+                    if ($nothing) { Write-Log 'Nothing in it is to be installed.'; break }   # why: the check below says it for each device
+                }
+                Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
+                Install-InfFolders -Folders $plan.Folders -Name $name -Skip $out
             }
             'Exe' {
                 $code = Invoke-Program -FilePath $plan.Path -Arguments $plan.Args -TimeoutMinutes 20
@@ -460,11 +481,12 @@ function Install-DriverItem {
         }
         $last = $script:Results.Count - 1
         $check = $null
-        if ($last -ge $resultsBefore -and $script:Results[$last].Status -eq 'OK' -and @($Item.Targets).Count) {
-            Write-Log 'Checking which driver the device uses now...'
-            $check = Get-DriverInstallCheck -Item $Item -RebootPending:($script:Results[$last].Detail -match 'reboot')
-            $script:Results.RemoveAt($last)
+        if ($nothing -or ($last -ge $resultsBefore -and $script:Results[$last].Status -eq 'OK' -and @($Item.Targets).Count)) {
+            $pending = -not $nothing -and $script:Results[$last].Detail -match 'reboot'
+            if (-not $nothing) { Write-Log 'Checking which driver the device uses now...'; $script:Results.RemoveAt($last) }
+            $check = Get-DriverInstallCheck -Item $Item -RebootPending:$pending -NotRun:$nothing
             Add-Result -Task $name -Status $check.Status -Detail $check.Detail
+            $last = $script:Results.Count - 1
             if ($check.Manual) { Add-ManualStep -Title $check.Title -Task $name -Url 'devmgmt.msc' -Details $check.Manual }
             foreach ($x in $check.Left) { $script:DeviceNotes[$x.PnpId] = $(if ($x.Reason -eq 'held') { "a driver was found, but $($x.Why)" } else { "installing $($Item.Title) $($Item.Version) didn't work$(if ($script:RebootNeeded) { ' yet - restart first' })" }) }
         }

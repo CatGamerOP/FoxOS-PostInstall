@@ -70,6 +70,15 @@ function Test-WindowsPrefers {
     return ($days -ge 2 -or ($days -gt -2 -and (Compare-DriverVersion $Version $Device.DriverVersion) -gt 0))
 }
 
+# Is a driver whose .inf file is known (-Ids: what it lists) newer than what a device uses? Made more exactly for the device, Windows
+# takes a higher version although its date is older.
+function Test-NewerFile {
+    param([string]$Version, $Date, [Parameter(Mandatory)]$Device, $Ids)
+    if (Test-NewerDriver -Version $Version -Date $Date -Device $Device) { return $true }
+    if (-not $Ids -or -not (Test-WindowsPrefers -Version $Version -Date $Date -Device $Device -Ids $Ids)) { return $false }
+    return (Test-NewerDriver -Version $Version -Device $Device)
+}
+
 # DisplayVersion of an installed program (Programs and Features), '' if not installed.
 function Get-InstalledProgramVersion {
     param([Parameter(Mandatory)][string]$NamePattern)
@@ -101,7 +110,7 @@ function Get-DriverOffer {
     # A package is named after one of the devices it is for. Whether one of them needs to be asked about goes by the device itself.
     $cat = if ($d.Category -in $script:AskFirst) { $d.Category } else { $Cand.Item.Category }
     $date = Get-CandidateDate $Cand
-    $newer = [bool]($Cand.Exact -and (Test-NewerDriver -Version $Cand.Ver -Date $date -Device $d))
+    $newer = [bool]($Cand.Exact -and (Test-NewerFile -Version $Cand.Ver -Date $date -Device $d -Ids $Cand.Ids))
     $stamp = { param($v, $when) if ($when -and $cat -eq 'Software') { '{0} ({1:yyyy-MM-dd})' -f $v, $when } else { $v } }   # their version numbers can go down
     $update = 'update {0} -> {1}' -f (& $stamp $d.DriverVersion $d.DriverDate), (& $stamp $Cand.Ver $date)
     switch ($d.State) {
@@ -331,44 +340,37 @@ function Select-MatchingDrivers {
     }
     # Candidates: (driver, device) pairs. Exact = the driver version is the real driver version for
     # that device (from its .inf, the catalog, or Intel's own package), so it can be compared.
-    # InfDate and InfIds: what the .inf that lists the device says itself, for what Windows would do with it.
     $cands = New-Object System.Collections.Generic.List[object]
-    $held = @{}
+    $files = @{}   # package -> what its .inf files say
     foreach ($it in $rest) {
         if ($mePick -and $it.Id -eq $mePick.Id) {
             $it.Match = 'ME controller'
             foreach ($d in $devices | Where-Object Category -eq 'ME') { $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 1; Exact = $true; Ver = $it.Version }) }
             continue
         }
-        # Its .inf files: read from the website above, or when it was unpacked (Install-DriverItem keeps what they list if that is more
-        # than its page says).
+        # Its .inf files: read from the website above, or kept when it was unpacked and held back (Install-DriverItem). They say more than
+        # the page a package was found on.
         $scan = if ((Test-ScannablePackage $it) -or $cache.ContainsKey($it.Url)) { Get-PackageHardwareIds -Item $it -Cache $cache } else { $null }
-        if ($scan -and $scan.Held.Count) { $held[$it.Id] = $scan.Held }
-        if ($it.HardwareIds.Count) {
+        if ($scan -and $scan.Ok -and $scan.Infs.Count) { $files[$it.Id] = $scan.Infs }
+        if ($it.HardwareIds.Count -and -not $files[$it.Id]) {
             $it.Match = 'hardware ID'
-            $by = @{}
             foreach ($id in $it.HardwareIds) {
                 $key = ConvertTo-MatchId $id
                 if ($index.ContainsKey($key)) {
-                    foreach ($d in $index[$key]) { $by[$d.PnpId] = $true; $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version }) }
-                }
-            }
-            foreach ($inf in @(if ($scan) { $scan.Infs })) {
-                foreach ($d in $devices | Where-Object { -not $by[$_.PnpId] -and (Get-MatchRank -Device $_ -DriverIds $inf.Set) -ge 0 }) {
-                    $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }); InfDate = $inf.Date; InfIds = $inf.Set })
+                    foreach ($d in $index[$key]) { $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version }) }
                 }
             }
             continue
         }
-        if ($scan -and $scan.Ok -and $scan.Infs.Count) {
+        if ($files[$it.Id]) {
             $it.Match = 'hardware ID'
             foreach ($inf in $scan.Infs) {
-                if (-not $inf.Set.Overlaps($allIds)) { continue }
-                $common = [Collections.Generic.HashSet[string]]::new($inf.Set)
+                if (-not $inf.Ids.Overlaps($allIds)) { continue }
+                $common = [Collections.Generic.HashSet[string]]::new($inf.Ids)
                 $common.IntersectWith($allIds)
                 foreach ($id in $common) {
                     foreach ($d in $index[$id]) {
-                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }); InfDate = $inf.Date; InfIds = $inf.Set })
+                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Version; Ver = $(if ($inf.Version) { $inf.Version } else { $it.Version }); Date = $inf.Date; Ids = $inf.Ids })
                     }
                 }
             }
@@ -382,21 +384,14 @@ function Select-MatchingDrivers {
         }
     }
 
-    # The devices a package would change without being asked: see above. Once more with what its .inf says itself, as the installation will
-    # do it; what was offered so far stays offered.
+    # The devices a package would change without being asked: see above.
     $chosen = { param($Device) -not $Only -or $Only -contains $Device.PnpId }
     $settled = @($devices | Where-Object { -not (& $chosen $_) } | ForEach-Object PnpId)
     $side = @{}
-    $note = { param($Item, $Device) if (-not $side.ContainsKey($Item.Id)) { $side[$Item.Id] = [ordered]@{} }; $side[$Item.Id][$Device.PnpId] = $Device }
     foreach ($c in $cands) {
-        $done = $settled -contains $c.Device.PnpId
-        $hit = Test-UnaskedChange -Cand $c -Settled:$done
-        if (-not $hit -and $c.InfIds) { $hit = Test-UnaskedChange -Settled:$done -Cand ([pscustomobject]@{ Item = $c.Item; Device = $c.Device; Ver = $c.Ver; Exact = $c.Exact; Date = $c.InfDate; Ids = $c.InfIds }) }
-        if ($hit) { & $note $c.Item $c.Device }
-    }
-    # And those it was held back for the last time, as long as they still have the driver they had then.
-    foreach ($it in $rest) {
-        foreach ($h in @($held[$it.Id])) { foreach ($d in $devices | Where-Object { $h -and $_.PnpId -eq $h.Id -and [string]$_.DriverVersion -eq $h.Ver }) { & $note $it $d } }
+        if (-not (Test-UnaskedChange -Cand $c -Settled:($settled -contains $c.Device.PnpId))) { continue }
+        if (-not $side.ContainsKey($c.Item.Id)) { $side[$c.Item.Id] = [ordered]@{} }
+        $side[$c.Item.Id][$c.Device.PnpId] = $c.Device
     }
 
     # Best package per device: of those worth offering (all, if none is) the exact match first, then the newest driver
@@ -432,7 +427,7 @@ function Select-MatchingDrivers {
         $main = $offers[0]
         $it.Devices = @($offers | ForEach-Object { "$($_.Hit.Device.Name) - $(@(@(Get-DeviceSearchIds $_.Hit.Device) + @($_.Hit.Device.Ids))[0])" } | Select-Object -Unique)
         # (Rank 1: matched by the kind of device only, so the version is the package's and not surely the driver's.)
-        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Category = $_.Hit.Device.Category; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Ids = @($_.Hit.Device.Ids); Wanted = $(if ($_.Hit.Exact -and $_.Hit.Rank -ge 2) { $_.Hit.Ver } else { '' }) } })
+        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Category = $_.Hit.Device.Category; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Ids = @($_.Hit.Device.Ids); Wanted = $(if ($_.Hit.Exact -and $_.Hit.Rank -ge 2) { $_.Hit.Ver } else { '' }); Ask = $_.Hit.Device.State -ne 'Missing' -and $_.Hit.Device.Category -in $script:AskFirst } })
         $it.Settled = $settled
         $more = if ($offers.Count -gt 1) { " (+$($offers.Count - 1) more)" } else { '' }
         $it.Reason = "$($main.Hit.Device.Name)$more - $($main.Text)"
@@ -444,6 +439,11 @@ function Select-MatchingDrivers {
         # (Nobody ticks this one by itself: then every device it is offered for is meant when somebody does.)
         $meant = if ($main.Tick) { @($main.Hit.Device.PnpId) } else { @($offers | ForEach-Object { $_.Hit.Device.PnpId }) }
         $others = @(if ($side.ContainsKey($it.Id)) { $side[$it.Id].Values | Where-Object { $meant -notcontains $_.PnpId } })
+        # With its .inf files known: also what the installation would hold it back for (Install-DriverItem asks the same function).
+        if ($files[$it.Id]) {
+            $more = @(Get-UnaskedInfs -Item $it -Infs $files[$it.Id] -Devices $devices | Where-Object { $_.For.Count } | ForEach-Object { $_.Others })
+            $others += @($devices | Where-Object { $more -contains $_.PnpId -and @($others | ForEach-Object PnpId) -notcontains $_.PnpId })
+        }
         if ($others) {
             $it.Recommended = $false
             $it.AlsoIds = @($others | ForEach-Object PnpId)

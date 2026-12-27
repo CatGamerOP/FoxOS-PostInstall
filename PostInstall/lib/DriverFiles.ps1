@@ -276,12 +276,11 @@ function Save-HwIdCache {
     } catch { Write-Log "Couldn't save the hardware ID cache: $($_.Exception.Message)" 'Warn' }
 }
 
-# Keeps what the .inf files of an unpacked package list, for the next start: its page can say less. -Held: the devices because of which it was
-# held back (Id = PnpId, Ver = their driver then), so that they are named and asked about (Select-MatchingDrivers).
+# Keeps what the .inf files of an unpacked package list, for the next start (Select-MatchingDrivers): its page can say less.
 function Add-HwIdCache {
-    param([Parameter(Mandatory)][string]$Url, $Infs, $Held = @())
+    param([Parameter(Mandatory)][string]$Url, $Infs)
     $cache = Read-HwIdCache
-    $cache[$Url] = [pscustomobject]@{ Infs = @($Infs | Where-Object { $_.Kind -eq 'Driver' -and $_.Ids.Count } | ForEach-Object { ConvertTo-InfEntry -Inf $_ -Name ([IO.Path]::GetFileName($_.Path)) }); InfFiles = @($Infs).Count; Read = (Get-Date).ToString('s'); Held = @($Held) }
+    $cache[$Url] = [pscustomobject]@{ Infs = @($Infs | Where-Object { $_.Kind -eq 'Driver' -and $_.Ids.Count } | ForEach-Object { ConvertTo-InfEntry -Inf $_ -Name ([IO.Path]::GetFileName($_.Path)) }); InfFiles = @($Infs).Count; Read = (Get-Date).ToString('s') }
     Save-HwIdCache $cache
 }
 
@@ -327,18 +326,18 @@ function Read-PackageHardwareIdsParallel {
     return $results
 }
 
-# Returns @{ Ok; Infs = @( @{ Name; Ver; Date; Set } ); Held } for a driver item from the cache filled by Read-PackageHardwareIdsParallel
-# and Add-HwIdCache. Ok = $false when the package could not be read.
+# Returns @{ Ok; Infs } for a driver item from the cache filled by Read-PackageHardwareIdsParallel and Add-HwIdCache: its drivers as
+# Read-Inf returns them. Ok = $false when the package could not be read.
 function Get-PackageHardwareIds {
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][hashtable]$Cache)
     $entry = $Cache[$Item.Url]
-    if (-not $entry) { return [pscustomobject]@{ Ok = $false; Infs = @(); Held = @() } }
+    if (-not $entry) { return [pscustomobject]@{ Ok = $false; Infs = @() } }
     $infs = foreach ($inf in @($entry.Infs)) {
         if (-not $inf -or -not $inf.Ids) { continue }
         $m = [regex]::Match("$($inf.Date)", '^(\d{4})-(\d\d)-(\d\d)$')
-        [pscustomobject]@{ Name = $inf.Name; Ver = $inf.Ver; Date = $(if ($m.Success) { New-Object datetime ([int]$m.Groups[1].Value), ([int]$m.Groups[2].Value), ([int]$m.Groups[3].Value) }); Set = [Collections.Generic.HashSet[string]]::new([string[]]@($inf.Ids)) }
+        [pscustomobject]@{ Path = $inf.Name; Kind = 'Driver'; Version = [string]$inf.Ver; Date = $(if ($m.Success) { New-Object datetime ([int]$m.Groups[1].Value), ([int]$m.Groups[2].Value), ([int]$m.Groups[3].Value) }); Ids = [Collections.Generic.HashSet[string]]::new([string[]]@($inf.Ids)) }
     }
-    return [pscustomobject]@{ Ok = $true; Infs = @($infs); Held = @($entry.Held | Where-Object { $_ }) }
+    return [pscustomobject]@{ Ok = $true; Infs = @($infs) }
 }
 
 # ---------------------------------------------------------------- unpacked packages
@@ -393,41 +392,64 @@ function Test-InfChanges {
 # - those that are only for such devices,
 # - those that are for a picked device too, when the other one isn't changed without asking (a storage controller that works, say).
 #   For names the devices (PnpId) that go without their driver because of that.
+# - those that would take a picked device back to an older version. Picked isn't a target the package has nothing newer for (Same).
 # Fine is what the customer has agreed to: the item's Targets, and AlsoIds, which the question before Start has named. (Files for
 # devices this PC doesn't have do nothing. What drives software components, such as sound effects, belongs to the drivers next to it
 # and has to stay together with them.) -Devices: all that are there.
 function Get-UnaskedInfs {
     param([Parameter(Mandatory)]$Item, $Infs, $Devices)
-    $targets = @($Item.Targets)
-    if (-not $targets.Count) { return }
+    if (-not @($Item.Targets).Count) { return }
+    $targets = @($Item.Targets | Where-Object { -not $_.Same })
     $picked = @($targets | ForEach-Object PnpId)
     $rest = @($Devices | Where-Object { $picked -notcontains $_.PnpId -and -not @($_.Ids | Where-Object { $_ -like 'SWC\*' }).Count })
+    $mine = @($Devices | Where-Object { $picked -contains $_.PnpId -and $_.State -eq 'Vendor' -and @($Item.AlsoIds) -notcontains $_.PnpId })
     # (Most files are for no device of this PC: those are out with one look, a board's sound package has hundreds.)
     $there = New-Object 'System.Collections.Generic.HashSet[string]'
-    foreach ($d in $rest) { foreach ($id in @($d.Ids)) { if ($id) { [void]$there.Add((ConvertTo-MatchId $id)) } } }
+    foreach ($d in $rest + $mine) { foreach ($id in @($d.Ids)) { if ($id) { [void]$there.Add((ConvertTo-MatchId $id)) } } }
     foreach ($i in $Infs | Where-Object { $_.Kind -ne 'Component' -and $_.Ids.Overlaps($there) }) {
         $others = @($rest | Where-Object { Test-InfLists -Inf $i -Device $_ })
-        if (-not $others) { continue }
         $for = @($targets | Where-Object { Test-InfLists -Inf $i -Device $_ })
-        if ($for) {
-            $others = @($others | Where-Object { @($Item.AlsoIds) -notcontains $_.PnpId -and (Test-InfChanges -Inf $i -Device $_ -Item $Item) })
-            if (-not $others) { continue }
-        }
+        if ($for) { $others = @($others | Where-Object { @($Item.AlsoIds) -notcontains $_.PnpId -and (Test-InfChanges -Inf $i -Device $_ -Item $Item) }) }
+        $back = @($mine | Where-Object { (Test-InfDrives -Inf $i -Device $_) -and (Test-StepBack -Inf $i -Device $_) })
+        $others += $back; $for = @($for | Where-Object { @($back | ForEach-Object PnpId) -notcontains $_.PnpId })
+        if (-not $others) { continue }
         [pscustomobject]@{
             Path = $i.Path; For = @($for | ForEach-Object PnpId)
             Devices = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique)
-            Others = @($others | ForEach-Object { [pscustomobject]@{ Id = $_.PnpId; Ver = [string]$_.DriverVersion } })
+            Others = @($others | ForEach-Object PnpId)
         }
     }
+}
+
+# Would Windows go back to an older version of a device's driver with this .inf, because of its date or because it is made more exactly for it?
+function Test-StepBack {
+    param([Parameter(Mandatory)]$Inf, [Parameter(Mandatory)]$Device)
+    return ($Device.State -eq 'Vendor' -and $Inf.Version -and (Test-SameDriverLine $Inf.Version $Device.DriverVersion) -and (Compare-DriverVersion $Inf.Version $Device.DriverVersion) -lt 0 -and
+        (Test-WindowsPrefers -Version $Inf.Version -Date $Inf.Date -Device $Device -Ids $Inf.Ids))
+}
+
+# Has one of these .inf files a newer driver for a device than it uses right now (-Device)? Only the number counts: when Windows keeps the
+# installed one all the same, because of its date, the result has to say so.
+function Test-BringsNewer {
+    param($Infs, $Device)
+    if (-not $Device -or $Device.State -ne 'Vendor') { return $true }
+    $undated = $Device.PSObject.Copy(); $undated.DriverDate = $null
+    return [bool]@($Infs | Where-Object { -not $_.Version -or (Test-NewerDriver -Version $_.Version -Device $undated) -or (Test-NewerDriver -Version $_.Version -Date $_.Date -Device $Device) }).Count
+}
+
+# The .inf files that drive a device, the one Windows would take first: made more exactly for it, then newer by date, then by version.
+function Get-InfsFor {
+    param([Parameter(Mandatory)]$Target, $Infs)
+    return @($Infs | Where-Object { Test-InfDrives -Inf $_ -Device $Target } | Sort-Object @{ e = { Get-MatchRank -Device $Target -DriverIds $_.Ids } },
+            @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $true }, @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true })
 }
 
 # Which version does the package really have for each of the item's devices? Its page can say another one, and a board's package can
 # hold several. Wanted: the one that Windows should pick; Versions: all of them.
 function Set-WantedVersions {
     param([Parameter(Mandatory)]$Item, $Infs)
-    $order = @{ e = { Get-MatchRank -Device $t -DriverIds $_.Ids } }, @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $true }, @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }
     foreach ($t in @($Item.Targets)) {
-        $has = @($Infs | Where-Object { $_.Version -and (Test-InfDrives -Inf $_ -Device $t) } | Sort-Object $order)
+        $has = @(Get-InfsFor -Target $t -Infs $Infs | Where-Object Version)
         if ($has) { $t | Add-Member -NotePropertyMembers @{ Wanted = $has[0].Version; Versions = @($has | ForEach-Object Version | Select-Object -Unique) } -Force }
     }
 }
