@@ -108,7 +108,8 @@ For a new release:
    NVIDIA App does. Cards whose support has ended (GTX 900 and 10: 582.x, GTX 600 and 700: 475.x) don't get anything newer than
    that branch; without an answer from NVIDIA, 590 and newer is left out for everything older than RTX 20 and GTX 16. When no
    driver on the Drive supports the card, NVIDIA's own one takes its place: downloaded from nvidia.com and opened only when
-   NVIDIA has signed it. The result says which driver the card really uses afterwards, so a closed installer isn't an OK.
+   NVIDIA has signed it. (If the Drive folder can't be read, nobody knows what fits: then it opens in the browser, and only cards
+   whose support has ended get NVIDIA's own one.) The result says which driver the card really uses afterwards, so a closed installer isn't an OK.
    NVCleanstall (the other driver option) runs from the Desktop when it's there, else from where it's installed;
    if it's neither, winget installs it (`TechPowerUp.NVCleanstall`). NVIDIA Control Panel: the appx from
    `2. Tweaking\GPU\NVIDIA`, else (or if that fails) the same app from the Microsoft Store (`9NF8H0H7WMLT`).
@@ -136,17 +137,18 @@ For a new release:
    with the built-in Administrator account. ExitLag brings out a new version every few weeks and has no "latest" link, so
    the script asks its download server for the version numbers that can follow the one in `config\apps.json` and takes
    the newest.
-   Every app installed with winget is looked up in Programs and Features afterwards: winget also says OK when an installer has
-   only opened. Those that wait for clicks (`Clicks` in `config\apps.json`, today Razer Synapse) come last, and an installer
+   Every app and browser installed with winget is looked up afterwards (Programs and Features, or its files): winget also says
+   OK when an installer has only opened. Those that wait for clicks (`Clicks` in `config\apps.json`, today Razer Synapse) come last, and an installer
    that isn't done after 30 minutes is stopped, so the rest doesn't wait for it.
    Browser tweaks are ticked by default (skipped if the browser wasn't picked). So are the Discord and Spotify debloat scripts,
    unless that app was there before. They close their app, so they run right after it was installed, without a window or a
    question: whether Discord's overlay goes too is a box of its own (off by default). For Discord the script first waits until
-   its modules are there, which takes about ten seconds.
+   its modules are there, which takes about ten seconds; if they aren't after two minutes, it runs at the end instead.
    Also on the System & Tweaks tab, ticked by default:
-   - installed apps don't start with Windows: the autostart entries that weren't there before are switched off the way Task
-     Manager does it, so Task Manager > Startup apps turns each one on again. Left on: programs that have to run to do their
-     job (mouse, keyboard and RGB software, volume control, Parsec; `AutostartKeep` in `config\settings.json`).
+   - installed apps don't start with Windows: the autostart entries that came with the browsers and apps are switched off the
+     way Task Manager does it, so Task Manager > Startup apps turns each one on again. Left on: what the drivers bring along
+     or lies in the Windows folder, and programs that have to run to do their job (mouse, keyboard and RGB software, volume
+     control, Parsec; `AutostartKeep` in `config\settings.json`).
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
      itself is on the Apps tab). Afterburner is closed first if it's running.
    - guide step 9: OpenRGB (latest release from openrgb.org, winget if that fails) and PawnIO. OpenRGB is installed

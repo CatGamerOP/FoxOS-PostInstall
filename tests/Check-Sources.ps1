@@ -5,8 +5,10 @@
 
 .DESCRIPTION
     GitHub runs this every week (.github\workflows\checks.yml) and sends an e-mail when something is gone. Run it before a release too.
-      GONE      customers can't get this any more (removed from winget, address not found): the exit code is 1
-      unclear   the server refuses scripts or didn't answer in three tries: open the address yourself now and then
+      GONE      customers can't get this any more: removed from winget, address not found, or the source answers but no longer has
+                what the app looks for (a renamed file, an empty folder, a changed page). The exit code is 1, also when most
+                sources can't be reached.
+      unclear   the server refuses or didn't answer in three tries: open the address yourself now and then
     Websites that only refuse scripts are named in one line; the app opens those in the customer's browser anyway.
 
 .PARAMETER NoWinget
@@ -25,11 +27,17 @@ Add-Type -AssemblyName System.Net.Http
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $good = New-Object Collections.Generic.List[string]; $gone = New-Object Collections.Generic.List[string]; $unclear = New-Object Collections.Generic.List[string]; $refusing = New-Object Collections.Generic.List[string]
 function Note { param([string]$What, [string]$State, [string]$Why = '') $line = if ($Why) { "$What - $Why" } else { $What }; switch ($State) { 'ok' { $good.Add($line) } 'gone' { $gone.Add($line) } default { $unclear.Add($line) } } }
-# Runs a piece of the app that throws when a source doesn't answer.
+# Runs a piece of the app that asks a source, up to three times. When it still throws: unclear if the source couldn't be reached or is
+# busy, else gone (it answered, but without what the app needs).
+$noAnswer = 'timed? ?out|unable to connect|could not be (resolved|established)|connection (was|that)|underlying connection|trust relationship|\((401|403|407|429|5\d\d)\)|did not answer|no answer|neither service answered|busy|limit is used up'
 function Try-Source {
     param([string]$What, [scriptblock]$Body)
-    try { $r = & $Body 6>$null 3>$null; Note $What 'ok' ([string]$r) }
-    catch { if ($_.Exception.Message -match 'refused the automated request$') { $refusing.Add($What) } else { Note $What 'unclear' $_.Exception.Message } }
+    foreach ($pause in 0, 5, 15) {
+        Start-Sleep -Seconds $pause
+        try { $r = & $Body 6>$null 3>$null; Note $What 'ok' ([string]$r); return } catch { $why = $_.Exception.Message }
+        if ($why -match 'refused the automated request$') { $refusing.Add($What); return }
+    }
+    Note $What $(if ($why -match $noAnswer) { 'unclear' } else { 'gone' }) $why
 }
 
 # Asks for addresses, all at once and up to three times, without downloading them: address -> State (ok, moved, refused, gone,
@@ -146,7 +154,7 @@ foreach ($id in $store.Keys) {
 $links = [ordered]@{}   # address -> what for
 $files = [ordered]@{}   # the same, but it has to be a file
 foreach ($a in $apps) {
-    if ($a.Download) { try { $files[(Resolve-DownloadUrl -Url $a.Download 6>$null)] = $a.Name } catch { Note "$($a.Name) ($($a.Download))" 'unclear' $_.Exception.Message } }
+    if ($a.Download) { Try-Source "$($a.Name): newest version" { $u = Resolve-DownloadUrl -Url $a.Download; $files[$u] = $a.Name; $u } }
     if ($a.Url -match '^https?:') { $links[[string]$a.Url] = "$($a.Name): website" }
     if ($a.AfterUrl -match '^https?:') { $links[[string]$a.AfterUrl] = "$($a.Name): link in the checklist" }
 }
@@ -163,13 +171,17 @@ foreach ($a in $apps | Where-Object GitHub) {
         $files[[string]$x.browser_download_url] = $a.Name; $rel.tag_name
     }
 }
-Try-Source "this app's own update" { $r = Get-LatestRelease -Config $settings.Update; $files[[string](@($r.assets | Where-Object name -eq $settings.Update.Asset)[0].browser_download_url)] = "this app's update package"; $r.tag_name }
+Try-Source "this app's own update" {
+    $r = Get-LatestRelease -Config $settings.Update; $x = @($r.assets | Where-Object name -eq $settings.Update.Asset) | Select-Object -First 1
+    if (-not $x) { throw "release $($r.tag_name) has no $($settings.Update.Asset): no copy can update itself" }
+    $files[[string]$x.browser_download_url] = "this app's update package"; $r.tag_name
+}
 
 # ---------------- driver sources
 foreach ($c in @('GTX 1080', '1B80'), @('RTX 4070', '2786'), @('GTX 760', '1187')) {
     Try-Source "NVIDIA's driver for a $($c[0])" {
         $d = Get-NvidiaCardDriver -PnpId "PCI\VEN_10DE&DEV_$($c[1])&SUBSYS_00001043"
-        if (-not $d) { throw 'no answer that the app understands' }
+        if (-not $d) { $h = (Get-Answers -Urls 'https://gfwsl.geforce.com/')['https://gfwsl.geforce.com/']; throw $(if ($h.State -eq 'unclear') { "no answer ($($h.Why))" } else { 'NVIDIA answers, but not in a way the app understands' }) }
         if ([bool]$d.Ended -ne ($c[0] -like 'GTX*')) { throw "unexpected: $($d.Version) is called '$($d.Name)'" }
         $files[$d.Url] = "NVIDIA driver $($d.Version)"; "$($d.Version) $($d.Name)"
     }
@@ -206,8 +218,9 @@ foreach ($u in $invites.Keys) {
 
 # ---------------- result
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-$title = if ($gone.Count) { "$($gone.Count) of $($good.Count + $gone.Count + $unclear.Count) sources are gone" } else { "Nothing is gone ($($good.Count) sources fine, $($unclear.Count) unclear)" }
-Write-Host ''; Write-Host "$title - $([int]$clock.Elapsed.TotalSeconds) s, packages looked up with $(if ($byWinget) { 'winget' } else { 'GitHub' })" -ForegroundColor $(if ($gone.Count) { 'Red' } else { 'Green' })
+$blind = $unclear.Count -gt $good.Count
+$title = if ($gone.Count) { "$($gone.Count) of $($good.Count + $gone.Count + $unclear.Count) sources are gone" } elseif ($blind) { "Most sources could not be reached ($($unclear.Count) of $($good.Count + $unclear.Count)): nothing was checked" } else { "Nothing is gone ($($good.Count) sources fine, $($unclear.Count) unclear)" }
+Write-Host ''; Write-Host "$title - $([int]$clock.Elapsed.TotalSeconds) s, packages looked up with $(if ($byWinget) { 'winget' } else { 'GitHub' })" -ForegroundColor $(if ($gone.Count -or $blind) { 'Red' } else { 'Green' })
 foreach ($l in $gone) { Write-Host "GONE     $l" -ForegroundColor Red }
 foreach ($l in $unclear) { Write-Host "unclear  $l" -ForegroundColor Yellow }
 $refusing = @($refusing | Select-Object -Unique) -join ', '
@@ -217,4 +230,4 @@ if ($env:GITHUB_STEP_SUMMARY) {
     $md = @("## $title") + $(if ($gone.Count) { '', '**Gone: customers can''t get these any more**', '' + ($gone | ForEach-Object { "- $_" }) }) + $(if ($unclear.Count) { '', 'Unclear (the server refuses scripts or did not answer): open them yourself now and then', '' + ($unclear | ForEach-Object { "- $_" }) }) + $(if ($refusing) { '', "Websites that refuse scripts, as always: $refusing" })
     Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $md -Encoding UTF8
 }
-exit [int]($gone.Count -gt 0)
+exit [int]($gone.Count -gt 0 -or $blind)

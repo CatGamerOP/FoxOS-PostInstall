@@ -8,6 +8,7 @@ a folder of their own in TEMP, and downloads, installers and GitHub's answers ar
 ```
 powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
 powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Only Update
+powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     # as on a PC with Turkish region settings
 ```
 
 | Test | What it checks |
@@ -16,10 +17,13 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Only Update
 | Drivers, Catalog | which devices are looked up, which driver is newer, what is offered and ticked (made-up devices) |
 | DriverFit | a package that fits a device is never refused: small examples, then the packages Windows keeps on this PC (`-All` for every one) |
 | Nvidia | the right driver per card, and an honest result when its installer was closed |
-| Apps | results, time limit and order of the installs, scripts that ask something, Discord's modules |
+| Apps | results, time limit and order of the installs, browsers, scripts that ask something, Discord's modules |
+| Autostart | which programs are kept from starting with Windows, and which are left alone |
+| Main | the whole app from start to end with a made-up PC, a dry run that must not change anything, `Install.ps1` for an image, and that every function that is called exists |
 | Update | the self-update: folders, installed copies, files in use, two windows, broken releases, what is kept |
 | OldVersions | every version since 1.2.0 (from the git tags) updates itself to this one, also after an update that was cut off at any file |
-| Report, Window | the checklist, the page on the Desktop, the report without the customer's name, small screens, autostart entries |
+| Download | the real download code against a small web server on this PC: resuming, cut-off files, web pages instead of files |
+| Report, Window | the checklist, the page on the Desktop, the report without the customer's name, small screens |
 
 **Can the app still get everything it installs?** Asks winget, the Microsoft Store, every download address, the driver
 sites, NVIDIA, the Google Drive folder, the Discord invites and the links in the app; about 30 seconds:
@@ -28,7 +32,9 @@ sites, NVIDIA, the Google Drive folder, the Discord invites and the links in the
 powershell -ExecutionPolicy Bypass -File tests\Check-Sources.ps1
 ```
 
-Only `GONE` is an alarm. Some websites always refuse scripts; they are named in one line. Add `-Verbose` to list what is fine.
+`GONE` is an alarm: an address or package that isn't there any more, or a source that answers without what the app looks for (a
+renamed file, a changed page). So is a run in which most sources can't be reached. `unclear` isn't: a server that refuses or is
+busy right now. Some websites always refuse scripts; they are named in one line. Add `-Verbose` to list what is fine.
 
 GitHub runs both every Monday, and the tests on every push (`.github\workflows\checks.yml`), and sends an e-mail when one
 fails. It switches the Monday run off after 60 days without a change in the repository: **Actions > Checks > Enable** turns it
