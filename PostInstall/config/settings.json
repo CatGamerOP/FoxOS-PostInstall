@@ -104,6 +104,7 @@
     "ControlPanelStoreUrl": "https://apps.microsoft.com/detail/9NF8H0H7WMLT",
     "ProfileInspector": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\nvidiaProfileInspector.exe",
     "ProfileFile": "2. Tweaking\\GPU\\NVIDIA\\nvidiaProfileInspector\\FoxOS Main.nip",
+    "DriverPageUrl": "https://www.nvidia.com/en-us/drivers/",
     "NvidiaAppStoreId": "XP8CLZL93F5Z4P",
     "NvidiaAppUrl": "https://www.nvidia.com/en-us/software/nvidia-app/"
   },
@@ -127,6 +128,8 @@
     }
   },
 
+  "SupportUrl": "https://discord.gg/4Gg8n6WhPN",
+  "AutostartKeep": "SteelSeries|Corsair|iCUE|LGHUB|Logi|SignalRgb|Stream ?Deck|Elgato|Volume Controller|Razer|NZXT|Woot|Parsec",
   "AppTweaks": {
     "DiscordDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Discord Debloat by CatGamerOP (run twice).bat",
     "SpotifyDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Spotify Debloat by CatGamerOP.bat"

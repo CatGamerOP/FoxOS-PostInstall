@@ -1136,7 +1136,7 @@ function Get-DriverCatalog {
     if ($Offline) {
         $status.Message = 'No internet connection - driver lists could not be downloaded.'
     } elseif ($Hw.IsLaptop -or $Hw.BoardVendor -notin 'ASUS', 'ASRock', 'Gigabyte', 'MSI') {
-        $status.Message = "Automatic board driver lookup supports ASUS, ASRock, Gigabyte and MSI desktop boards. Use the manufacturer's support page for this PC."
+        $status.Message = 'Drivers are looked up in the Microsoft Update Catalog. (The list on the maker''s own site is read for ASUS and ASRock desktop boards.)'
     } elseif ($Hw.BoardVendor -eq 'MSI') {
         $status.Message = "msi.com does not allow automated requests, so MSI drivers can't be listed here. The MSI support page for $($Hw.BoardProduct) will be opened."
     } else {
@@ -1533,7 +1533,7 @@ function Complete-InstallerResult {
     switch ($Code) {
         0       { Add-Result -Task $Name -Status OK -Detail $(if ($Interactive) { 'installer finished' } else { '' }) }
         { $_ -in 3010, 1641 } { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'reboot required' }
-        default { Add-Result -Task $Name -Status Failed -Detail "installer exit code $Code" }
+        default { Add-Result -Task $Name -Status Failed -Detail (Get-InstallerErrorText -Code $Code) }
     }
 }
 

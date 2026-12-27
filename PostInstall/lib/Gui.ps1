@@ -95,6 +95,16 @@ function Set-DarkNative {
     if ($Control.IsHandleCreated) { & $apply $Control $null } else { $Control.Add_HandleCreated($apply) }
 }
 
+# Size of a window (in unscaled pixels), but never larger than what the taskbar leaves free: a new PC without a graphics
+# driver can run at 1024x768, and laptops often scale everything to 150%.
+$script:UiRoom = $null   # tests set another screen size here
+function Set-UiSize {
+    param([Parameter(Mandatory)][Windows.Forms.Form]$Form, [Parameter(Mandatory)][int]$Width, [Parameter(Mandatory)][int]$Height, [int]$MinWidth, [int]$MinHeight)
+    $room = if ($script:UiRoom) { $script:UiRoom } else { [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Size }
+    if ($MinWidth) { $Form.MinimumSize = New-Object Drawing.Size([math]::Min((S $MinWidth), $room.Width), [math]::Min((S $MinHeight), $room.Height)) }
+    $Form.Size = New-Object Drawing.Size([math]::Min((S $Width), $room.Width), [math]::Min((S $Height), $room.Height))
+}
+
 function Set-UiWindow {
     param([Parameter(Mandatory)][Windows.Forms.Form]$Form)
     if (Test-DarkUi) {
@@ -341,6 +351,53 @@ function New-ScrollPage {
     return @($page, $flow)
 }
 
+# ---------------------------------------------------------------- waiting for the customer
+
+# A small window on top of everything for something only the customer can do. A question in the console would go unnoticed
+# behind other windows, so it's asked here, and the run goes on by itself after -Minutes. Returns $true for the first button.
+function Show-WaitWindow {
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Text, [string]$Ok = 'Done', [string]$Skip = 'Skip', [double]$Minutes = 15)
+    Write-Log "Waiting for you ($Title): see the small window on top - goes on by itself after $Minutes minutes." 'Warn'
+    $state = @{ Ok = $false; Until = (Get-Date).AddMinutes($Minutes) }
+    $w = New-Object Windows.Forms.Form
+    $w.Text = "FoxOS Post-Install - $Title"
+    $w.Font = $script:FontUi
+    $w.AutoScaleMode = 'None'
+    $w.FormBorderStyle = 'FixedDialog'
+    $w.MaximizeBox = $false
+    $w.MinimizeBox = $false
+    $w.StartPosition = 'CenterScreen'
+    $w.TopMost = $true
+    $w.AutoSize = $true
+    $w.AutoSizeMode = 'GrowAndShrink'
+    Set-UiIcon $w
+    Set-UiWindow $w
+    $flow = New-Flow
+    $flow.Padding = New-Object Windows.Forms.Padding((S 14))
+    $flow.Controls.Add((New-Label -Text $Text -MaxWidth (S 500)))
+    $left = New-Label -Text ' ' -Color (Get-UiColor 'Dim')
+    $flow.Controls.Add($left)
+    $bar = New-Flow -Direction 'LeftToRight'
+    $bar.Margin = New-Object Windows.Forms.Padding(0, (S 8), 0, 0)
+    $bOk = New-Button -Text $Ok -Width 150 -Accent
+    $bOk.Add_Click({ $state.Ok = $true; $w.Close() })
+    $bSkip = New-Button -Text $Skip -Width 150
+    $bSkip.Add_Click({ $w.Close() })
+    $bar.Controls.AddRange(@($bOk, $bSkip))
+    $flow.Controls.Add($bar)
+    $w.Controls.Add($flow)
+    $timer = New-Object Windows.Forms.Timer
+    $timer.Interval = 500
+    $tick = {
+        $rest = $state.Until - (Get-Date)
+        if ($rest.TotalSeconds -le 0) { $timer.Stop(); $w.Close() } else { $left.Text = 'Goes on by itself in {0}:{1:00}' -f [int][math]::Floor($rest.TotalMinutes), $rest.Seconds }
+    }
+    $timer.Add_Tick($tick)
+    $w.Add_Shown({ & $tick; $timer.Start(); $w.Activate() })
+    try { [void]$w.ShowDialog() } finally { $timer.Dispose(); $w.Dispose() }
+    return [bool]$state.Ok
+}
+
 # ---------------------------------------------------------------- selection window
 
 # Why an app with "TickIf" got ticked, by the hardware flag it names: the text, and the hardware field listing what was found.
@@ -369,7 +426,9 @@ function Show-PostInstallGui {
         [Parameter(Mandatory)]$Settings,
         $DetectedTimeZone,
         [bool]$Online = $true,
-        $NvidiaDrivers = @(),   # Get-NvidiaDriveDrivers: the FoxOS drivers on Google Drive
+        $NvidiaDrivers = @(),   # Get-NvidiaDriveDrivers: the FoxOS drivers on Google Drive that support this card
+        [int]$NvidiaUnfit = 0,  # how many there are that don't
+        $NvidiaOfficial = $null,  # Get-NvidiaCardDriver: NVIDIA's own newest driver for this card
         [string[]]$InstalledApps = @(),   # Get-InstalledApps: shown as installed and left unticked
         $RgbInstalled = $null,  # Get-RgbToolsInstalled: step 9 is left unticked when OpenRGB and PawnIO both are (and OpenRGB's service is off)
         [string]$SnapshotDir    # testing aid: save a PNG of every tab and close instead of waiting for the user
@@ -381,8 +440,7 @@ function Show-PostInstallGui {
     $form.Text = $Settings.Title
     $form.Font = $script:FontUi
     $form.AutoScaleMode = 'None'
-    $form.Size = New-Object Drawing.Size((S 1010), (S 760))
-    $form.MinimumSize = New-Object Drawing.Size((S 820), (S 600))
+    Set-UiSize $form -Width 1010 -Height 760 -MinWidth 820 -MinHeight 600
     $form.StartPosition = 'CenterScreen'
     Set-UiIcon $form
     Set-UiWindow $form
@@ -425,7 +483,7 @@ function Show-PostInstallGui {
     $start.Anchor = 'Right,Top'
     $cancel.Anchor = 'Right,Top'
     $footer.Controls.AddRange(@($start, $cancel))
-    $note = if ($script:IsDryRun) { 'DRY RUN: nothing will be downloaded or installed.' } elseif (-not $Online) { 'No internet connection: only offline steps will work.' } else { 'Nothing is installed until you press Start. Progress is shown in the console window.' }
+    $note = if ($script:IsDryRun) { 'DRY RUN: nothing will be downloaded or installed.' } elseif (-not $Online) { 'No internet connection: only offline steps will work.' } else { 'Nothing is installed until you press Start. Progress is in the black window' + $(if ($Hw.HasNvidia) { ', and the NVIDIA installer needs your clicks.' } else { '.' }) }
     $noteLbl = New-Label -Text $note -Color $(if ($script:IsDryRun -or -not $Online) { Get-UiColor 'Bad' } else { Get-UiColor 'Dim' })
     $noteLbl.Location = New-Object Drawing.Point((S 12), (S 16))
     $footer.Controls.Add($noteLbl)
@@ -556,22 +614,29 @@ function Show-PostInstallGui {
         $nv.DriveList.Font = $script:FontUi
         $nv.DriveList.Margin = New-Object Windows.Forms.Padding((S 24), 0, (S 3), (S 6))
         if ($nvList.Count) { foreach ($d in $nvList) { [void]$nv.DriveList.Items.Add($d.Label) } }
+        elseif ($NvidiaUnfit) { [void]$nv.DriveList.Items.Add('None of the FoxOS drivers supports this card'); $nv.Drive.Enabled = $false }
         else { [void]$nv.DriveList.Items.Add("Couldn't list the folder - it opens in your browser instead") }
         $nv.DriveList.SelectedIndex = 0
         Set-UiCombo $nv.DriveList
+        # NVIDIA's own package: only offered when there is no FoxOS driver for the card.
+        $nv.Official = if ($NvidiaOfficial -and -not $nvList.Count) { New-RadioButton -Text "NVIDIA's own driver $($NvidiaOfficial.Version), the newest one for this card - downloads it and opens its installer" } else { $null }
         $nv.NVCleanstall = New-RadioButton -Text 'NVCleanstall (from the Desktop, or installed with winget) - builds the newest driver without the NVIDIA App'
         $nv.Skip = New-RadioButton -Text "Don't install a driver now"
-        $in.Controls.AddRange(@($nv.Drive, $nv.DriveList, $nv.NVCleanstall, $nv.Skip))
+        $in.Controls.AddRange(@(@($nv.Drive, $nv.DriveList, $nv.Official, $nv.NVCleanstall, $nv.Skip) | Where-Object { $_ }))
 
-        # Ticked: no NVIDIA driver yet, or the newest Game Ready driver on the Drive is newer than the installed one.
+        # Ticked: no NVIDIA driver yet, or the newest one for this card (the Drive's Game Ready driver, else NVIDIA's own) is
+        # newer than the installed one.
         $newest = $nvList | Where-Object { -not $_.Studio -and $_.Version } | Select-Object -First 1
-        $isNewer = $newest -and $nvInstalled -and ((Compare-DriverVersion $newest.Version $nvInstalled) -gt 0)
-        if (-not $Hw.NvidiaDriverOk -or $isNewer) { $nv.Drive.Checked = $true } else { $nv.Skip.Checked = $true }
+        $newVersion = if ($newest) { $newest.Version } elseif ($nv.Official) { $NvidiaOfficial.Version } else { '' }
+        $isNewer = $newVersion -and $nvInstalled -and ((Compare-DriverVersion $newVersion $nvInstalled) -gt 0)
+        $pick = if ($Hw.NvidiaDriverOk -and -not $isNewer) { $nv.Skip } elseif ($nv.Official) { $nv.Official } elseif ($nv.Drive.Enabled) { $nv.Drive } else { $nv.NVCleanstall }
+        $pick.Checked = $true
         $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0
         $nv.Drive.Add_CheckedChanged({ $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0 })
         $nvNote = if (-not $nvInstalled) { 'No NVIDIA driver is installed yet.' }
-                  elseif ($isNewer) { "Installed now: $nvInstalled - $($newest.Version) is newer." }
-                  else { "Installed now: $nvInstalled - nothing newer on the Drive." }
+                  elseif ($isNewer) { "Installed now: $nvInstalled - $newVersion is newer." }
+                  else { "Installed now: $nvInstalled - nothing newer for this card." }
+        if ($NvidiaOfficial -and $NvidiaOfficial.Ended) { $nvNote += " NVIDIA only makes security updates for this card any more: $($NvidiaOfficial.Version) is the newest, later drivers don't support it." }
         $nvNote += ' In the installer, leave "NVIDIA App" unticked unless you clip with it: the driver alone gives better latency.'
         $in.Controls.Add((New-Label -Text $nvNote -Color (Get-UiColor 'Dim') -MaxWidth (S ($wide - 50))))
         $gpuFlow.Controls.Add($grp)
@@ -589,7 +654,7 @@ function Show-PostInstallGui {
         $gpuFlow.Controls.Add($cbAmdPage)
     }
     if (-not $Hw.HasNvidia -and -not $Hw.HasAmdGpu) {
-        $gpuFlow.Controls.Add((New-Label -Text 'No NVIDIA or AMD graphics card detected - nothing to do here.' -Color (Get-UiColor 'Dim')))
+        $gpuFlow.Controls.Add((New-Label -Text 'No NVIDIA or AMD graphics card detected. A driver for Intel graphics is on the Drivers tab.' -Color (Get-UiColor 'Dim')))
     }
 
     # ---------------- Apps tab
@@ -613,6 +678,7 @@ function Show-PostInstallGui {
         foreach ($a in ($Apps | Where-Object Category -eq $grpName)) {
             $have = $InstalledApps -contains $a.Name
             $label = if ($a.Id -or $a.GitHub -or $a.Download) { $a.Name } else { "$($a.Name) *" }
+            if ($a.Clicks) { $label += ' (needs your clicks)' }
             if ($have) { $label += ' (installed)' }
             $c = New-CheckBox -Text $label -Checked (Test-AppPreTicked -App $a -Hw $Hw -InstalledApps $InstalledApps) -Tag $a -MaxWidth (S ($colW - 30))
             if ($have) { $c.ForeColor = Get-UiColor 'Dim' }
@@ -697,11 +763,18 @@ function Show-PostInstallGui {
     $sysFlow.Controls.Add($grpWin)
 
     $grpTw, $inTw = New-Group -Text 'App tweaks (guide steps 8 and 12)' -Width ($wide - 20)
-    $cbDisc = New-CheckBox -Text 'Run the Discord debloat script after installing (closes Discord, asks whether to remove the overlay)' -Checked $true
-    $cbSpot = New-CheckBox -Text 'Run the Spotify debloat script after installing (keeps only the English language pack)' -Checked $true
+    # Ticked for apps that get installed now; one that was there before may be in use, and its script closes it.
+    $cbDisc = New-CheckBox -Text 'Run the Discord debloat script (closes Discord; run it again after Discord updates)' -Checked ($InstalledApps -notcontains 'Discord')
+    $cbOverlay = New-CheckBox -Text 'Remove the Discord overlay too, and with it the "Playing ..." in your status' -Checked $false
+    $cbOverlay.Margin = New-Object Windows.Forms.Padding((S 24), (S 3), (S 3), (S 3))
+    $cbOverlay.Enabled = $cbDisc.Checked
+    $cbDisc.Add_CheckedChanged({ $cbOverlay.Enabled = $cbDisc.Checked })
+    $cbSpot = New-CheckBox -Text 'Run the Spotify debloat script (keeps only the English language pack)' -Checked ($InstalledApps -notcontains 'Spotify')
     $cbAb = New-CheckBox -Text 'Apply the guide settings to MSI Afterburner (no autostart, voltage control unlocked, never check for updates)' -Checked $true
     $cbExit = New-CheckBox -Text 'ExitLag: disable its ExitLagPmService service (if ExitLag is installed)' -Checked $true
-    $inTw.Controls.AddRange(@($cbDisc, $cbSpot, $cbAb, $cbExit))
+    $cbAuto = New-CheckBox -Text "Don't let the apps installed now start with Windows (mouse, keyboard and RGB software still does)" -Checked $true
+    $tip.SetToolTip($cbAuto, "Fewer programs in the background. You can still open them any time.`r`nTo turn one on again: Task Manager > Startup apps.")
+    $inTw.Controls.AddRange(@($cbDisc, $cbOverlay, $cbSpot, $cbAb, $cbExit, $cbAuto))
     $inTw.Controls.Add((New-Label -Text 'The settings you change by hand in Discord, Spotify, Steam, Epic, OBS, ExitLag and your browser are in the checklist at the end (How button).' -Color (Get-UiColor 'Dim') -MaxWidth (S ($wide - 60))))
     $sysFlow.Controls.Add($grpTw)
 
@@ -787,9 +860,11 @@ function Show-PostInstallGui {
             Browsers        = @($brChecks | Where-Object Checked | ForEach-Object Tag)
             BrowserTweaks   = $cbBrTweaks.Checked
             Nvidia          = [pscustomobject]@{
-                DriverMethod  = if (-not $Hw.HasNvidia) { 'Skip' } elseif ($useDrive) { 'Drive' } elseif ($nv.NVCleanstall.Checked) { 'NVCleanstall' } else { 'Skip' }
+                DriverMethod  = if (-not $Hw.HasNvidia) { 'Skip' } elseif ($nv.Official -and $nv.Official.Checked) { 'Official' } elseif ($useDrive) { 'Drive' } elseif ($nv.NVCleanstall.Checked) { 'NVCleanstall' } else { 'Skip' }
                 DriveFileId   = if ($driveFile) { $driveFile.Id } else { '' }
                 DriveFileName = if ($driveFile) { $driveFile.Name } else { '' }
+                OfficialVersion = if ($NvidiaOfficial) { $NvidiaOfficial.Version } else { '' }
+                OfficialUrl   = if ($NvidiaOfficial) { $NvidiaOfficial.Url } else { '' }
                 ControlPanel  = [bool]($Hw.HasNvidia -and $nv.Cp.Checked)
                 Profile       = [bool]($Hw.HasNvidia -and $nv.Profile.Checked)
                 App           = [bool]($Hw.HasNvidia -and $nv.App.Checked)
@@ -800,9 +875,11 @@ function Show-PostInstallGui {
             SyncClock       = $cbSync.Checked
             Rgb             = $cbRgb.Checked
             DiscordDebloat  = $cbDisc.Checked
+            DiscordOverlay  = $cbDisc.Checked -and $cbOverlay.Checked
             SpotifyDebloat  = $cbSpot.Checked
             AfterburnerSettings = $cbAb.Checked
             ExitLagService  = $cbExit.Checked
+            NoAutostart     = $cbAuto.Checked
             StoreUpdates    = $cbStore.Checked
             DisableIndexing = $cbIndex.Checked
             ShowChecklist   = $cbGuide.Checked
@@ -826,7 +903,7 @@ function Show-TextWindow {
     $w.Text = $Title
     $w.Font = $script:FontUi
     $w.AutoScaleMode = 'None'
-    $w.Size = New-Object Drawing.Size((S 700), (S 640))
+    Set-UiSize $w -Width 700 -Height 640
     $w.StartPosition = 'CenterParent'
     $w.ShowInTaskbar = $false
     $w.MinimizeBox = $false
@@ -871,6 +948,8 @@ function Show-FinishWindow {
         [string]$Title = 'Post-Install',
         [string]$LogFile,
         $Credits,              # "Credits" from config\settings.json
+        [string]$Report,       # Get-SupportReport: what "Copy report" copies
+        [string]$StepsFile,    # Save-StepsPage: the same list as a page on the Desktop
         [string]$SnapshotDir   # testing aid: save a PNG and close
     )
     $failed = @($Results | Where-Object Status -eq 'Failed').Count
@@ -879,7 +958,7 @@ function Show-FinishWindow {
     $form.Text = "$Title - finished"
     $form.Font = $script:FontUi
     $form.AutoScaleMode = 'None'
-    $form.Size = New-Object Drawing.Size((S 940), (S 720))
+    Set-UiSize $form -Width 940 -Height 720
     $form.StartPosition = 'CenterScreen'
     $form.TopMost = $true
     Set-UiIcon $form
@@ -889,8 +968,8 @@ function Show-FinishWindow {
     $layout.Dock = 'Fill'
     $layout.Padding = New-Object Windows.Forms.Padding((S 10))
     $layout.ColumnCount = 1
-    $layout.RowCount = 6
-    foreach ($rs in @('AutoSize', 'Percent', 'AutoSize', 'Percent', 'AutoSize', 'AutoSize')) {
+    $layout.RowCount = 7
+    foreach ($rs in @('AutoSize', 'Percent', 'AutoSize', 'Percent', 'AutoSize', 'AutoSize', 'AutoSize')) {
         $style = if ($rs -eq 'Percent') { New-Object Windows.Forms.RowStyle('Percent', 50) } else { New-Object Windows.Forms.RowStyle('AutoSize') }
         [void]$layout.RowStyles.Add($style)
     }
@@ -948,6 +1027,21 @@ function Show-FinishWindow {
     }
     if (-not $ManualSteps.Count) { $steps.Controls.Add((New-Label -Text 'Nothing left to do.')) }
     $layout.Controls.Add($steps, 0, 3)
+    if ($StepsFile) {
+        $saved = New-Object Windows.Forms.LinkLabel
+        $saved.UseMnemonic = $false
+        $saved.AutoSize = $true
+        $saved.Font = $script:FontUi
+        $saved.Text = "This list is saved on your Desktop too, also for after a restart: $([IO.Path]::GetFileName($StepsFile))"
+        $saved.LinkArea = New-Object Windows.Forms.LinkArea(($saved.Text.Length - [IO.Path]::GetFileName($StepsFile).Length), [IO.Path]::GetFileName($StepsFile).Length)
+        $saved.LinkColor = $script:Accent
+        $saved.ActiveLinkColor = $script:AccentHot
+        $saved.VisitedLinkColor = $script:Accent
+        $saved.Margin = New-Object Windows.Forms.Padding((S 3), (S 6), (S 3), (S 2))
+        $saved.Tag = $StepsFile
+        $saved.Add_LinkClicked({ try { Start-Process $this.Tag } catch {} })
+        $layout.Controls.Add($saved, 0, 4)
+    }
 
     $buttons = New-Flow -Direction 'RightToLeft'
     $buttons.Dock = 'Fill'
@@ -959,9 +1053,15 @@ function Show-FinishWindow {
     $bLog = New-Button -Text 'Open log' -Width 100
     $bLog.Tag = $LogFile
     $bLog.Add_Click({ if ($this.Tag -and (Test-Path -LiteralPath $this.Tag)) { Start-Process notepad.exe -ArgumentList ('"{0}"' -f $this.Tag) } })
-    $buttons.Controls.AddRange(@($bClose, $bRestart, $bLog))
-    $layout.Controls.Add($buttons, 0, 4)
-    if ($Credits) { $layout.Controls.Add((New-CreditBar -Credits $Credits -WithName -NameColor $script:Accent), 0, 5) }
+    $bReport = New-Button -Text 'Copy report' -Width 120
+    $bReport.Tag = $Report
+    $bReport.Enabled = [bool]$Report
+    $bReport.Add_Click({ try { [Windows.Forms.Clipboard]::SetText($this.Tag); $this.Text = 'Copied' } catch { $this.Text = 'Try again' } })
+    $tipR = New-Object Windows.Forms.ToolTip
+    $tipR.SetToolTip($bReport, "Your PC's parts and what happened, short enough for one Discord message. Nothing personal in it.")
+    $buttons.Controls.AddRange(@($bClose, $bRestart, $bLog, $bReport))
+    $layout.Controls.Add($buttons, 0, 5)
+    if ($Credits) { $layout.Controls.Add((New-CreditBar -Credits $Credits -WithName -NameColor $script:Accent), 0, 6) }
 
     $form.Controls.Add($layout)
     $form.Add_Shown({

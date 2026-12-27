@@ -92,12 +92,13 @@ function Add-Result {
     param(
         [Parameter(Mandatory)][string]$Task,
         [Parameter(Mandatory)][ValidateSet('OK', 'Skipped', 'Failed', 'Manual')][string]$Status,
-        [string]$Detail = ''
+        [string]$Detail = '',
+        [string]$Url = ''   # where the customer gets it by hand, for the checklist when it failed
     )
     if ($script:IsDryRun -and $Status -eq 'OK' -and $Detail -notmatch 'dry run') {
         $Detail = if ($Detail) { "$Detail - dry run" } else { 'dry run' }
     }
-    $script:Results.Add([pscustomobject]@{ Task = $Task; Status = $Status; Detail = $Detail })
+    $script:Results.Add([pscustomobject]@{ Task = $Task; Status = $Status; Detail = $Detail; Url = $Url })
     $lvl = switch ($Status) { 'OK' { 'Ok' } 'Skipped' { 'Info' } 'Failed' { 'Error' } 'Manual' { 'Warn' } }
     $msg = "$Task - $Status"
     if ($Detail) { $msg += " ($Detail)" }
@@ -305,17 +306,41 @@ function Invoke-Program {
     return $p.ExitCode
 }
 
-# Runs a .bat/.cmd/.reg/.ps1 from the Desktop folders in its own visible window and waits.
+# Runs a .bat/.cmd/.reg/.ps1 from the Desktop folders and waits. Returns $true or $false by its exit code, $null when it is still
+# running after the time limit.
+# -Answer: for a .bat that asks something or ends with "pause". It runs without a window and gets this as its input ('' = no
+# input at all), so that nothing waits unseen. Its exit code then says nothing ("timeout" fails without a keyboard): done = $true.
 function Invoke-DesktopScript {
-    param([Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][string]$Path, [string]$Answer, [int]$TimeoutMinutes = 20)
     if (-not (Test-Path -LiteralPath $Path)) { Write-Log "Not found: $Path" 'Warn'; return $false }
+    $cmd = "$env:windir\System32\cmd.exe"
+    if ($PSBoundParameters.ContainsKey('Answer')) {
+        $line = if ($Answer) { '/c "echo {0}| "{1}""' -f $Answer, $Path } else { '/c ""{0}" < nul"' -f $Path }
+        $code = Invoke-Program -FilePath $cmd -Arguments $line -Hidden -TimeoutMinutes $TimeoutMinutes
+        return $(if ($null -eq $code) { $null } else { $true })
+    }
     $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
     switch ($ext) {
         '.reg' { $code = Invoke-Program -FilePath "$env:windir\System32\reg.exe" -Arguments ('import "{0}"' -f $Path) -Hidden }
-        '.ps1' { $code = Invoke-Program -FilePath 'powershell.exe' -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $Path) }
-        default { $code = Invoke-Program -FilePath "$env:windir\System32\cmd.exe" -Arguments ('/c ""{0}""' -f $Path) }
+        '.ps1' { $code = Invoke-Program -FilePath 'powershell.exe' -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $Path) -TimeoutMinutes $TimeoutMinutes }
+        default { $code = Invoke-Program -FilePath $cmd -Arguments ('/c ""{0}""' -f $Path) -TimeoutMinutes $TimeoutMinutes }
     }
-    return ($code -eq 0 -or $null -eq $code)
+    return $(if ($null -eq $code) { $null } else { $code -eq 0 })
+}
+
+# The window of a program that process -Id has started (an installer, say), if one is open: brought to the front. Returns its title.
+function Show-ChildWindow {
+    param([Parameter(Mandatory)][int]$Id)
+    $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -ErrorAction SilentlyContinue)
+    $ids = New-Object System.Collections.Generic.List[int]
+    $ids.Add($Id)
+    for ($i = 0; $i -lt $ids.Count; $i++) {
+        foreach ($p in $all) { if ([int]$p.ParentProcessId -eq $ids[$i] -and -not $ids.Contains([int]$p.ProcessId)) { $ids.Add([int]$p.ProcessId) } }
+    }
+    $w = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $Id -and $ids.Contains($_.Id) -and $_.MainWindowTitle } | Select-Object -First 1
+    if (-not $w) { return '' }
+    try { [void](New-Object -ComObject WScript.Shell).AppActivate($w.Id) } catch {}
+    return [string]$w.MainWindowTitle
 }
 
 # Runs a command line as the signed-in user with that user's normal rights, for apps that install into the user's own
@@ -483,24 +508,84 @@ function Test-WingetInstalled {
     return ($LASTEXITCODE -eq 0)
 }
 
+# winget's exit codes in plain words, with what to do about it. For all others winget explains itself.
+$script:WingetErrorText = @{
+    '8A150006' = "its installer didn't start - restart the PC and try again"
+    '8A150008' = "the download didn't work - check the internet connection and try again"
+    '8A15000F' = "winget couldn't load its list of apps - restart the PC and try again"
+    '8A150010' = 'there is no version of it for this PC'
+    '8A150011' = "its maker has just changed the file and winget doesn't know the new one yet - try again in a day or two"
+    '8A150014' = "winget doesn't have this app any more"
+    '8A150045' = "winget couldn't load its list of apps - check the internet connection and try again"
+    '8A150056' = 'its installer refuses to run as administrator'
+    '8A15005F' = 'winget has to be told an install folder for it'
+    '8A150101' = 'it is running - close it and try again'
+    '8A150102' = 'another installation was still running - try again in a few minutes'
+    '8A150103' = 'some of its files are in use - close it and try again'
+    '8A150105' = 'the drive is full'
+    '8A150107' = 'there was no internet connection'
+    '8A15010A' = 'the PC has to be restarted first'
+    '8A15010C' = 'the installation was cancelled'
+    '80190193' = 'its download server refused'
+    '80190194' = "its download isn't online any more"
+    '80072EE2' = "the download server didn't answer in time - try again"
+    '80072EE7' = "the download server wasn't found - check the internet connection"
+    '80072EFD' = "the download server can't be reached - check the internet connection"
+}
+
+function Get-WingetErrorText {
+    param([Parameter(Mandatory)][int]$Code)
+    $hex = '{0:X8}' -f $Code
+    $text = $script:WingetErrorText[$hex]
+    if (-not $text) {
+        try {
+            $said = @(& (Get-WingetPath) error "0x$hex" 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+            if ($said.Count -gt 1 -and $said[0] -match '^0x') { $text = $said[$said.Count - 1].TrimEnd('.') }
+        } catch {}
+    }
+    return $(if ($text) { "$text (winget 0x$hex)" } else { "winget 0x$hex" })
+}
+
+# Windows Installer's exit codes in plain words; other installers' numbers can mean anything.
+function Get-InstallerErrorText {
+    param([Parameter(Mandatory)][int]$Code)
+    $text = switch ($Code) {
+        1602 { 'it was cancelled' }
+        1603 { 'its installer reported an error - restart the PC and try again' }
+        1618 { 'another installation was still running - try again in a few minutes' }
+        1633 { "it isn't made for this PC" }
+        1638 { 'another version of it is already installed' }
+    }
+    return $(if ($text) { "$text (installer exit code $Code)" } else { "installer exit code $Code" })
+}
+
 # Installs one package. Returns $true on success (or already installed).
 # -Custom: extra installer arguments added to winget's own (winget --custom), e.g. MSI properties.
+# -Location: install folder, for packages that insist on being told one (Battle.net).
+# -App: the entry of apps.json. winget calls it a success as soon as an installer ends, even when that only opened a window that
+# waits for clicks (Razer), so for these the app has to be there afterwards.
+# An installer that is still not done after -TimeoutMinutes is stopped: winget installs one at a time, so the rest would wait for it.
 function Install-WingetPackage {
     param(
         [Parameter(Mandatory)][string]$Id,
         [string]$Name = $Id,
         [string]$Source = 'winget',
         [string]$Scope,
-        [string]$Custom
+        [string]$Custom,
+        [string]$Location,
+        $App,
+        [double]$TimeoutMinutes = 30
     )
+    $url = if ($App) { [string]$App.Url } else { '' }
     $w = Get-WingetPath
-    if (-not $w) { Add-Result -Task $Name -Status Failed -Detail 'winget is not available'; return $false }
+    if (-not $w) { Add-Result -Task $Name -Status Failed -Detail 'winget is not available' -Url $url; return $false }
     if (Test-WingetInstalled -Id $Id) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
 
     $wargs = @('install', '--id', $Id, '--exact', '--source', $Source,
         '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
     if ($Source -eq 'winget') { $wargs += '--silent' }
     if ($Scope) { $wargs += @('--scope', $Scope) }
+    if ($Location) { $wargs += @('--location', ('"{0}"' -f [Environment]::ExpandEnvironmentVariables($Location))) }
     if ($Custom) { $wargs += @('--custom', $(if ($Custom -match '\s') { '"' + $Custom + '"' } else { $Custom })) }
 
     Write-Log "Installing $Name ($Id)" 'Step'
@@ -508,12 +593,31 @@ function Install-WingetPackage {
 
     $p = Start-Process -FilePath $w -ArgumentList $wargs -NoNewWindow -PassThru
     $null = $p.Handle
-    $p.WaitForExit()
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $told = $false
+    while (-not $p.WaitForExit(3000)) {
+        if (-not $told -and $sw.Elapsed.TotalSeconds -ge 90) {
+            $told = $true
+            $title = Show-ChildWindow -Id $p.Id
+            if ($title) { Write-Log "$Name has a window open ('$title'): if it asks something, please answer it." 'Warn' }
+        }
+        if ($sw.Elapsed.TotalMinutes -ge $TimeoutMinutes) {
+            & "$env:windir\System32\taskkill.exe" /PID $p.Id /T /F 2>&1 | Out-Null
+            Add-Result -Task $Name -Status Failed -Detail "stopped after $TimeoutMinutes minutes: its installer was waiting for something, or the download was too slow" -Url $url
+            return $false
+        }
+    }
     $code = $p.ExitCode
 
+    if ($code -eq 0 -and $App -and -not (Confirm-AppInstalled -App $App)) {
+        $why = if ($App.Clicks) { 'its installer is open now and needs your clicks' } else { "winget is done, but $Name isn't among the installed apps - look for an installer window that is still open" }
+        Add-Result -Task $Name -Status Manual -Detail $why -Url $url
+        Add-ManualStep -Title "Finish installing $Name" -Url $url -Note $(if ($App.Clicks) { 'click through its installer; if you closed it, get it here' } else { $why })
+        return $false
+    }
     if ($code -eq 0) { Add-Result -Task $Name -Status OK; return $true }
     if ($script:WingetAlreadyInstalled -contains $code) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
     if ($script:WingetRebootCodes -contains $code) { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'reboot required'; return $true }
-    Add-Result -Task $Name -Status Failed -Detail ('winget exit code 0x{0:X8}' -f $code)
+    Add-Result -Task $Name -Status Failed -Detail (Get-WingetErrorText -Code $code) -Url $url
     return $false
 }

@@ -43,7 +43,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot
-foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup') { . (Join-Path $here "lib\$lib.ps1") }
+foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report') { . (Join-Path $here "lib\$lib.ps1") }
 
 # ---------------------------------------------------------------- elevation / STA
 
@@ -110,12 +110,20 @@ $hw = Get-HardwareInfo
 Write-HardwareSummary -Hw $hw
 
 $catalog = Get-DriverCatalog -Hw $hw -Offline:(-not $online)
-$nvDrivers = @()
-if ($hw.HasNvidia -and $online -and $settings.Nvidia.DriveFolderId) {
-    try {
-        $nvDrivers = @(Get-NvidiaDriveDrivers -FolderId $settings.Nvidia.DriveFolderId)
-        Write-Log ('FoxOS NVIDIA drivers on Google Drive: ' + $(if ($nvDrivers.Count) { (@($nvDrivers | ForEach-Object { $_.Label -replace '\s+\(.*$' }) -join ', ') } else { 'none found' }))
-    } catch { Write-Log "Couldn't list the FoxOS NVIDIA driver folder on Google Drive: $($_.Exception.Message)" 'Warn' }
+# NVIDIA drivers: those on the FoxOS Google Drive that support this card, and NVIDIA's own newest one for it.
+$nvDrivers = @(); $nvUnfit = 0; $nvOfficial = $null
+if ($hw.HasNvidia -and $online) {
+    $nvCard = [string]@($hw.Gpus | Where-Object Vendor -eq 'NVIDIA' | Sort-Object { [regex]::Match([string]$_.PnpId, 'DEV_[0-9A-F]{4}').Value } -Descending)[0].PnpId   # two cards: the newer one
+    $nvOfficial = Get-NvidiaCardDriver -PnpId $nvCard -Build ([int](($hw.OsBuild -split '\.')[0]))
+    if ($nvOfficial) { Write-Log "NVIDIA's newest driver for this card: $($nvOfficial.Version) ($($nvOfficial.Name))" }
+    if ($settings.Nvidia.DriveFolderId) {
+        try {
+            $all = @(Get-NvidiaDriveDrivers -FolderId $settings.Nvidia.DriveFolderId)
+            $nvDrivers = @($all | Where-Object { Test-NvidiaVersionFits -Version $_.Version -PnpId $nvCard -CardDriver $nvOfficial })
+            $nvUnfit = $all.Count - $nvDrivers.Count
+            Write-Log ('FoxOS NVIDIA drivers on Google Drive: ' + $(if ($nvDrivers.Count) { (@($nvDrivers | ForEach-Object { $_.Label -replace '\s+\(.*$' }) -join ', ') } else { 'none for this card' }) + $(if ($nvUnfit) { " ($nvUnfit left out: they don't support this card)" }))
+        } catch { Write-Log "Couldn't list the FoxOS NVIDIA driver folder on Google Drive: $($_.Exception.Message)" 'Warn' }
+    }
 }
 $detectedTz = $null
 if ($online) {
@@ -138,7 +146,7 @@ if ($SelectionFile) {
         else { Write-Log 'OpenRGB and PawnIO are already installed - step 9 left unticked' }
     }
     Write-Log 'Waiting for your choices in the setup window...' 'Step'
-    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
+    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -NvidiaUnfit $nvUnfit -NvidiaOfficial $nvOfficial -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
     if (-not $sel) { Write-Log 'Cancelled - nothing was changed.' 'Warn'; Start-Sleep -Seconds 2; exit }
 }
 try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot 'Logs\last-selection.json') -Encoding UTF8 } catch {}
@@ -153,6 +161,7 @@ function Invoke-Section {
 
 $started = Get-Date
 Remove-StalePortableShortcut -Apps $apps
+$autostartBefore = @(if ($sel.NoAutostart) { Get-AutostartEntries | ForEach-Object Id })
 $selectedApps = @($apps | Where-Object { $sel.Apps -contains $_.Name })
 $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contains $_.Key })
 $selectedDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url } |
@@ -211,7 +220,11 @@ if ($sel.AmdDriverPage) {
 }
 
 if ($selectedApps.Count) {
-    Invoke-Section 'Apps (guide step 7)' { Install-SelectedApps -Apps $selectedApps }
+    # The debloat scripts close their app, so they run as soon as it is installed and not later, when it's in use already.
+    $then = @{}
+    if ($sel.DiscordDebloat) { $then['Discord'] = { Invoke-DiscordDebloat -Settings $settings -RemoveOverlay:([bool]$sel.DiscordOverlay) } }
+    if ($sel.SpotifyDebloat) { $then['Spotify'] = { Invoke-SpotifyDebloat -Settings $settings } }
+    Invoke-Section 'Apps (guide step 7)' { Install-SelectedApps -Apps $selectedApps -Then $then }
 }
 
 if ($sel.Rgb) {
@@ -221,10 +234,15 @@ if ($sel.Rgb) {
 if (($sel.BrowserTweaks -and $selectedBrowsers.Count) -or $sel.DiscordDebloat -or $sel.SpotifyDebloat -or $sel.AfterburnerSettings -or $sel.ExitLagService) {
     Invoke-Section 'Tweaks (guide steps 8, 12 and 13)' {
         if ($sel.BrowserTweaks) { foreach ($b in $selectedBrowsers) { Invoke-BrowserTweaks -Browser $b } }
-        Invoke-AppDebloat -Settings $settings -Discord:([bool]$sel.DiscordDebloat) -Spotify:([bool]$sel.SpotifyDebloat)
+        if ($sel.DiscordDebloat -and -not $script:Debloated['Discord']) { Invoke-DiscordDebloat -Settings $settings -RemoveOverlay:([bool]$sel.DiscordOverlay) }
+        if ($sel.SpotifyDebloat -and -not $script:Debloated['Spotify']) { Invoke-SpotifyDebloat -Settings $settings }
         if ($sel.AfterburnerSettings) { Set-AfterburnerSettings -Cfg $settings.Afterburner }
         if ($sel.ExitLagService) { Disable-ExitLagService }
     }
+}
+
+if ($sel.NoAutostart -and ($selectedApps.Count -or $selectedBrowsers.Count)) {
+    Invoke-Section 'Autostart' { Disable-NewAutostarts -Before $autostartBefore -Keep $settings.AutostartKeep }
 }
 
 if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
@@ -237,16 +255,17 @@ if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
 # ---------------------------------------------------------------- summary
 
 $elapsed = (Get-Date) - $started
-Write-Log ('Done in {0:mm\:ss}' -f $elapsed) 'Title'
+Write-Log ('Done in {0:00}:{1:00}' -f [math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds) 'Title'
 foreach ($r in $script:Results) {
     $lvl = switch ($r.Status) { 'OK' { 'Ok' } 'Failed' { 'Error' } 'Manual' { 'Warn' } default { 'Info' } }
     Write-Log ('{0,-8} {1}{2}' -f $r.Status, $r.Task, $(if ($r.Detail) { " - $($r.Detail)" } else { '' })) $lvl
 }
 
-# Checklist: the guide's manual steps first (in guide order), then everything collected while running.
+# Checklist: what didn't work, then what was collected while running (logins...), then the guide's settings in guide order.
 $checklist = New-Object System.Collections.Generic.List[object]
 if ($sel.ShowChecklist) {
-    if ($settings.PostInstallGuideUrl) { $checklist.Add([pscustomobject]@{ Title = 'FoxOS Post Install Guide (full guide)'; Url = $settings.PostInstallGuideUrl; Note = '' }) }
+    foreach ($s in @(Get-ResultSteps -Results $script:Results -ManualSteps $script:Manual -SupportUrl $catalog.Status.SupportUrl -HelpUrl $settings.SupportUrl)) { if ($s) { $checklist.Add($s) } }
+    foreach ($m in $script:Manual) { $checklist.Add($m) }
     $nvidiaMissing = $hw.HasNvidia -and -not $script:IsDryRun -and -not (Test-NvidiaDriver)
     $haveApps = @(Get-InstalledApps -Apps $apps)   # read again: also counts what was just installed, wherever it went
     foreach ($g in $settings.Guide) {
@@ -264,12 +283,21 @@ if ($sel.ShowChecklist) {
         $url = if ($g.Url -eq '{BoardSupportUrl}') { $catalog.Status.SupportUrl } else { $g.Url }   # this board's support page, when known
         $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $($g.Title)"; Url = $url; Note = ''; Details = (@($g.Details) -join "`n") })
     }
-    foreach ($m in $script:Manual) { $checklist.Add($m) }
+    if ($settings.PostInstallGuideUrl) { $checklist.Add([pscustomobject]@{ Title = 'FoxOS Post Install Guide (the full guide; its step numbers differ from the ones here)'; Url = $settings.PostInstallGuideUrl; Note = ''; Details = '' }) }
+}
+
+# The same list as a page on the Desktop: it is still there after a restart, and holds the report for support.
+$appVersion = (Get-AppVersion -AppDir $here).ToString(3)
+$report = Get-SupportReport -Hw $hw -Results $script:Results -Version $appVersion -Elapsed $elapsed -LogFile $script:LogFile
+$stepsFile = ''
+if ($checklist.Count) {
+    $stepsFile = Save-StepsPage -Html (ConvertTo-StepsPage -Steps $checklist -Results $script:Results -Report $report -Version $appVersion -HelpUrl $settings.SupportUrl -LogFile $script:LogFile)
+    if ($stepsFile) { Write-Log "Everything that is left is saved on the Desktop: $stepsFile" 'Ok' }
 }
 
 $action = 'Close'
 if ($SnapshotDir -or -not $SelectionFile) {
-    $action = Show-FinishWindow -Results $script:Results -ManualSteps $checklist -RebootNeeded $script:RebootNeeded -Title $settings.Title -LogFile $script:LogFile -Credits $settings.Credits -SnapshotDir $SnapshotDir
+    $action = Show-FinishWindow -Results $script:Results -ManualSteps $checklist -RebootNeeded $script:RebootNeeded -Title $settings.Title -LogFile $script:LogFile -Credits $settings.Credits -Report $report -StepsFile $stepsFile -SnapshotDir $SnapshotDir
 }
 
 if ($sel.Reboot -or $action -eq 'Restart') {

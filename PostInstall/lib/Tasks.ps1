@@ -111,8 +111,27 @@ function Invoke-BrowserTweaks {
         $label = "$($Browser.Name) tweak: $([IO.Path]::GetFileName($rel))"
         if (-not (Test-Path -LiteralPath $path)) { Add-Result -Task $label -Status Skipped -Detail 'script not found on Desktop'; continue }
         Write-Log $label 'Step'
-        if (Invoke-DesktopScript -Path $path) { Add-Result -Task $label -Status OK } else { Add-Result -Task $label -Status Failed }
+        Add-ScriptResult -Task $label -Done (Invoke-DesktopScript -Path $path)
     }
+    if ($Browser.Key -eq 'firefox' -and -not $script:IsDryRun) { Remove-MozillaMaintenanceService }
+}
+
+# Result of a script from the Desktop folders (what Invoke-DesktopScript returned).
+function Add-ScriptResult {
+    param([Parameter(Mandatory)][string]$Task, $Done, [string]$Detail = '')
+    if ($null -eq $Done) { Add-Result -Task $Task -Status Manual -Detail 'it is still running - look for its window' }
+    elseif ($Done) { Add-Result -Task $Task -Status OK -Detail $Detail }
+    else { Add-Result -Task $Task -Status Failed -Detail 'the script reported an error' }
+}
+
+# "!Firefox Debloat.bat" opens the uninstaller of Mozilla's maintenance service, which then waits for clicks. Closed, and done silently.
+function Remove-MozillaMaintenanceService {
+    $exe = "${env:ProgramFiles(x86)}\Mozilla Maintenance Service\Uninstall.exe"
+    if (-not (Test-Path -LiteralPath $exe)) { return }
+    $window = { Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Mozilla Maintenance Service Uninstall*' } }
+    for ($i = 0; $i -lt 10 -and -not (& $window); $i++) { Start-Sleep -Milliseconds 500 }
+    & $window | Stop-Process -Force -ErrorAction SilentlyContinue
+    [void](Invoke-Program -FilePath $exe -Arguments '/S' -Hidden -TimeoutMinutes 2)
 }
 
 # ---------------------------------------------------------------- NVIDIA
@@ -120,6 +139,47 @@ function Invoke-BrowserTweaks {
 function Test-NvidiaDriver {
     $cards = @(Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" -ErrorAction SilentlyContinue)
     return [bool]($cards | Where-Object { (Get-DeviceDriver $_.PNPDeviceID).DriverProviderName -match 'NVIDIA' })
+}
+
+# Version of the NVIDIA driver in use the way NVIDIA writes it (591.35), '' when there is none.
+function Get-NvidiaDriverVersion {
+    foreach ($c in @(Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" -ErrorAction SilentlyContinue)) {
+        $drv = Get-DeviceDriver $c.PNPDeviceID
+        if ($drv -and $drv.DriverProviderName -match 'NVIDIA') {
+            $v = ConvertTo-NvidiaVersion $drv.DriverVersion
+            return $(if ($v) { $v } else { [string]$drv.DriverVersion })
+        }
+    }
+    return ''
+}
+
+# The newest driver NVIDIA offers for exactly this card (asked by its device ID, like the NVIDIA App does): @{ Version; Name; Url;
+# Ended }. Ended: NVIDIA only makes security updates for the card any more (GTX 900 and 10: 582.x, GTX 600 and 700: 475.x).
+# $null when NVIDIA doesn't answer or doesn't know the card.
+function Get-NvidiaCardDriver {
+    param([Parameter(Mandatory)][string]$PnpId, [int]$Build = 26100)
+    $m = [regex]::Match($PnpId, 'VEN_10DE&DEV_([0-9A-F]{4})(?:&SUBSYS_([0-9A-F]{4})([0-9A-F]{4}))?')
+    if (-not $m.Success) { return $null }
+    $card = '{0}_10DE_{1}_{2}' -f $m.Groups[1].Value, $(if ($m.Groups[2].Success) { $m.Groups[2].Value } else { '0000' }), $(if ($m.Groups[3].Success) { $m.Groups[3].Value } else { '0000' })
+    $ask = '{"dIDa":["' + $card + '"],"osC":"10.0","osB":"' + $Build + '","is6":"1","lg":"1033","iLp":"0","prvMd":"0","gcV":"3.28.0.417","gIsB":"0","dch":"1","upCRD":"0","isCRD":"0"}'
+    try {
+        $a = (Get-WebJson -Url ('https://gfwsl.geforce.com/nvidia_web_services/controller.gfeclientcontent.NG.php/com.nvidia.services.GFEClientContent_NG.getDispDrvrByDevid/' + [uri]::EscapeDataString($ask)) -TimeoutSec 15).DriverAttributes
+    } catch { Write-Log "NVIDIA didn't say which driver fits this card: $($_.Exception.Message)" 'Warn'; return $null }
+    $url = if ($a.DownloadURLAdmin) { [string]$a.DownloadURLAdmin } else { [string]$a.DownloadURL }
+    if ([string]$a.Version -notmatch '^\d{3}\.\d{2}$' -or $url -notmatch '^https://[a-z0-9.\-]+\.nvidia\.com/') { return $null }
+    return [pscustomobject]@{ Version = [string]$a.Version; Name = [string]$a.Name; Url = $url; Ended = [string]$a.Name -match 'Security Update' }
+}
+
+# Does this driver version still support the card? Once NVIDIA has ended support for a card, only drivers up to the branch of
+# the one it still gets do. Release 590 dropped everything older than RTX 20 and GTX 16 (device IDs below 1E00), so that is
+# known without NVIDIA's answer too.
+function Test-NvidiaVersionFits {
+    param([string]$Version, [string]$PnpId, $CardDriver)
+    if ($Version -notmatch '^(\d{3})\.') { return $true }   # no version in the file name: can't tell
+    $branch = [int]$Matches[1]
+    if ($branch -ge 590 -and $PnpId -match 'DEV_([0-9A-F]{4})' -and [Convert]::ToInt32($Matches[1], 16) -lt 0x1E00) { return $false }
+    if ($CardDriver -and $CardDriver.Ended -and $branch -gt [int]($CardDriver.Version -split '\.')[0]) { return $false }
+    return $true
 }
 
 # Windows' NVIDIA driver version (e.g. 32.0.15.9135) as NVIDIA writes it (591.35).
@@ -225,18 +285,67 @@ function Wait-NvidiaInstaller {
     while ((& $running).Count -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
 }
 
+# Runs an NVIDIA driver installer the customer clicks through, then says what the card really uses. The installer's exit code
+# isn't enough: closing it isn't an error to it. -Wanted: the version that should be there afterwards, if known.
+function Install-NvidiaPackage {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Task, [string]$Wanted, [string]$Url)
+    $before = if ($script:IsDryRun) { '' } else { Get-NvidiaDriverVersion }
+    if (-not $script:IsDryRun) {
+        Write-Host ''
+        Write-Host '  The NVIDIA driver installer is opening. Leave "NVIDIA App" UNticked (unless you clip with it)' -ForegroundColor Yellow
+        Write-Host '  and finish the install. This script continues when the installer is closed.' -ForegroundColor Yellow
+        Write-Host ''
+    }
+    $code = Invoke-Program -FilePath $Path -TimeoutMinutes 90
+    if ($script:IsDryRun) { Add-Result -Task $Task -Status OK; return }
+    Wait-NvidiaInstaller
+    Add-NvidiaDriverResult -Task $Task -Before $before -Wanted $Wanted -Url $Url -Closed:($null -ne $code)
+}
+
+# Result of an NVIDIA driver step by the version in use before and now.
+function Add-NvidiaDriverResult {
+    param([Parameter(Mandatory)][string]$Task, [string]$Before, [string]$Wanted, [string]$Url, [switch]$Closed)
+    $now = Get-NvidiaDriverVersion
+    if (-not $Closed) { Add-Result -Task $Task -Status Manual -Detail 'its installer is still open - finish it'; return }
+    if (-not $now) {
+        Add-Result -Task $Task -Status Failed -Detail 'no NVIDIA driver is installed: the installer was closed too early, or it needs a restart'
+        Add-ManualStep -Title 'Install the NVIDIA driver' -Url $Url -Note 'open FoxOS Post-Install again (GPU tab), or restart first if the installer asked for it'
+    } elseif ($Wanted -and $now -ne $Wanted -and $now -eq $Before) {
+        Add-Result -Task $Task -Status Manual -Detail "the card still uses $now - $Wanted was not installed"
+        Add-ManualStep -Title "Install the NVIDIA driver $Wanted" -Url $Url -Note 'open FoxOS Post-Install again (GPU tab)'
+    } elseif ($Before -and $now -eq $Before -and -not $Wanted) {
+        Add-Result -Task $Task -Status Skipped -Detail "closed - the card still uses driver $now"
+    } else {
+        Add-Result -Task $Task -Status OK -Detail "driver $now is installed"
+    }
+}
+
 function Invoke-NvidiaSetup {
     param([Parameter(Mandatory)]$Options, [Parameter(Mandatory)]$Settings, [Parameter(Mandatory)]$Hw)
     $cfg = $Settings.Nvidia
     $folderUrl = "https://drive.google.com/drive/folders/$($cfg.DriveFolderId)"
 
     switch ($Options.DriverMethod) {
+        'Official' {
+            # NVIDIA's own package, for cards that no driver on the Google Drive supports.
+            $task = "NVIDIA driver $($Options.OfficialVersion) (from nvidia.com)"
+            Write-Log "$task - the newest one for this card" 'Step'
+            try {
+                $exe = Save-WebFile -Url $Options.OfficialUrl -Destination (Join-Path $script:WorkRoot ('Downloads\NVIDIA\' + [IO.Path]::GetFileName(([uri]$Options.OfficialUrl).AbsolutePath)))
+                if (-not $script:IsDryRun) { Assert-FileSignedBy -Path $exe -Signer '^NVIDIA Corporation' }
+                Install-NvidiaPackage -Path $exe -Task $task -Wanted $Options.OfficialVersion -Url $cfg.DriverPageUrl
+            } catch {
+                Add-Result -Task $task -Status Failed -Detail $_.Exception.Message
+                Add-ManualStep -Title "Install the NVIDIA driver $($Options.OfficialVersion)" -Url $cfg.DriverPageUrl
+            }
+        }
         { $_ -in 'Drive', 'Guide' } {   # 'Guide' = the old Discord option in a saved selection
             Write-Log 'NVIDIA driver from the FoxOS Google Drive folder' 'Step'
             $pick = $null
-            if ($Options.DriveFileId) { $pick = [pscustomobject]@{ Id = $Options.DriveFileId; Name = $Options.DriveFileName } }
+            if ($Options.DriveFileId) { $pick = [pscustomobject]@{ Id = $Options.DriveFileId; Name = $Options.DriveFileName; Version = [regex]::Match([string]$Options.DriveFileName, '(?<!\d)\d{3}\.\d{2}(?!\d)').Value } }
             else {
-                try { $pick = @(Get-NvidiaDriveDrivers -FolderId $cfg.DriveFolderId) | Select-Object -First 1 }
+                $card = [string]@($Hw.Gpus | Where-Object Vendor -eq 'NVIDIA')[0].PnpId
+                try { $pick = @(Get-NvidiaDriveDrivers -FolderId $cfg.DriveFolderId | Where-Object { Test-NvidiaVersionFits -Version $_.Version -PnpId $card }) | Select-Object -First 1 }
                 catch { Write-Log "Couldn't list the Google Drive folder: $($_.Exception.Message)" 'Warn' }
             }
             $exe = $null
@@ -252,24 +361,18 @@ function Invoke-NvidiaSetup {
                 if (-not $script:IsDryRun) {
                     $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
                     Write-Log "SHA256 $hash  $exe"
-                    Write-Host ''
-                    Write-Host '  The NVIDIA driver installer is opening. Leave "NVIDIA App" UNticked (unless you clip with it)' -ForegroundColor Yellow
-                    Write-Host '  and finish the install. This script continues when the installer is closed.' -ForegroundColor Yellow
-                    Write-Host ''
                 }
-                $code = Invoke-Program -FilePath $exe -TimeoutMinutes 90
-                if (-not $script:IsDryRun) { Wait-NvidiaInstaller }
-                Add-Result -Task "NVIDIA driver ($([IO.Path]::GetFileNameWithoutExtension($pick.Name)))" -Status OK -Detail $(if ($null -eq $code) { 'installer still running' } else { "installer closed (exit code $code)" })
+                Install-NvidiaPackage -Path $exe -Task "NVIDIA driver ($([IO.Path]::GetFileNameWithoutExtension($pick.Name)))" -Wanted $pick.Version -Url $folderUrl
             } else {
+                $task = 'NVIDIA driver (Google Drive)'
                 Open-Url $folderUrl
-                if (-not $script:IsDryRun) {
-                    Write-Host ''
-                    Write-Host "  The FoxOS NVIDIA driver folder was opened in your browser instead." -ForegroundColor Yellow
-                    Write-Host '  Download the newest driver there (sign in to Google if it says the download limit is reached),' -ForegroundColor Yellow
-                    Write-Host '  run it, and leave "NVIDIA App" unticked unless you clip with it.' -ForegroundColor Yellow
-                    Read-Host '  Press Enter here once the driver is installed'
-                }
-                Add-Result -Task 'NVIDIA driver (Google Drive)' -Status Manual -Detail 'downloaded in the browser - the automatic download failed'
+                if ($script:IsDryRun) { Add-Result -Task $task -Status Manual -Detail 'the automatic download failed'; break }
+                $before = Get-NvidiaDriverVersion
+                [void](Show-WaitWindow -Title 'NVIDIA driver' -Ok 'It is installed' -Skip 'Later' -Minutes 30 -Text (
+                        "Google Drive didn't hand out the driver automatically, so the FoxOS driver folder is open in your browser now.`r`n`r`n" +
+                        '1. Download the newest driver there (sign in to Google if it says the download limit is reached).' + "`r`n" +
+                        '2. Run it. Leave "NVIDIA App" unticked unless you clip with it.' + "`r`n" + '3. Come back here.'))
+                Add-NvidiaDriverResult -Task $task -Before $before -Url $folderUrl -Closed
             }
         }
         'NVCleanstall' {
@@ -293,6 +396,7 @@ function Invoke-NvidiaSetup {
             Write-Host '  leave "NVIDIA App" UNticked (unless you clip with it) and click Install.' -ForegroundColor Yellow
             Write-Host '  This script continues when NVCleanstall is closed.' -ForegroundColor Yellow
             Write-Host ''
+            $before = if ($script:IsDryRun) { '' } else { Get-NvidiaDriverVersion }
             # Its installer may have opened it already.
             $open = @(Get-Process -Name 'NVCleanstall' -ErrorAction SilentlyContinue)
             if ($open.Count -and -not $script:IsDryRun) {
@@ -301,21 +405,24 @@ function Invoke-NvidiaSetup {
             } else {
                 $null = Invoke-Program -FilePath $exe -TimeoutMinutes 90
             }
-            Add-Result -Task 'NVIDIA driver (NVCleanstall)' -Status OK -Detail 'NVCleanstall closed'
+            if ($script:IsDryRun) { Add-Result -Task 'NVIDIA driver (NVCleanstall)' -Status OK; break }
+            Wait-NvidiaInstaller
+            Add-NvidiaDriverResult -Task 'NVIDIA driver (NVCleanstall)' -Before $before -Url $cfg.NVCleanstallUrl -Closed
         }
     }
 
     if (-not ($Options.App -or $Options.ControlPanel -or $Options.Profile)) { return }
 
     $ok = $script:IsDryRun -or (Test-NvidiaDriver)
-    while (-not $ok) {
-        Write-Host ''
-        $ans = Read-Host '  No NVIDIA driver detected yet. Finish the driver install and press Enter, or type S to skip the NVIDIA steps'
-        if ($ans -match '^[sS]') { break }
+    # The installer can still be busy although its window is gone. Nobody to ask when the driver was left out on purpose.
+    while (-not $ok -and $Options.DriverMethod -ne 'Skip') {
+        if (-not (Show-WaitWindow -Title 'NVIDIA driver' -Ok 'Check again' -Skip 'Go on without it' -Minutes 10 -Text (
+                    "There is no NVIDIA driver yet. If its installer is still open, finish it and click ""Check again"".`r`n`r`n" +
+                    'Without a driver, the NVIDIA Control Panel and the FoxOS profile are left out.'))) { break }
         $ok = Test-NvidiaDriver
     }
     if (-not $ok) {
-        Add-Result -Task 'NVIDIA Control Panel / profile' -Status Skipped -Detail 'no NVIDIA driver installed'
+        Add-Result -Task 'NVIDIA Control Panel / profile' -Status Skipped -Detail 'no NVIDIA driver installed - open FoxOS Post-Install again once there is one'
         return
     }
 
@@ -573,25 +680,47 @@ function Install-DownloadedApp {
     }
 }
 
+# Is the app among the installed ones now? Some installers register it a few seconds after they have ended.
+function Confirm-AppInstalled {
+    param([Parameter(Mandatory)]$App, [int]$Tries = 8)
+    for ($i = 0; $i -lt $Tries; $i++) {
+        if ($i) { Start-Sleep -Seconds 2 }
+        if (@(Get-InstalledApps -Apps @($App)).Count) { return $true }
+    }
+    return $false
+}
+
+# Installs the picked apps one after the other. -Then: app name -> what to do right after it was installed.
 function Install-SelectedApps {
-    param([Parameter(Mandatory)]$Apps)
-    foreach ($a in $Apps) {
+    param([Parameter(Mandatory)]$Apps, [hashtable]$Then = @{})
+    # Installers that need clicks come last: then it doesn't matter when the customer gets to them.
+    $order = @($Apps | Where-Object { -not $_.Clicks }) + @($Apps | Where-Object { $_.Clicks })
+    $script:BrowserWasOpen = [bool](Get-BrowserWindow)
+    $title = try { [string]$Host.UI.RawUI.WindowTitle } catch { '' }
+    $n = 0
+    foreach ($a in $order) {
+        $n++
+        try { $Host.UI.RawUI.WindowTitle = "$title - app $n of $($order.Count): $($a.Name)" } catch {}
+        $before = $script:Results.Count
         if ($a.GitHub) {
             $ok = Install-GitHubReleaseApp -App $a
         } elseif ($a.Download) {
             $ok = Install-DownloadedApp -App $a
         } elseif ($a.Id) {
             $src = if ($a.Source) { $a.Source } else { 'winget' }
-            $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -Scope ([string]$a.Scope)
+            $ok = Install-WingetPackage -Id $a.Id -Name $a.Name -Source $src -Scope ([string]$a.Scope) -Location ([string]$a.Location) -App $a
             if ($ok -and $a.Portable) { Add-PortableShortcut -Id $a.Id -Name $a.Name }
         } else {
             Add-Result -Task $a.Name -Status Manual -Detail 'no silent installer - download page opens at the end'
             Add-ManualStep -Title "Install $($a.Name)" -Url $a.Url -Note $a.Note
             continue
         }
-        if (-not $ok -and $a.Url) { Add-ManualStep -Title "Install $($a.Name) manually" -Url $a.Url }
+        $last = if ($script:Results.Count -gt $before) { $script:Results[$script:Results.Count - 1] } else { $null }
+        if ($last -and $last.Status -eq 'Failed' -and -not $last.Url) { $last.Url = [string]$a.Url }
         if ($ok -and $a.After) { Add-ManualStep -Title $a.After -Url $a.AfterUrl }
+        if ($last -and $last.Status -eq 'OK' -and $Then.ContainsKey($a.Name)) { & $Then[$a.Name] }
     }
+    try { $Host.UI.RawUI.WindowTitle = $title } catch {}
 }
 
 # ---------------------------------------------------------------- OpenRGB + PawnIO
@@ -706,43 +835,144 @@ function Disable-OpenRgbService {
 
 # ---------------------------------------------------------------- app debloat scripts
 
+$script:Debloated = @{}        # app -> $true once its script ran in this run
+$script:BrowserWasOpen = $true  # was a browser open before the apps were installed?
+
+function Get-BrowserWindow {
+    param([string]$Title = '.')
+    return @(Get-Process -Name 'msedge', 'chrome', 'brave', 'firefox' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match $Title })
+}
+
+function Get-DiscordModules { return @(Get-ChildItem -Path "$env:LOCALAPPDATA\Discord\app-*\modules\*" -Directory -ErrorAction SilentlyContinue) }
+
+# Discord downloads its modules when it runs for the first time, and the debloat script removes some of them. Its installer starts
+# it, so this normally only waits: until there are some and no new one has come for 3 seconds. Started here only when it isn't
+# running, and minimized: a second start would open its window and the sign-in page.
 function Wait-DiscordModules {
-    # Discord downloads its modules on first start; the debloat script needs them to exist.
-    $modules = { Get-ChildItem -Path "$env:LOCALAPPDATA\Discord\app-*\modules" -Directory -ErrorAction SilentlyContinue }
-    if (@(& $modules).Count -ge 5) { return $true }
-    $update = Join-Path $env:LOCALAPPDATA 'Discord\Update.exe'
-    if (-not (Test-Path -LiteralPath $update)) { return $false }
-    Write-Log 'Starting Discord once so it can download its modules (up to 2 minutes)...'
-    Start-Process -FilePath $update -ArgumentList '--processStart Discord.exe'
-    for ($i = 0; $i -lt 60; $i++) {
-        Start-Sleep -Seconds 2
-        if (@(& $modules).Count -ge 5) { Start-Sleep -Seconds 10; return $true }
+    param([int]$Seconds = 120)
+    $until = (Get-Date).AddSeconds($Seconds)
+    $last = 0; $same = 0; $idle = 0; $started = $false
+    while ((Get-Date) -lt $until) {
+        $n = @(Get-DiscordModules).Count
+        if ($n -ge 5 -and $n -eq $last) { $same++ } else { $same = 0 }
+        if ($same -ge 3) { return $true }
+        $last = $n
+        if ($n -lt 5 -and -not (Get-Process -Name 'Discord' -ErrorAction SilentlyContinue)) { $idle++ } else { $idle = 0 }
+        if ($idle -ge 6 -and -not $started) {
+            $started = $true
+            $update = "$env:LOCALAPPDATA\Discord\Update.exe"
+            if (-not (Test-Path -LiteralPath $update)) { return $false }
+            Write-Log 'Starting Discord once so that it downloads its modules...'
+            Start-Process -FilePath $update -ArgumentList '--processStart Discord.exe --process-start-args "--start-minimized"'
+        }
+        Start-Sleep -Seconds 1
     }
     return $false
 }
 
-function Invoke-AppDebloat {
-    param([Parameter(Mandatory)]$Settings, [switch]$Discord, [switch]$Spotify)
-    if ($Discord) {
-        $bat = Get-DesktopPath $Settings.AppTweaks.DiscordDebloat
-        if (-not (Test-Path -LiteralPath "$env:LOCALAPPDATA\Discord") -and -not $script:IsDryRun) { Add-Result -Task 'Discord debloat' -Status Skipped -Detail 'Discord not installed' }
-        elseif (-not (Test-Path -LiteralPath $bat)) { Add-Result -Task 'Discord debloat' -Status Skipped -Detail 'script not found on Desktop' }
-        else {
-            Write-Log 'Discord debloat (the script closes Discord and asks Y/N about removing the overlay)' 'Step'
-            if (-not $script:IsDryRun -and -not (Wait-DiscordModules)) { Write-Log 'Discord modules not downloaded yet - run the debloat script again later.' 'Warn' }
-            if (Invoke-DesktopScript -Path $bat) { Add-Result -Task 'Discord debloat' -Status OK -Detail 'the script says to run it twice: run it again after Discord updates' }
-            else { Add-Result -Task 'Discord debloat' -Status Failed }
+# The FoxOS Discord debloat script. It closes Discord, so it runs right after the installation, before the customer signs in.
+# It asks whether to remove the overlay; the answer comes from the setup window (-RemoveOverlay).
+function Invoke-DiscordDebloat {
+    param([Parameter(Mandatory)]$Settings, [switch]$RemoveOverlay)
+    $task = 'Discord debloat'
+    $script:Debloated['Discord'] = $true
+    $bat = Get-DesktopPath $Settings.AppTweaks.DiscordDebloat
+    if (-not (Test-Path -LiteralPath "$env:LOCALAPPDATA\Discord") -and -not $script:IsDryRun) { Add-Result -Task $task -Status Skipped -Detail 'Discord not installed'; return }
+    if (-not (Test-Path -LiteralPath $bat)) { Add-Result -Task $task -Status Skipped -Detail 'script not found on Desktop'; return }
+    Write-Log $task 'Step'
+    if ($script:IsDryRun) { Write-Log "would wait for Discord's modules, close Discord and run $bat" 'Dry'; Add-Result -Task $task -Status OK; return }
+    if (-not (Wait-DiscordModules)) { Write-Log "Discord hasn't downloaded its modules yet." 'Warn' }
+    # Closed here and not by the script: without a keyboard, the script doesn't wait until Discord has let go of its files.
+    Get-Process -Name 'Discord' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 20 -and (Get-Process -Name 'Discord' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+    Start-Sleep -Seconds 1
+    $had = @(Get-DiscordModules).Count
+    $done = Invoke-DesktopScript -Path $bat -Answer $(if ($RemoveOverlay) { 'Y' } else { 'N' }) -TimeoutMinutes 3
+    $gone = $had - @(Get-DiscordModules).Count
+    Add-ScriptResult -Task $task -Done $done -Detail $(if ($gone -gt 0) { "$gone parts removed$(if ($RemoveOverlay) { ' (with the overlay)' }) - run it again after Discord updates" } else { 'nothing left to remove' })
+    # The sign-in page Discord opened in the browser leads nowhere now that Discord is closed.
+    if (-not $script:BrowserWasOpen) { foreach ($b in (Get-BrowserWindow -Title '^Discord\b')) { [void]$b.CloseMainWindow() } }
+}
+
+function Invoke-SpotifyDebloat {
+    param([Parameter(Mandatory)]$Settings)
+    $task = 'Spotify debloat'
+    $script:Debloated['Spotify'] = $true
+    $bat = Get-DesktopPath $Settings.AppTweaks.SpotifyDebloat
+    if (-not (Test-Path -LiteralPath "$env:APPDATA\Spotify") -and -not $script:IsDryRun) { Add-Result -Task $task -Status Skipped -Detail 'Spotify not installed'; return }
+    if (-not (Test-Path -LiteralPath $bat)) { Add-Result -Task $task -Status Skipped -Detail 'script not found on Desktop'; return }
+    Write-Log $task 'Step'
+    Add-ScriptResult -Task $task -Done (Invoke-DesktopScript -Path $bat -Answer '' -TimeoutMinutes 3)
+}
+
+# ---------------------------------------------------------------- autostart
+
+# Programs that start with Windows: the Run keys and the Startup folders of everyone and of the signed-in user, each with the
+# switch Task Manager > Startup apps uses for it (Explorer\StartupApproved). Returns Id, Name, Command, Switch, Value, Off.
+function Get-AutostartEntries {
+    $sid = Get-ConsoleUserSid
+    $user = if ($sid -and (Test-Path -LiteralPath "Registry::HKEY_USERS\$sid")) { "Registry::HKEY_USERS\$sid" } else { 'Registry::HKEY_CURRENT_USER' }
+    $all = 'Registry::HKEY_LOCAL_MACHINE'
+    $cv = 'Software\Microsoft\Windows\CurrentVersion'
+    $list = New-Object System.Collections.Generic.List[object]
+    foreach ($p in @("$all\$cv\Run", "$all\$cv\Explorer\StartupApproved\Run"),
+        @("$all\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "$all\$cv\Explorer\StartupApproved\Run32"),
+        @("$user\$cv\Run", "$user\$cv\Explorer\StartupApproved\Run")) {
+        $key = Get-Item -LiteralPath $p[0] -ErrorAction SilentlyContinue
+        if (-not $key) { continue }
+        foreach ($n in $key.GetValueNames()) { if ($n) { $list.Add([pscustomobject]@{ Id = "$($p[0])|$n"; Name = $n; Command = [string]$key.GetValue($n); Switch = $p[1]; Value = $n; Off = $false }) } }
+    }
+    $mine = [string](Get-ItemProperty -LiteralPath "$user\$cv\Explorer\Shell Folders" -ErrorAction SilentlyContinue).Startup
+    foreach ($p in @([Environment]::GetFolderPath('CommonStartup'), "$all\$cv\Explorer\StartupApproved\StartupFolder"), @($mine, "$user\$cv\Explorer\StartupApproved\StartupFolder")) {
+        if (-not $p[0] -or -not (Test-Path -LiteralPath $p[0])) { continue }
+        foreach ($f in Get-ChildItem -LiteralPath $p[0] -File -ErrorAction SilentlyContinue | Where-Object Name -ne 'desktop.ini') {
+            $target = $f.FullName
+            if ($f.Extension -eq '.lnk') { try { $target = [string](New-Object -ComObject WScript.Shell).CreateShortcut($f.FullName).TargetPath } catch {} }
+            $list.Add([pscustomobject]@{ Id = $f.FullName; Name = $f.BaseName; Command = $target; Switch = $p[1]; Value = $f.Name; Off = $false })
         }
     }
-    if ($Spotify) {
-        $bat = Get-DesktopPath $Settings.AppTweaks.SpotifyDebloat
-        if (-not (Test-Path -LiteralPath "$env:APPDATA\Spotify") -and -not $script:IsDryRun) { Add-Result -Task 'Spotify debloat' -Status Skipped -Detail 'Spotify not installed' }
-        elseif (-not (Test-Path -LiteralPath $bat)) { Add-Result -Task 'Spotify debloat' -Status Skipped -Detail 'script not found on Desktop' }
-        else {
-            Write-Log 'Spotify debloat (press a key in its window when it finishes)' 'Step'
-            if (Invoke-DesktopScript -Path $bat) { Add-Result -Task 'Spotify debloat' -Status OK } else { Add-Result -Task 'Spotify debloat' -Status Failed }
-        }
+    foreach ($e in $list) {
+        $b = (Get-Item -LiteralPath $e.Switch -ErrorAction SilentlyContinue | ForEach-Object { $_.GetValue($e.Value) })
+        $e.Off = $b -is [byte[]] -and $b.Count -and ($b[0] -band 1)   # 02 = on, 03 = off
     }
+    return $list.ToArray()
+}
+
+# What a customer calls the program behind an autostart entry: "EA app" instead of "EADM".
+function Get-AutostartTitle {
+    param([Parameter(Mandatory)]$Entry)
+    $exe = [regex]::Match([Environment]::ExpandEnvironmentVariables($Entry.Command), '(?i)^\s*"?([a-z]:\\[^"]+?\.exe)').Groups[1].Value
+    if ($exe -and (Test-Path -LiteralPath $exe)) {
+        $i = (Get-Item -LiteralPath $exe).VersionInfo
+        foreach ($t in $i.ProductName, $i.FileDescription) { if ("$t".Trim() -and "$t".Trim().Length -le 32) { return "$t".Trim() } }
+    }
+    return $Entry.Name
+}
+
+# Turns off the autostart entries that came with the installed apps, the way Task Manager does, so that the customer can turn
+# each one on again there. -Before: the Ids from before the installations. -Keep: a regex for programs that have to run all the
+# time to do their job (mouse, keyboard and RGB software).
+function Disable-NewAutostarts {
+    param([string[]]$Before = @(), [string]$Keep)
+    $task = 'Installed apps: start with Windows'
+    if ($script:IsDryRun) { Write-Log 'would turn off the autostart entries that came with the installed apps' 'Dry'; Add-Result -Task $task -Status OK; return }
+    $off = New-Object System.Collections.Generic.List[string]
+    $on = New-Object System.Collections.Generic.List[string]
+    $bad = ''
+    foreach ($e in @(Get-AutostartEntries | Where-Object { $Before -notcontains $_.Id -and -not $_.Off })) {
+        $title = Get-AutostartTitle $e
+        if ($Keep -and "$($e.Name) $($e.Command)" -match $Keep) { if (-not $on.Contains($title)) { $on.Add($title) }; continue }
+        try {
+            if (-not (Test-Path -LiteralPath $e.Switch)) { New-Item -Path $e.Switch -Force -ErrorAction Stop | Out-Null }
+            $value = [byte[]](@(3, 0, 0, 0) + [BitConverter]::GetBytes([datetime]::UtcNow.ToFileTimeUtc()))
+            New-ItemProperty -LiteralPath $e.Switch -Name $e.Value -Value $value -PropertyType Binary -Force -ErrorAction Stop | Out-Null
+            if (-not $off.Contains($title)) { $off.Add($title) }
+        } catch { $bad = $_.Exception.Message }
+    }
+    $also = if ($on.Count) { "; still on: $($on -join ', ')" } else { '' }
+    if ($bad) { Add-Result -Task $task -Status Failed -Detail $bad }
+    elseif ($off.Count) { Add-Result -Task $task -Status OK -Detail "turned off for $($off -join ', ')$also (to change it: Task Manager > Startup apps)" }
+    else { Add-Result -Task $task -Status Skipped -Detail "none of them does$also" }
 }
 
 # ---------------------------------------------------------------- guide steps 8, 10, 11 and ExitLag
