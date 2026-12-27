@@ -95,10 +95,11 @@ function Add-Result {
         [string]$Detail = '',
         [string]$Url = ''   # where the customer gets it by hand, for the checklist when it failed
     )
+    # Tab: where its box is in the setup window ($script:Tab is set by the part of the run that is on).
     if ($script:IsDryRun -and $Status -eq 'OK' -and $Detail -notmatch 'dry run') {
         $Detail = if ($Detail) { "$Detail - dry run" } else { 'dry run' }
     }
-    $script:Results.Add([pscustomobject]@{ Task = $Task; Status = $Status; Detail = $Detail; Url = $Url })
+    $script:Results.Add([pscustomobject]@{ Task = $Task; Status = $Status; Detail = $Detail; Url = $Url; Tab = [string]$script:Tab })
     $lvl = switch ($Status) { 'OK' { 'Ok' } 'Skipped' { 'Info' } 'Failed' { 'Error' } 'Manual' { 'Warn' } }
     $msg = "$Task - $Status"
     if ($Detail) { $msg += " ($Detail)" }
@@ -111,10 +112,19 @@ function Add-ManualStep {
         [Parameter(Mandatory)][string]$Title,
         [string]$Url = '',
         [string]$Note = '',
-        [string]$Details = ''   # shown by the checklist's "How" button
+        [string]$Details = '',  # shown by the checklist's "How" button
+        [string]$Task = ''      # the Add-Result task this step is about: that one gets no second step
     )
     if ($script:Manual | Where-Object { $_.Title -eq $Title }) { return }
-    $script:Manual.Add([pscustomobject]@{ Title = $Title; Url = $Url; Note = $Note; Details = $Details })
+    $script:Manual.Add([pscustomobject]@{ Title = $Title; Url = $Url; Note = $Note; Details = $Details; Task = $Task })
+}
+
+# Takes back what Add-Result and Add-ManualStep said about a task, because another way worked.
+function Clear-TaskResult {
+    param([Parameter(Mandatory)][string]$Task)
+    foreach ($list in $script:Results, $script:Manual) {
+        for ($i = $list.Count - 1; $i -ge 0; $i--) { if ($list[$i].Task -eq $Task) { $list.RemoveAt($i) } }
+    }
 }
 
 # ---------------------------------------------------------------- web
@@ -612,7 +622,7 @@ function Install-WingetPackage {
     if ($code -eq 0 -and $App -and -not (Confirm-AppInstalled -App $App)) {
         $why = if ($App.Clicks) { 'its installer is open now and needs your clicks' } else { "winget is done, but $Name isn't among the installed apps - look for an installer window that is still open" }
         Add-Result -Task $Name -Status Manual -Detail $why -Url $url
-        Add-ManualStep -Title "Finish installing $Name" -Url $url -Note $(if ($App.Clicks) { 'click through its installer; if you closed it, get it here' } else { $why })
+        Add-ManualStep -Title "Finish installing $Name" -Task $Name -Url $url -Note $(if ($App.Clicks) { 'click through its installer; if you closed it, get it here' } else { $why })
         return $false
     }
     if ($code -eq 0) { Add-Result -Task $Name -Status OK; return $true }

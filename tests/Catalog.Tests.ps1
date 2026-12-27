@@ -61,4 +61,17 @@ $script:CatalogSearches=0; $script:CatalogDown=''; $script:CatalogFails=0; $scri
 foreach($v in '046D','0B05'){ $m=[pscustomobject]@{PnpId="USB\VID_$v&PID_1234&MI_00\x";State='Vendor';Category='Other';DriverVersion='1.0';DriverDate=[datetime]'2020-01-01';DriverProvider='ASUS';ErrorCode=0}; Is "mouse VID_$v" (Get-DriverOffer ([pscustomobject]@{Device=$m;Item=[pscustomobject]@{Category='Other';Source='catalog';Date=[datetime]'2026-01-01'};Exact=$true;Ver='2.0'})).Tick $false }
 $m.Category='Audio'; Is 'board USB sound' (Get-DriverOffer ([pscustomobject]@{Device=$m;Item=[pscustomobject]@{Category='Audio';Source='catalog';Date=[datetime]'2026-01-01'};Exact=$true;Ver='2.0'})).Tick $true
 
+# The catalog asks for a break, then the PC's clock jumps, because the app sets the time zone before it installs the drivers:
+# it still waits for what is left of the 200 seconds, not for hours and not for nothing.
+$look=${function:Get-WebTexts}; $script:Slept=@()
+function Start-Sleep { param([double]$Seconds,[int]$Milliseconds) if($Seconds){ $script:Slept+=$Seconds } }
+function Get-Date { param([string]$Format) $d=(Microsoft.PowerShell.Utility\Get-Date).AddHours($script:Jump); if($Format){ $d.ToString($Format) } else { $d } }
+function Invoke-DeviceScan {}; function Get-DeviceInventory { param($Pnp) return $nic }; function Select-MatchingDrivers { param($Items,$Hw) }; function Install-DriverItem { throw 'nothing may be installed in a test' }
+foreach($j in 12,-2,0){ $script:Jump=0; $script:Slept=@()
+  function Get-WebTexts { param([string[]]$Urls,[int]$AtOnce,[int]$TimeoutSec) $o=@{}; foreach($u in $Urls){ $o[$u]=@{Error='';Text='<div id="ctl00_catalogBody_searchThrottled" class="x"><span>Too many</span></div>'} }; return $o }
+  [void](Go $nic); Is "busy catalog noticed" ([bool]$script:CatalogBusy) $true
+  $script:Jump=$j; Set-Item function:Get-WebTexts $look; $script:E=@()
+  Install-NewDeviceDrivers -Hw ([pscustomobject]@{OsBuild='26300.1';Devices=@()}) -Known @() 6>$null
+  Ok "clock jumps by $j hours: waits $($script:Slept -join ', ') s" ($script:Slept.Count -eq 1 -and $script:Slept[0] -ge 190 -and $script:Slept[0] -le 200) }
+
 Complete-Tests

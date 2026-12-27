@@ -98,6 +98,7 @@ function New-DriverItem {
 
 # ---------------------------------------------------------------- sources
 
+$script:AmdChipsetPage = 'https://www.amd.com/en/support/download/drivers.html'   # for the customer, when it has to be done by hand
 function Get-AmdChipsetDriver {
     $page = 'https://www.amd.com/en/support/downloads/drivers.html/chipsets/am5/b650.html'
     $html = Get-WebText -Url $page
@@ -537,7 +538,7 @@ $script:CatalogBase = 'https://www.catalog.update.microsoft.com'
 $script:CatalogMaxSearches = 60
 $script:CatalogCacheHours = 12
 $script:CatalogSearches = 0      # sent in this run
-$script:CatalogBusy = $null      # since when it asks to wait
+$script:CatalogBusy = $null      # a stopwatch: since when it asks to wait (the PC's clock jumps when the time zone is set)
 $script:CatalogDown = ''         # why it can't be reached
 $script:CatalogFails = 0         # pages that failed in a row
 $script:CatalogUnread = @{}      # entries whose details page failed (url -> error), not asked for again
@@ -670,7 +671,7 @@ function Search-UpdateCatalog {
             try {
                 if ($p.Error) { throw $p.Error }
                 $r = ConvertFrom-CatalogSearchPage -Html $p.Text
-                if ($r.Busy) { $script:CatalogBusy = Get-Date; continue }
+                if ($r.Busy) { $script:CatalogBusy = [Diagnostics.Stopwatch]::StartNew(); continue }
                 $out[$q] = [pscustomobject]@{ Read = (Get-Date).ToString('s'); Total = $r.Total; Rows = $r.Rows }
                 $cache.Searches[$q] = $out[$q]
             } catch { Write-Log "Update Catalog search for '$q' failed: $($_.Exception.Message)" 'Warn' }
@@ -1132,7 +1133,7 @@ function Get-DriverCatalog {
         try { $items.Add((Get-AmdChipsetDriver)); Write-Log 'Found latest AMD chipset driver on amd.com' 'Ok' }
         catch {
             Write-Log "amd.com chipset lookup failed: $($_.Exception.Message)" 'Warn'
-            Add-ManualStep -Title 'Install the AMD Chipset Software' -Url 'https://www.amd.com/en/support/download/drivers.html' -Note "amd.com couldn't be read automatically"
+            Add-ManualStep -Title 'Install the AMD Chipset Software' -Url $script:AmdChipsetPage -Note "amd.com couldn't be read automatically"
         }
     }
 
@@ -1533,12 +1534,12 @@ function Get-UnlistedTargets {
 }
 
 function Complete-InstallerResult {
-    param([string]$Name, $Code, [switch]$Interactive)
-    if ($null -eq $Code) { Add-Result -Task $Name -Status Manual -Detail 'installer still running - finish it manually'; return }
+    param([string]$Name, $Code, [switch]$Interactive, [string]$Url)
+    if ($null -eq $Code) { Add-Result -Task $Name -Status Manual -Detail 'its installer is still open - finish it' -Url $Url; return }
     switch ($Code) {
         0       { Add-Result -Task $Name -Status OK -Detail $(if ($Interactive) { 'installer finished' } else { '' }) }
         { $_ -in 3010, 1641 } { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'reboot required' }
-        default { Add-Result -Task $Name -Status Failed -Detail (Get-InstallerErrorText -Code $Code) }
+        default { Add-Result -Task $Name -Status Failed -Detail (Get-InstallerErrorText -Code $Code) -Url $Url }
     }
 }
 
@@ -1693,7 +1694,7 @@ function Install-DriverItem {
                     $u = $unlisted[0]
                     Add-Result -Task $name -Status Failed -Detail "the package's .inf files don't list $($u.Name) ($(@($u.Ids)[0])) - not installed"
                     if ($Item.Category -eq 'WLAN' -and $Item.ChipVendor -eq 'Intel') {
-                        Add-ManualStep -Title 'Install the Intel Wi-Fi driver from intel.com' -Url $script:IntelWifiDownloadUrl -Note "the Update Catalog's package doesn't list $($u.Name)"
+                        Add-ManualStep -Title 'Install the Intel Wi-Fi driver from intel.com' -Task $name -Url $script:IntelWifiDownloadUrl -Note "the Update Catalog's package doesn't list $($u.Name)"
                     }
                 } else {
                     Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
@@ -1731,9 +1732,10 @@ function Install-DriverItem {
             $check = Get-DriverInstallCheck -Item $Item -RebootPending:($script:Results[$last].Detail -match 'reboot')
             $script:Results.RemoveAt($last)
             Add-Result -Task $name -Status $check.Status -Detail $check.Detail
-            if ($check.Manual) { Add-ManualStep -Title "Pick the driver by hand: $($Item.Title)" -Url 'devmgmt.msc' -Details $check.Manual }
+            if ($check.Manual) { Add-ManualStep -Title "Pick the driver by hand: $($Item.Title)" -Task $name -Url 'devmgmt.msc' -Details $check.Manual }
         }
         if (-not $script:IsDryRun -and $script:Results[$last].Status -eq 'Failed') {
+            if ($Item.Source -eq 'amd.com') { $script:Results[$last].Url = $script:AmdChipsetPage }
             foreach ($x in @($Item.Targets)) { $script:DeviceNotes[$x.PnpId] = "installing $($Item.Title) $($Item.Version) didn't work" }
         }
     } catch {
@@ -1781,7 +1783,7 @@ function Install-NewDeviceDrivers {
         foreach ($d in $new) { Write-Log ('  [{0}] {1} - {2} ({3})' -f $d.Category, $d.Name, @(Get-DeviceSearchIds $d)[0], (Get-DeviceStateText $d)) }
         # A busy catalog is waited for once, for what is left of its break.
         for ($try = 1; $try -le 2; $try++) {
-            $rest = if ($script:CatalogBusy) { [int][math]::Ceiling(200 - ((Get-Date) - $script:CatalogBusy).TotalSeconds) } else { 0 }
+            $rest = if ($script:CatalogBusy) { [int][math]::Ceiling(200 - $script:CatalogBusy.Elapsed.TotalSeconds) } else { 0 }
             if ($rest -gt 0 -and -not $waited) {
                 $waited = $true
                 Write-Log "The Update Catalog asked for a break of a few minutes - asking again in $rest seconds..." 'Warn'

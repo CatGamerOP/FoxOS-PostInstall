@@ -5,14 +5,18 @@
 .PARAMETER Only
     Just the tests whose name matches this, such as Update or 'Drivers|Catalog'.
 
+.PARAMETER Culture
+    Region settings to run them with, such as tr-TR or de-DE (default: those of this PC).
+
 .PARAMETER AtOnce
     How many run at the same time.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
 #>
-param([string]$Only = '', [int]$AtOnce = [math]::Max(2, [math]::Min(8, [Environment]::ProcessorCount - 2)))
+param([string]$Only = '', [string]$Culture = '', [int]$AtOnce = [math]::Max(2, [math]::Min(8, [Environment]::ProcessorCount - 2)))
 $repo = Split-Path $PSScriptRoot -Parent
+$env:FOXOS_TEST_CULTURE = $Culture   # read by lib\TestHelpers.ps1
 $todo = New-Object Collections.Generic.Queue[object]
 foreach ($f in Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.Tests.ps1 | Sort-Object Name) {
     $name = $f.Name -replace '\.Tests\.ps1$'
@@ -53,5 +57,5 @@ Remove-Item -LiteralPath $logs -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ''
 if (-not $count) { Write-Host 'No test has that name.' -ForegroundColor Red; exit 1 }
 if ($failed.Count) { Write-Host "$($failed.Count) of $count tests failed: $($failed -join ', ')" -ForegroundColor Red; exit 1 }
-Write-Host "All $count tests passed ($checks checks, $([int]$sw.Elapsed.TotalSeconds) s)." -ForegroundColor Green
+Write-Host "All $count tests passed ($checks checks, $([int]$sw.Elapsed.TotalSeconds) s$(if ($Culture) { ", region $Culture" }))." -ForegroundColor Green
 exit 0

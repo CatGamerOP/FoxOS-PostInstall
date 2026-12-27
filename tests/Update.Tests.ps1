@@ -18,7 +18,7 @@ function New-Object {
     param([string]$TypeName, $ArgumentList, $ComObject)
     if ($ComObject) { return (Microsoft.PowerShell.Utility\New-Object -ComObject $ComObject) }
     if ($TypeName -eq 'Threading.Mutex') { $ArgumentList = $false, $script:Lock }
-    return (Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName -ArgumentList $ArgumentList)
+    return , (Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName -ArgumentList $ArgumentList)   # the comma keeps an empty list a list
 }
 $script:Tag = 'v9.9.9'; $script:Zip = "$W\v9.zip"; $script:Digest = ''; $script:Downloads = 0
 function Get-WebJson {
@@ -113,6 +113,18 @@ Remove-Item function:Copy-Item
 Ok 'a file that cannot be put back: says which one and where the old one is' (-not $r -and (Get-Log) -match "couldn't be put back: lib\\Setup.ps1\. They are in .*\\Update\\\d{8}_\d{6}_\d{3}_1\.3\.1\.")
 Is '... only that one differs' (Get-TreeDifference $before (Get-Tree $app)) 'lib\Setup.ps1'
 Ok '... and the old one is kept' ((Get-Tree (Get-Kept))['lib\Setup.ps1'] -eq $before['lib\Setup.ps1'] -and -not (Test-Path -LiteralPath "$kept\new"))
+
+# ---------------- closed in the middle: until the last file is there, version.txt must not name a version
+$app = "$W\marker\PostInstall"; New-Copy $app; $script:Seen = New-Object Collections.Generic.List[string]
+function Copy-Item {
+    param([string]$LiteralPath, [string]$Destination, [switch]$Force, [switch]$Recurse)
+    if ($Destination.StartsWith("$app\")) { $script:Seen.Add((Get-Content -LiteralPath "$app\version.txt" -Raw).Trim()) }
+    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force -Recurse:$Recurse -ErrorAction Stop
+}
+$r = Start-Copy $app
+Remove-Item function:Copy-Item
+Ok "version.txt says 'updating' while the $($script:Seen.Count) files are copied" ($r -and $script:Seen.Count -eq $rel9.Count - 1 -and -not @($script:Seen | Where-Object { $_ -ne 'updating' }))
+Clear-Kept
 
 # ---------------- two windows at once
 $app = "$W\two\PostInstall"; New-Copy $app; $n = $script:Downloads

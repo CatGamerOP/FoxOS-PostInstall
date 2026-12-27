@@ -428,6 +428,7 @@ function Show-PostInstallGui {
         [bool]$Online = $true,
         $NvidiaDrivers = @(),   # Get-NvidiaDriveDrivers: the FoxOS drivers on Google Drive that support this card
         [int]$NvidiaUnfit = 0,  # how many there are that don't
+        [switch]$NvidiaListFailed,  # the folder couldn't be read, so nobody knows what is in it
         $NvidiaOfficial = $null,  # Get-NvidiaCardDriver: NVIDIA's own newest driver for this card
         [string[]]$InstalledApps = @(),   # Get-InstalledApps: shown as installed and left unticked
         $RgbInstalled = $null,  # Get-RgbToolsInstalled: step 9 is left unticked when OpenRGB and PawnIO both are (and OpenRGB's service is off)
@@ -614,30 +615,21 @@ function Show-PostInstallGui {
         $nv.DriveList.Font = $script:FontUi
         $nv.DriveList.Margin = New-Object Windows.Forms.Padding((S 24), 0, (S 3), (S 6))
         if ($nvList.Count) { foreach ($d in $nvList) { [void]$nv.DriveList.Items.Add($d.Label) } }
-        elseif ($NvidiaUnfit) { [void]$nv.DriveList.Items.Add('None of the FoxOS drivers supports this card'); $nv.Drive.Enabled = $false }
+        elseif ($NvidiaUnfit) { [void]$nv.DriveList.Items.Add('None of the FoxOS drivers supports this card') }
         else { [void]$nv.DriveList.Items.Add("Couldn't list the folder - it opens in your browser instead") }
         $nv.DriveList.SelectedIndex = 0
         Set-UiCombo $nv.DriveList
-        # NVIDIA's own package: only offered when there is no FoxOS driver for the card.
-        $nv.Official = if ($NvidiaOfficial -and -not $nvList.Count) { New-RadioButton -Text "NVIDIA's own driver $($NvidiaOfficial.Version), the newest one for this card - downloads it and opens its installer" } else { $null }
+        $choice = Get-NvidiaChoice -Drivers $nvList -Unfit $NvidiaUnfit -ListFailed:$NvidiaListFailed -Official $NvidiaOfficial -Installed $nvInstalled -DriverOk ([bool]$Hw.NvidiaDriverOk)
+        $nv.Drive.Enabled = $choice.Drive
+        $nv.Official = if ($choice.Official) { New-RadioButton -Text "NVIDIA's own driver $($NvidiaOfficial.Version), the newest one for this card - downloads it and opens its installer" } else { $null }
         $nv.NVCleanstall = New-RadioButton -Text 'NVCleanstall (from the Desktop, or installed with winget) - builds the newest driver without the NVIDIA App'
         $nv.Skip = New-RadioButton -Text "Don't install a driver now"
         $in.Controls.AddRange(@(@($nv.Drive, $nv.DriveList, $nv.Official, $nv.NVCleanstall, $nv.Skip) | Where-Object { $_ }))
 
-        # Ticked: no NVIDIA driver yet, or the newest one for this card (the Drive's Game Ready driver, else NVIDIA's own) is
-        # newer than the installed one.
-        $newest = $nvList | Where-Object { -not $_.Studio -and $_.Version } | Select-Object -First 1
-        $newVersion = if ($newest) { $newest.Version } elseif ($nv.Official) { $NvidiaOfficial.Version } else { '' }
-        $isNewer = $newVersion -and $nvInstalled -and ((Compare-DriverVersion $newVersion $nvInstalled) -gt 0)
-        $pick = if ($Hw.NvidiaDriverOk -and -not $isNewer) { $nv.Skip } elseif ($nv.Official) { $nv.Official } elseif ($nv.Drive.Enabled) { $nv.Drive } else { $nv.NVCleanstall }
-        $pick.Checked = $true
+        $nv[$choice.Pick].Checked = $true
         $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0
         $nv.Drive.Add_CheckedChanged({ $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0 })
-        $nvNote = if (-not $nvInstalled) { 'No NVIDIA driver is installed yet.' }
-                  elseif ($isNewer) { "Installed now: $nvInstalled - $newVersion is newer." }
-                  else { "Installed now: $nvInstalled - nothing newer for this card." }
-        if ($NvidiaOfficial -and $NvidiaOfficial.Ended) { $nvNote += " NVIDIA only makes security updates for this card any more: $($NvidiaOfficial.Version) is the newest, later drivers don't support it." }
-        $nvNote += ' In the installer, leave "NVIDIA App" unticked unless you clip with it: the driver alone gives better latency.'
+        $nvNote = $choice.Note + ' In the installer, leave "NVIDIA App" unticked unless you clip with it: the driver alone gives better latency.'
         $in.Controls.Add((New-Label -Text $nvNote -Color (Get-UiColor 'Dim') -MaxWidth (S ($wide - 50))))
         $gpuFlow.Controls.Add($grp)
 
@@ -779,7 +771,7 @@ function Show-PostInstallGui {
     $sysFlow.Controls.Add($grpTw)
 
     $grpEnd, $inEnd = New-Group -Text 'When finished' -Width ($wide - 20)
-    $cbGuide = New-CheckBox -Text 'Show a checklist of what still needs you (logins, settings to change by hand, failed items)' -Checked $true
+    $cbGuide = New-CheckBox -Text 'Add the settings you change by hand to the checklist at the end (logins and failed items are always on it)' -Checked $true
     $cbReboot = New-CheckBox -Text 'Restart the PC automatically when everything is done' -Checked $false
     $inEnd.Controls.AddRange(@($cbGuide, $cbReboot))
     $sysFlow.Controls.Add($grpEnd)
@@ -975,7 +967,7 @@ function Show-FinishWindow {
     }
 
     $manual = @($Results | Where-Object Status -eq 'Manual').Count
-    $headline = if ($failed) { "Finished - $failed item(s) didn't work (red rows). See the steps below." }
+    $headline = if ($failed) { "Finished - $failed item(s) didn't work (red rows)." + $(if ($ManualSteps.Count) { ' See the steps below.' }) }
                 elseif ($manual) { "Finished - $manual item(s) still need you (orange rows)." }
                 else { 'Finished - everything selected was processed.' }
     if ($RebootNeeded) { $headline += '  A restart is needed to finish driver installs.' }

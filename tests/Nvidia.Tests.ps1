@@ -35,6 +35,38 @@ Is 'NVCleanstall closed without doing anything' (Closed '596.36' '596.36' '') 'S
 Is 'NVCleanstall installed a newer one' (Closed '596.36' '621.47' '') 'OK NVIDIA driver: driver 621.47 is installed [0 step]'
 Is 'installer still open' (Closed '' '' '621.35' -StillOpen) 'Manual NVIDIA driver: its installer is still open - finish it [0 step]'
 
+# ---------------- what the GPU tab offers and preselects
+$fox = @([pscustomobject]@{ Version = '621.35'; Studio = $false }, [pscustomobject]@{ Version = '617.42'; Studio = $true })
+function Choice { param($Drivers, $Unfit, $Official, $Installed, [switch]$Failed) $c = Get-NvidiaChoice -Drivers $Drivers -Unfit $Unfit -ListFailed:$Failed -Official $Official -Installed $Installed -DriverOk ([bool]$Installed); $script:Note = $c.Note; return "$($c.Pick), offered: $(@($(if ($c.Drive) { 'FoxOS' }), $(if ($c.Official) { 'NVIDIA' })) -ne $null)" }
+Is 'RTX, no driver' (Choice $fox 0 $current '') 'Drive, offered: FoxOS'
+Is 'RTX, older driver' (Choice $fox 0 $current '610.10') 'Drive, offered: FoxOS'
+Is 'RTX, the newest FoxOS driver is installed' (Choice $fox 0 $current '621.35') 'Skip, offered: FoxOS'
+Ok "... and it doesn't claim that NVIDIA has nothing newer" ($script:Note -like '*the FoxOS drivers have nothing newer*')
+Is 'GTX 10, no driver' (Choice @() 4 $ended '') 'Official, offered: NVIDIA'
+Is 'GTX 10, its newest driver is installed' (Choice @() 4 $ended '582.78') 'Skip, offered: NVIDIA'
+Is 'GTX 10, older driver' (Choice @() 4 $ended '566.36') 'Official, offered: NVIDIA'
+Is 'GTX 10, NVIDIA does not answer' (Choice @() 4 $null '') 'NVCleanstall, offered: '
+Is 'GTX 10 with a FoxOS driver made for it' (Choice @([pscustomobject]@{ Version = '582.78' }) 4 $ended '') 'Drive, offered: FoxOS'
+Is 'RTX, the folder could not be read: not the full package' (Choice @() 0 $current '' -Failed) 'Drive, offered: FoxOS'
+Is 'RTX, folder not read, driver there' (Choice @() 0 $current '610.10' -Failed) 'Skip, offered: FoxOS'
+Ok '... and no claim about newer ones' ($script:Note -eq 'Installed now: 610.10.')
+Is 'GTX 10, the folder could not be read' (Choice @() 0 $ended '' -Failed) 'Official, offered: FoxOS NVIDIA'
+Is 'nothing could be asked' (Choice @() 0 $null '' -Failed) 'Drive, offered: FoxOS'
+
+# ---------------- Google Drive refuses the download, and the customer clicks "Later"
+$hw = [pscustomobject]@{ Gpus = @([pscustomobject]@{ Vendor = 'NVIDIA'; PnpId = (& $card '2786') }) }
+$settings = [pscustomobject]@{ Nvidia = [pscustomobject]@{ DriveFolderId = 'abc'; DriverPageUrl = 'https://www.nvidia.com/' } }
+$opt = [pscustomobject]@{ DriverMethod = 'Drive'; DriveFileId = 'x'; DriveFileName = '621.35 Game Ready.exe'; App = $false; ControlPanel = $false; Profile = $false }
+function Save-GoogleDriveFile { throw 'its download limit is used up' }
+function Open-Url { param($Url) $script:Opened = $Url }
+function Show-WaitWindow { $script:Now = $script:AfterWait; return $script:Clicked }
+function Refused { param($Before, $After, $Clicked) Clear-Results; $script:Now = $Before; $script:AfterWait = $After; $script:Clicked = $Clicked; Invoke-NvidiaSetup -Options $opt -Settings $settings -Hw $hw 6>$null; return "$(Get-ResultText) [$(@($script:Manual | ForEach-Object Title) -join ', ')]" }
+Is 'later' (Refused '' '' $false) "Manual NVIDIA driver (Google Drive): left for later: Google Drive didn't hand it out automatically [Install the NVIDIA driver from the FoxOS Google Drive folder]"
+Is 'later, older driver there' (Refused '610.10' '610.10' $false) "Manual NVIDIA driver (Google Drive): left for later: Google Drive didn't hand it out automatically [Install the NVIDIA driver from the FoxOS Google Drive folder]"
+Is 'installed by hand' (Refused '' '621.35' $true) 'OK NVIDIA driver (Google Drive): driver 621.35 is installed []'
+Is 'installed by hand, but "Later" clicked' (Refused '' '621.35' $false) 'OK NVIDIA driver (Google Drive): driver 621.35 is installed []'
+Ok 'the folder was opened' ($script:Opened -eq 'https://drive.google.com/drive/folders/abc')
+
 # ---------------- version numbers
 foreach ($c in @('32.0.15.8278', '582.78'), @('32.0.16.2135', '621.35'), @('31.0.15.5222', '552.22'), @('1.2', '')) { Is "Windows' $($c[0])" (ConvertTo-NvidiaVersion $c[0]) $c[1] }
 

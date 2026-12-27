@@ -15,7 +15,7 @@ $env:ProgramFiles = "$W\PF"; $env:ProgramW6432 = "$W\PF"; $env:ProgramData = "$W
 
 # What the old versions ask for, made up. Their lock against two updates at once gets another name, so that tests can run side by side.
 Set-Content -LiteralPath "$W\fakes.ps1" -Encoding ASCII -Value @"
-function New-Object { param([string]`$TypeName, `$ArgumentList) if (`$TypeName -eq 'Threading.Mutex') { `$ArgumentList = `$false, 'Local\FoxOS-test-$PID' }; return (Microsoft.PowerShell.Utility\New-Object -TypeName `$TypeName -ArgumentList `$ArgumentList) }
+function New-Object { param([string]`$TypeName, `$ArgumentList) if (`$TypeName -eq 'Threading.Mutex') { `$ArgumentList = `$false, 'Local\FoxOS-test-$PID' }; return , (Microsoft.PowerShell.Utility\New-Object -TypeName `$TypeName -ArgumentList `$ArgumentList) }
 function Test-IsAdmin { return `$true }
 function Test-Internet { return `$true }
 function Get-WebJson { param(`$Url, `$Headers, `$TimeoutSec) return [pscustomobject]@{ tag_name = 'v9.9.9'; assets = @([pscustomobject]@{ name = 'FoxOS-PostInstall.zip'; digest = 'sha256:$((Get-FileHash -LiteralPath "$W\new.zip").Hash.ToLower())'; browser_download_url = 'https://example.com/x.zip' }) } }
@@ -35,6 +35,13 @@ function Start-Copy {
     Remove-Item -LiteralPath "$Dir\_start.ps1" -Force
     return ($out -join ',')
 }
+
+# What this version hands over when it starts the new one: a parameter the new one doesn't know would keep it from opening.
+$t = [IO.File]::ReadAllText("$old\PostInstall.ps1"); $i = $t.IndexOf("`$fwd = @("); $from = $t.Substring($i, $t.IndexOf("@fwd`r`n", $i) - $i)
+$from = $from.Substring($from.IndexOf("'-File'") + 7)
+$gives = @([regex]::Matches($from, "'-(\w+)'") | ForEach-Object { $_.Groups[1].Value })
+$takes = @([Management.Automation.Language.Parser]::ParseFile("$new\PostInstall.ps1", [ref]$null, [ref]$null).ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+Ok "$Version starts the new version with parameters it knows ($($gives -join ', '))" ($gives.Count -ge 5 -and $gives -contains 'NoUpdate' -and -not @($gives | Where-Object { $takes -notcontains $_ }))
 
 $kinds = @(, @('installed', "$W\PF\FoxOS Post-Install"))
 if ([version]$Version.TrimStart('v') -ge [version]'1.3.1') { $kinds += , @('in a folder', "$W\Desktop\PostInstall") }

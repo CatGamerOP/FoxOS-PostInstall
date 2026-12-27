@@ -4,20 +4,41 @@ $hw = [pscustomobject]@{ BoardManufacturer = 'ASUSTeK COMPUTER INC.'; BoardProdu
 Add-Result -Task 'Steam' -Status OK 6>$null
 Add-Result -Task 'Battle.net' -Status Failed -Detail 'the download server refused' -Url 'https://download.battle.net/' 6>$null
 Add-Result -Task 'Driver: Intel Wi-Fi driver 23.1' -Status Failed -Detail 'stopped in C:\Users\Max Mustermann\AppData\x.cab <b>&' 6>$null
-Add-Result -Task 'Razer Synapse 4' -Status Manual -Detail 'its installer is open' 6>$null; Add-ManualStep -Title 'Finish installing Razer Synapse 4' -Url 'https://www.razer.com/'
+Add-Result -Task 'Razer Synapse 4' -Status Manual -Detail 'its installer is open' 6>$null; Add-ManualStep -Title 'Finish installing Razer Synapse 4' -Task 'Razer Synapse 4' -Url 'https://www.razer.com/'
 Add-Result -Task 'Chrome tweak: x.bat' -Status Manual -Detail 'it is still running' 6>$null
+$script:Results[1].Tab = 'Apps'; $script:Results[2].Tab = 'Drivers'
 $steps = @(Get-ResultSteps -Results $script:Results -ManualSteps $script:Manual -SupportUrl 'https://www.asus.com/support/' -HelpUrl 'https://discord.gg/x')
 
 Is 'a step for each failure, none twice' (@($steps | ForEach-Object Title) -join ' | ') "Battle.net didn't work | Driver: Intel Wi-Fi driver 23.1 didn't work | Chrome tweak: x.bat: it is still running"
 Is 'where to get it by hand' (@($steps | ForEach-Object Url) -join ' ') 'https://download.battle.net/ https://www.asus.com/support/'
-Ok 'says what to do' ($steps[0].Details -match 'tick "Battle\.net" once more' -and $steps[0].Details -match '2\. If it doesn.t work again, get it by hand' -and $steps[0].Details -match '3\. .*https://discord\.gg/x')
+Ok 'says what to do' ($steps[0].Details -match '1\. Open FoxOS Post-Install again, tick "Battle\.net" once more on the Apps tab' -and $steps[0].Details -match '2\. If it doesn.t work again, get it by hand' -and $steps[0].Details -match '3\. .*https://discord\.gg/x')
+Ok 'for a driver too' ($steps[1].Details -match 'tick the driver once more on the Drivers tab')
+Ok 'nobody is told that the other boxes start unticked' (-not ($steps | Where-Object { $_.Details -match 'can stay unticked' }))
+# One failure, with a name like something else in the list, or without a box in the window.
+function Step { param([string]$Task, [string]$Detail = 'x', [string]$Tab = 'Apps', $Manual = @()) return @(Get-ResultSteps -Results @([pscustomobject]@{ Task = $Task; Status = 'Failed'; Detail = $Detail; Url = ''; Tab = $Tab }) -ManualSteps $Manual -SupportUrl 'https://support' -HelpUrl 'https://help') }
+$me = [pscustomobject]@{ Title = 'Install the Intel Management Engine driver from intel.com'; Task = '' }
+Is 'a failed Intel driver next to the step for another Intel driver' (Step 'Driver: Intel(R) Thunderbolt Driver V1.41' -Tab 'Drivers' -Manual @($me)).Title "Driver: Intel(R) Thunderbolt Driver V1.41 didn't work"
+Is 'a failed Discord next to a step for "lightweight Discord"' (Step 'Discord' -Manual @([pscustomobject]@{ Title = 'Finish installing Vesktop (lightweight Discord)'; Task = 'Vesktop (lightweight Discord)' })).Title "Discord didn't work"
+Is 'a step that names the task takes its place' (Step 'Driver: X 1.0' -Tab 'Drivers' -Manual @([pscustomobject]@{ Title = 'Pick the driver by hand: X'; Task = 'Driver: X 1.0' })).Count 0
+Ok 'winget has no box: App Installer from the Store' ((Step 'winget' -Tab '').Details -match '1\. Open the Microsoft Store, search for "App Installer"')
+Ok 'time zone: choose, not tick' ((Step 'Time zone' -Tab 'System & Tweaks').Details -match 'choose it once more on the System & Tweaks tab')
+Ok 'browser script: tick the browser' ((Step 'Google Chrome tweak: x.reg' -Tab 'Browser').Details -match 'tick the browser once more on the Browser tab')
+$no = (Step 'Driver: Y' "the package's .inf files don't list Y (PCI\VEN_1) - not installed" -Tab 'Drivers').Details
+Ok "a driver that doesn't fit: no advice to try again" ($no -match "Trying again won't help" -and $no -match '2\. Look for one here: https://support' -and $no -notmatch 'once more')
 
 $env:USERPROFILE = 'C:\Users\Eva Beispiel'
-foreach ($c in @('in C:\Users\Max Mustermann\AppData\x', 'in C:\Users\...\AppData\x'), @('"C:\Users\max\a b"', '"C:\Users\...\a b"'), @('C:\Users\Eva Beispiel\Desktop', '%USERPROFILE%\Desktop'), @('see C:\Users\max', 'see C:\Users\...'), @('D:\Games', 'D:\Games')) { Is "no names: $($c[0])" (Hide-UserName $c[0]) $c[1] }
+foreach ($c in @('in C:\Users\Max Mustermann\AppData\x', 'in C:\Users\...\AppData\x'), @('"C:\Users\max\a b"', '"C:\Users\...\a b"'), @('C:\Users\Eva Beispiel\Desktop', '%USERPROFILE%\Desktop'), @('see C:\Users\max', 'see C:\Users\...'), @('D:\Games', 'D:\Games'), @("path 'C:\Users\Max Mustermann' is denied", "path 'C:\Users\...' is denied")) { Is "no names: $($c[0])" (Hide-UserName $c[0]) $c[1] }
 $rep = Get-SupportReport -Hw $hw -Results $script:Results -Version '1.4.0' -Elapsed ([timespan]::FromMinutes(8.3)) -LogFile $script:LogFile
 Ok 'the report names version, PC and driver' ($rep -match '1\.4\.0' -and $rep -match 'ROG STRIX B650E-F' -and $rep -match 'GTX 1080, driver 582\.78' -and $rep -match 'took 9 min')
 Ok 'and what failed' ($rep -match '- Battle\.net: the download server refused' -and $rep -match '1 steps OK')
 Ok 'but nobody' ($rep -notmatch 'Mustermann')
+# Warnings from the log: what explains a failure stays in, repeated results and devices that have got their driver since don't.
+$log = Join-Path $script:Tmp 'a.log'
+Set-Content -LiteralPath $log -Encoding UTF8 -Value @('[10:00:00] [!] 1 device(s) without a working driver:', '[10:00:00] [!]   [Software] Generic software component - SWC\X', '[10:00:01] [!] amd.com chipset lookup failed: timeout', '[10:00:02] ==> Waiting for your choices in the setup window...',
+    '[10:05:00] [x] winget install failed: no license file', '[10:05:01] [x] winget - Failed (App installs will fail)', "[10:06:00] [!] Discord hasn't started yet", '[10:07:00] [!] 1 device(s) without a working driver:', '[10:07:00] [!]   Other thing [Other] PCI\Y - no driver found', '[10:08:00] [x] Failed   winget - App installs will fail')
+$few = @([pscustomobject]@{ Task = 'winget'; Status = 'Failed'; Detail = 'App installs will fail'; Url = ''; Tab = '' }, [pscustomobject]@{ Task = 'Discord'; Status = 'OK'; Detail = ''; Url = ''; Tab = 'Apps' })
+$w = @((Get-SupportReport -Hw $hw -Results $few -Version '1' -Elapsed ([timespan]::FromMinutes(1)) -LogFile $log) -split "`r`n"); $w = $w[([array]::IndexOf($w, 'Warnings:') + 1)..($w.Count - 1)]
+Is 'warnings in the report' ($w -join "`n") "- amd.com chipset lookup failed: timeout`n- winget install failed: no license file`n- Discord hasn't started yet`n- 1 device(s) without a working driver:`n- Other thing [Other] PCI\Y - no driver found"
 foreach ($n in 1..80) { Add-Result -Task "App number $n" -Status Failed -Detail 'something quite long went wrong here' 6>$null }
 Ok 'fits into one Discord message' ((Get-SupportReport -Hw $hw -Results $script:Results -Version '1.4.0' -Elapsed ([timespan]::FromMinutes(1))).Length -le 1900)
 

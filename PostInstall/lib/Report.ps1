@@ -4,20 +4,23 @@
 
 $script:StepsFileName = 'FoxOS - what is left.html'
 
-# Checklist entries for what failed or still waits for the customer, unless there is one for it already.
+# Checklist entries for what failed or still waits for the customer, unless a step names that task already (Add-ManualStep -Task).
 function Get-ResultSteps {
     param([Parameter(Mandatory)][AllowEmptyCollection()]$Results, $ManualSteps = @(), [string]$SupportUrl, [string]$HelpUrl)
     foreach ($r in $Results) {
-        if ($r.Status -notin 'Failed', 'Manual') { continue }
-        $name = ($r.Task -replace '^Driver: ', '' -replace '\s*\(.*$', '').Trim()
-        if (@($ManualSteps | Where-Object { $_.Title -like "*$([Management.Automation.WildcardPattern]::Escape($name))*" }).Count) { continue }
+        if ($r.Status -notin 'Failed', 'Manual' -or @($ManualSteps | Where-Object { $_.Task -and $_.Task -eq $r.Task }).Count) { continue }
         if ($r.Status -eq 'Manual') { [pscustomobject]@{ Title = "$($r.Task): $($r.Detail)"; Url = $r.Url; Note = ''; Details = '' }; continue }
         $isDriver = $r.Task -like 'Driver: *'
         $url = if ($r.Url) { [string]$r.Url } elseif ($isDriver) { $SupportUrl } else { '' }
-        $what = if ($isDriver) { 'the driver' } else { '"' + $name + '"' }
-        $how = @("What went wrong: $($r.Detail)", '', "1. Open FoxOS Post-Install again, tick $what once more and press Start. Everything else can stay unticked.")
-        if ($url) { $how += "2. If it doesn't work again, get it by hand: $url" }
-        $how += "$(if ($url) { 3 } else { 2 }). If you're stuck, click 'Copy report' and send it in the FoxOS Discord: $HelpUrl"
+        # What to tick, as the setup window calls it.
+        $box = if ($isDriver) { 'tick the driver' } elseif ($r.Task -like '* tweak: *') { 'tick the browser' } elseif ($r.Tab -in 'Apps', 'Browser' -and $r.Task -notlike '*(guide step*') { 'tick "' + $r.Task + '"' } else { 'choose it' }
+        $do = @(
+            if ($r.Task -eq 'winget') { 'Open the Microsoft Store, search for "App Installer" and install or update it. Then open FoxOS Post-Install again and press Start.' }
+            elseif ($r.Detail -like "*.inf files don't list*") { "Trying again won't help: this driver isn't made for your device after all." }
+            else { "Open FoxOS Post-Install again$(if ($r.Tab) { ", $box once more on the $($r.Tab) tab" }), untick what you don't want to run again and press Start." }
+            if ($url) { "$(if ($r.Detail -like "*.inf files don't list*") { 'Look for one here' } else { "If it doesn't work again, get it by hand" }): $url" }
+            "If you're stuck, click 'Copy report' and send it in the FoxOS Discord: $HelpUrl")
+        $n = 0; $how = @("What went wrong: $($r.Detail)", '') + @($do | ForEach-Object { $n++; "$n. $_" })
         [pscustomobject]@{ Title = "$($r.Task) didn't work"; Url = $url; Note = $r.Detail; Details = ($how -join "`n") }
     }
 }
@@ -25,8 +28,9 @@ function Get-ResultSteps {
 # Texts for others: without the name of the customer's Windows account, which is part of many paths.
 function Hide-UserName {
     param([string]$Text)
-    foreach ($p in @($env:USERPROFILE, $env:PUBLIC) | Where-Object { $_ }) { $Text = $Text -replace [regex]::Escape($p), '%USERPROFILE%' }
-    # Names can hold spaces: up to the next backslash, or to the next space when none follows.
+    if ($env:USERPROFILE) { $Text = $Text -replace [regex]::Escape($env:USERPROFILE), '%USERPROFILE%' }
+    # Names can hold spaces: up to the closing quote or the next backslash, or to the next space when there is neither.
+    $Text = $Text -replace '(?i)(["''])([A-Z]:\\Users\\)[^\\"''<>|:*?\r\n]+(?=\1)', '$1$2...'
     return ($Text -replace '(?i)([A-Z]:\\Users\\)(?:[^\\"''<>|:*?\r\n]+(?=\\)|[^\\\s"'']+)', '$1...')
 }
 
@@ -46,12 +50,18 @@ function Get-SupportReport {
         foreach ($r in $these) { $lines.Add("- $($r.Task): $($r.Detail)") }
     }
     $lines.Add("$(@($Results | Where-Object Status -eq 'OK').Count) steps OK, $(@($Results | Where-Object Status -eq 'Skipped').Count) skipped")
-    # Warnings from the log that aren't in the list above.
-    $seen = @($Results | ForEach-Object { [string]$_.Task })
+    # Warnings from the log that aren't in the list above. Devices without a driver only from after the drivers were installed.
+    $seen = @($Results | ForEach-Object { "$($_.Task) - $($_.Status)" })
     $warn = @()
     if ($LogFile -and (Test-Path -LiteralPath $LogFile)) {
-        $warn = @(Get-Content -LiteralPath $LogFile -Encoding UTF8 | Where-Object { $_ -match '^\[[\d:]+\] \[[!x]\] (.+)$' } | ForEach-Object { $_ -replace '^\[[\d:]+\] \[[!x]\] ', '' } |
-                Where-Object { $l = $_; -not @($seen | Where-Object { $l.StartsWith($_) -or $l -like "Failed *" -or $l -like "Manual *" }).Count } | Select-Object -Unique | Select-Object -Last 8)
+        $log = @(Get-Content -LiteralPath $LogFile -Encoding UTF8)
+        $begin = 0; for ($i = 0; $i -lt $log.Count; $i++) { if ($log[$i] -match '\] (==> Waiting for your choices|    Using saved choices)') { $begin = $i } }
+        $warn = @(for ($i = 0; $i -lt $log.Count; $i++) {
+                if ($log[$i] -notmatch '^\[[\d:]+\] \[[!x]\] (.+)$') { continue }
+                $l = $Matches[1]
+                if ($l -match '^(Failed|Manual)  ' -or ($i -lt $begin -and $l -match 'device\(s\) without a working driver|^\s+\[')) { continue }
+                if (-not @($seen | Where-Object { $l.StartsWith($_) }).Count) { $l.Trim() }
+            }) | Select-Object -Unique | Select-Object -Last 8
     }
     if ($warn) { $lines.Add('Warnings:'); foreach ($w in $warn) { $lines.Add("- $w") } }
     $text = Hide-UserName ($lines -join "`r`n")

@@ -111,7 +111,7 @@ Write-HardwareSummary -Hw $hw
 
 $catalog = Get-DriverCatalog -Hw $hw -Offline:(-not $online)
 # NVIDIA drivers: those on the FoxOS Google Drive that support this card, and NVIDIA's own newest one for it.
-$nvDrivers = @(); $nvUnfit = 0; $nvOfficial = $null
+$nvDrivers = @(); $nvUnfit = 0; $nvListFailed = $false; $nvOfficial = $null
 if ($hw.HasNvidia -and $online) {
     $nvCard = [string]@($hw.Gpus | Where-Object Vendor -eq 'NVIDIA' | Sort-Object { [regex]::Match([string]$_.PnpId, 'DEV_[0-9A-F]{4}').Value } -Descending)[0].PnpId   # two cards: the newer one
     $nvOfficial = Get-NvidiaCardDriver -PnpId $nvCard -Build ([int](($hw.OsBuild -split '\.')[0]))
@@ -122,7 +122,7 @@ if ($hw.HasNvidia -and $online) {
             $nvDrivers = @($all | Where-Object { Test-NvidiaVersionFits -Version $_.Version -PnpId $nvCard -CardDriver $nvOfficial })
             $nvUnfit = $all.Count - $nvDrivers.Count
             Write-Log ('FoxOS NVIDIA drivers on Google Drive: ' + $(if ($nvDrivers.Count) { (@($nvDrivers | ForEach-Object { $_.Label -replace '\s+\(.*$' }) -join ', ') } else { 'none for this card' }) + $(if ($nvUnfit) { " ($nvUnfit left out: they don't support this card)" }))
-        } catch { Write-Log "Couldn't list the FoxOS NVIDIA driver folder on Google Drive: $($_.Exception.Message)" 'Warn' }
+        } catch { $nvListFailed = $true; Write-Log "Couldn't list the FoxOS NVIDIA driver folder on Google Drive: $($_.Exception.Message)" 'Warn' }
     }
 }
 $detectedTz = $null
@@ -146,21 +146,24 @@ if ($SelectionFile) {
         else { Write-Log 'OpenRGB and PawnIO are already installed - step 9 left unticked' }
     }
     Write-Log 'Waiting for your choices in the setup window...' 'Step'
-    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -NvidiaUnfit $nvUnfit -NvidiaOfficial $nvOfficial -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
+    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -NvidiaUnfit $nvUnfit -NvidiaListFailed:$nvListFailed -NvidiaOfficial $nvOfficial -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
     if (-not $sel) { Write-Log 'Cancelled - nothing was changed.' 'Warn'; Start-Sleep -Seconds 2; exit }
 }
 try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot 'Logs\last-selection.json') -Encoding UTF8 } catch {}
 
+# One part of the run. -Tab: the tab of the setup window that its boxes are on, for the advice when something fails.
 function Invoke-Section {
-    param([string]$Name, [scriptblock]$Body)
+    param([string]$Name, [scriptblock]$Body, [string]$Tab)
     Write-Log $Name 'Title'
+    $script:Tab = $Tab
     try { & $Body } catch { Add-Result -Task $Name -Status Failed -Detail $_.Exception.Message }
 }
 
 # ---------------------------------------------------------------- run
 
-$started = Get-Date
+$clock = [Diagnostics.Stopwatch]::StartNew()   # not Get-Date: setting the time zone and the clock makes that jump by hours
 Remove-StalePortableShortcut -Apps $apps
+# What starts with Windows now. Entries that come with the browsers and apps are turned off at the end, those of drivers aren't.
 $autostartBefore = @(if ($sel.NoAutostart) { Get-AutostartEntries | ForEach-Object Id })
 $selectedApps = @($apps | Where-Object { $sel.Apps -contains $_.Name })
 $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contains $_.Key })
@@ -177,17 +180,18 @@ if ($online -and $needsWinget) {
 }
 
 if ($sel.TimeZoneId -or $sel.SyncClock) {
-    Invoke-Section 'Time zone and clock (guide step 6)' {
+    Invoke-Section 'Time zone and clock (guide step 6)' -Tab 'System & Tweaks' {
         if ($sel.TimeZoneId) { Set-SystemTimeZone -Id $sel.TimeZoneId }
         if ($sel.SyncClock -and $online) { Sync-SystemClock }
     }
 }
 
 if ($selectedBrowsers.Count) {
-    Invoke-Section 'Browser (guide step 3)' {
+    Invoke-Section 'Browser (guide step 3)' -Tab 'Browser' {
         foreach ($b in $selectedBrowsers) { [void](Install-Browser -Browser $b -Hw $hw) }
     }
 }
+$autostartBrowsers = @(if ($sel.NoAutostart) { Get-AutostartEntries | ForEach-Object Id | Where-Object { $autostartBefore -notcontains $_ } })
 
 # Devices without a driver that the Update Catalog couldn't be asked about while the window was prepared: tried again after
 # the drivers, unless another source's driver for them was in the list (then ticking it was the user's choice).
@@ -197,7 +201,7 @@ foreach ($id in $unchecked) { $script:DeviceNotes[$id] = "couldn't be looked up 
 if (-not $online) { foreach ($d in @($hw.Devices | Where-Object State -eq 'Missing')) { $script:DeviceNotes[$d.PnpId] = "couldn't be looked up (no internet connection)" } }
 $rescan = $online -and $sel.RescanDevices -ne $false -and ($selectedDrivers.Count -or $unchecked)
 if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingDevices.Count) {
-    Invoke-Section 'Drivers' {
+    Invoke-Section 'Drivers' -Tab 'Drivers' {
         foreach ($d in $selectedDrivers) { Install-DriverItem -Item $d -Silent:([bool]$sel.DriversSilent) }
         if ($rescan) {
             Install-NewDeviceDrivers -Hw $hw -Known @($hw.Devices | ForEach-Object PnpId | Where-Object { $unchecked -notcontains $_ }) -Silent:([bool]$sel.DriversSilent)
@@ -207,14 +211,17 @@ if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingD
             Add-MissingDeviceStep -Declined $declined -SupportUrl $catalog.Status.SupportUrl
         }
         if ($sel.OpenSupportPage -and $catalog.Status.SupportUrl) {
-            Add-ManualStep -Title "Check the $($hw.BoardVendor) support page for $($hw.BoardProduct) drivers" -Url $catalog.Status.SupportUrl -Note 'chipset, LAN, Wi-Fi/Bluetooth, Intel ME / Serial IO if listed'
+            $page = if ($hw.BoardVendor -eq 'Other') { "the support page of your PC's maker for drivers ($($hw.BoardManufacturer) $($hw.BoardProduct))" } else { "the $($hw.BoardVendor) support page for $($hw.BoardProduct) drivers" }
+            Add-ManualStep -Title "Check $page" -Url $catalog.Status.SupportUrl -Note 'chipset, LAN, Wi-Fi/Bluetooth, Intel ME / Serial IO if listed'
         }
     }
 }
 
 if ($hw.HasNvidia -and ($sel.Nvidia.DriverMethod -ne 'Skip' -or $sel.Nvidia.ControlPanel -or $sel.Nvidia.Profile -or $sel.Nvidia.App)) {
-    Invoke-Section 'NVIDIA (guide steps 4 and 4.1)' { Invoke-NvidiaSetup -Options $sel.Nvidia -Settings $settings -Hw $hw }
+    Invoke-Section 'NVIDIA (guide steps 4 and 4.1)' -Tab 'GPU' { Invoke-NvidiaSetup -Options $sel.Nvidia -Settings $settings -Hw $hw }
 }
+# What the drivers have added (Realtek's sound service, say) stays on.
+if ($sel.NoAutostart) { $autostartBefore += @(Get-AutostartEntries | ForEach-Object Id | Where-Object { $autostartBrowsers -notcontains $_ }) }
 if ($sel.AmdDriverPage) {
     Add-ManualStep -Title 'Install the AMD Adrenalin graphics driver' -Url $settings.AmdGpuDriverUrl -Note 'Radeon Software Slimmer and the AMD tweaks are in 2. Tweaking\GPU\AMD'
 }
@@ -222,18 +229,19 @@ if ($sel.AmdDriverPage) {
 if ($selectedApps.Count) {
     # The debloat scripts close their app, so they run as soon as it is installed and not later, when it's in use already.
     $then = @{}
-    if ($sel.DiscordDebloat) { $then['Discord'] = { Invoke-DiscordDebloat -Settings $settings -RemoveOverlay:([bool]$sel.DiscordOverlay) } }
+    if ($sel.DiscordDebloat) { $then['Discord'] = { Invoke-DiscordDebloat -Settings $settings -RemoveOverlay:([bool]$sel.DiscordOverlay) -JustInstalled } }
     if ($sel.SpotifyDebloat) { $then['Spotify'] = { Invoke-SpotifyDebloat -Settings $settings } }
-    Invoke-Section 'Apps (guide step 7)' { Install-SelectedApps -Apps $selectedApps -Then $then }
+    Invoke-Section 'Apps (guide step 7)' -Tab 'Apps' { Install-SelectedApps -Apps $selectedApps -Then $then }
 }
 
 if ($sel.Rgb) {
-    Invoke-Section 'OpenRGB and PawnIO (guide step 9)' { Install-OpenRgbAndPawnIo -Cfg $settings.Rgb }
+    Invoke-Section 'OpenRGB and PawnIO (guide step 9)' -Tab 'System & Tweaks' { Install-OpenRgbAndPawnIo -Cfg $settings.Rgb }
 }
 
 if (($sel.BrowserTweaks -and $selectedBrowsers.Count) -or $sel.DiscordDebloat -or $sel.SpotifyDebloat -or $sel.AfterburnerSettings -or $sel.ExitLagService) {
-    Invoke-Section 'Tweaks (guide steps 8, 12 and 13)' {
+    Invoke-Section 'Tweaks (guide steps 8, 12 and 13)' -Tab 'Browser' {
         if ($sel.BrowserTweaks) { foreach ($b in $selectedBrowsers) { Invoke-BrowserTweaks -Browser $b } }
+        $script:Tab = 'System & Tweaks'
         if ($sel.DiscordDebloat -and -not $script:Debloated['Discord']) { Invoke-DiscordDebloat -Settings $settings -RemoveOverlay:([bool]$sel.DiscordOverlay) }
         if ($sel.SpotifyDebloat -and -not $script:Debloated['Spotify']) { Invoke-SpotifyDebloat -Settings $settings }
         if ($sel.AfterburnerSettings) { Set-AfterburnerSettings -Cfg $settings.Afterburner }
@@ -242,11 +250,11 @@ if (($sel.BrowserTweaks -and $selectedBrowsers.Count) -or $sel.DiscordDebloat -o
 }
 
 if ($sel.NoAutostart -and ($selectedApps.Count -or $selectedBrowsers.Count)) {
-    Invoke-Section 'Autostart' { Disable-NewAutostarts -Before $autostartBefore -Keep $settings.AutostartKeep }
+    Invoke-Section 'Autostart' -Tab 'System & Tweaks' { Disable-NewAutostarts -Before $autostartBefore -Keep $settings.AutostartKeep }
 }
 
 if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
-    Invoke-Section 'Windows (guide steps 10 and 11)' {
+    Invoke-Section 'Windows (guide steps 10 and 11)' -Tab 'System & Tweaks' {
         if ($sel.StoreUpdates -and $online) { Update-StoreApps }
         if ($sel.DisableIndexing) { Disable-DriveIndexing -Drive $env:SystemDrive }
     }
@@ -254,7 +262,7 @@ if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
 
 # ---------------------------------------------------------------- summary
 
-$elapsed = (Get-Date) - $started
+$elapsed = $clock.Elapsed
 Write-Log ('Done in {0:00}:{1:00}' -f [math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds) 'Title'
 foreach ($r in $script:Results) {
     $lvl = switch ($r.Status) { 'OK' { 'Ok' } 'Failed' { 'Error' } 'Manual' { 'Warn' } default { 'Info' } }
@@ -263,9 +271,9 @@ foreach ($r in $script:Results) {
 
 # Checklist: what didn't work, then what was collected while running (logins...), then the guide's settings in guide order.
 $checklist = New-Object System.Collections.Generic.List[object]
+foreach ($s in @(Get-ResultSteps -Results $script:Results -ManualSteps $script:Manual -SupportUrl $catalog.Status.SupportUrl -HelpUrl $settings.SupportUrl)) { if ($s) { $checklist.Add($s) } }
+foreach ($m in $script:Manual) { $checklist.Add($m) }
 if ($sel.ShowChecklist) {
-    foreach ($s in @(Get-ResultSteps -Results $script:Results -ManualSteps $script:Manual -SupportUrl $catalog.Status.SupportUrl -HelpUrl $settings.SupportUrl)) { if ($s) { $checklist.Add($s) } }
-    foreach ($m in $script:Manual) { $checklist.Add($m) }
     $nvidiaMissing = $hw.HasNvidia -and -not $script:IsDryRun -and -not (Test-NvidiaDriver)
     $haveApps = @(Get-InstalledApps -Apps $apps)   # read again: also counts what was just installed, wherever it went
     foreach ($g in $settings.Guide) {
@@ -281,7 +289,13 @@ if ($sel.ShowChecklist) {
         # Steps the post-install already did.
         if ($g.SkipIfDone -and ($script:Results | Where-Object { $_.Status -eq 'OK' -and $_.Task -like "$($g.SkipIfDone)*" })) { continue }
         $url = if ($g.Url -eq '{BoardSupportUrl}') { $catalog.Status.SupportUrl } else { $g.Url }   # this board's support page, when known
-        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $($g.Title)"; Url = $url; Note = ''; Details = (@($g.Details) -join "`n") })
+        $title = $g.Title
+        if ($g.Key -eq 'nvidia-driver') {
+            # Not when there is a step for it already, and not the FoxOS folder when nothing in it supports this card.
+            if (@($script:Results | Where-Object { $_.Task -like 'NVIDIA driver*' -and $_.Status -in 'Failed', 'Manual' }).Count) { continue }
+            if ($nvUnfit -and -not $nvDrivers.Count) { $url = $settings.Nvidia.DriverPageUrl; $title = "Install the NVIDIA driver $(if ($nvOfficial) { "$($nvOfficial.Version) " })from nvidia.com (the FoxOS drivers don't support this card)" }
+        }
+        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $title"; Url = $url; Note = ''; Details = (@($g.Details) -join "`n") })
     }
     if ($settings.PostInstallGuideUrl) { $checklist.Add([pscustomobject]@{ Title = 'FoxOS Post Install Guide (the full guide; its step numbers differ from the ones here)'; Url = $settings.PostInstallGuideUrl; Note = ''; Details = '' }) }
 }

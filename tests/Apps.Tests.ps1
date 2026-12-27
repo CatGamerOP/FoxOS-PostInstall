@@ -53,12 +53,46 @@ foreach ($a in @('N', 'no end'), @('Y', 'yes end'), @('', 'no end')) {
 }
 Set-Content -LiteralPath $bat -Encoding ASCII -Value '@exit /b 3'; Is 'a script that reports an error' (Invoke-DesktopScript -Path $bat 6>$null) $false
 foreach ($r in @($true, 'OK X: fine'), @($false, 'Failed X: the script reported an error'), @($null, 'Manual X: it is still running - look for its window')) { Clear-Results; Add-ScriptResult -Task 'X' -Done $r[0] -Detail 'fine' 6>$null; Is "result of a script ($($r[0]))" (Get-ResultText) $r[1] }
+Clear-Results; Add-ScriptResult -Task 'X' -Done $null -Hidden 6>$null; Ok 'a script without a window: nobody is told to look for one' ((Get-ResultText) -eq "Manual X: it didn't finish - restart the PC, then tick it again in FoxOS Post-Install")
+Clear-Results; Install-SelectedApps -Apps @((App 'Discord' 'exit0'), (App 'Steam' 'exit0')) -Then @{ Discord = { throw 'surprise' } } 6>$null
+Is 'an error in what comes after an app does not stop the other apps' (Get-ResultText -Last 9) 'OK Discord:  | Failed Discord debloat: surprise | OK Steam: '
+Is '... and is about the tab where its box is' "$($script:Results[1].Tab)|$($script:Results[2].Tab)" 'System & Tweaks|'
 
 # ---------------- Discord's modules
 $env:LOCALAPPDATA = Join-Path $script:Tmp 'local'
 foreach ($m in 1..7) { [void][IO.Directory]::CreateDirectory("$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m$m-1") }
 Is 'counts the modules, not their folder' @(Get-DiscordModules).Count 7
 $sw.Restart(); Is 'ready as soon as no new one comes' (Wait-DiscordModules -Seconds 30 6>$null) $true; Ok "... after a few seconds ($([int]$sw.Elapsed.TotalSeconds) s)" ($sw.Elapsed.TotalSeconds -lt 8)
+
+# ---------------- the Discord script: not on a Discord that is still downloading, and only the page its own installer has opened
+$set = [pscustomobject]@{ AppTweaks = [pscustomobject]@{ DiscordDebloat = 'discord.bat' } }
+Set-Content -LiteralPath (Join-Path $script:Tmp 'discord.bat') -Value '@exit /b 0'; $script:DesktopDir = $script:Tmp
+$script:Closed = 0; $page = [pscustomobject]@{ MainWindowTitle = 'Discord | Login' }; $page | Add-Member ScriptMethod CloseMainWindow { $script:Closed++; return $true }
+$wait = ${function:Wait-DiscordModules}
+function Wait-DiscordModules { return $script:Loaded }
+function Get-BrowserWindow { return $page }
+function Get-Process { }   # a Discord that runs here has to stay open
+function Debloat { param($Loaded, [bool]$BrowserWasOpen, [switch]$JustInstalled) Clear-Results; $script:Debloated = @{}; $script:Closed = 0; $script:Loaded = $Loaded; $script:BrowserWasOpen = $BrowserWasOpen; Invoke-DiscordDebloat -Settings $set -JustInstalled:$JustInstalled 6>$null; return "$(Get-ResultText) [$($script:Manual.Count) step, done: $($script:Debloated['Discord']), closed: $($script:Closed)]" }
+Is 'right after the installation: runs, and closes the sign-in page' (Debloat $true $false -JustInstalled) 'OK Discord debloat: nothing left to remove [0 step, done: True, closed: 1]'
+Is 'a browser that was open before stays open' (Debloat $true $true -JustInstalled) 'OK Discord debloat: nothing left to remove [0 step, done: True, closed: 0]'
+Is 'at the end of the run no browser is closed' (Debloat $true $false) 'OK Discord debloat: nothing left to remove [0 step, done: True, closed: 0]'
+Is 'still downloading: left for the end' (Debloat $false $false -JustInstalled) ' [0 step, done: False, closed: 0]'
+Is 'still downloading at the end: a step, not OK' (Debloat $false $false) "Manual Discord debloat: Discord hasn't finished downloading its parts [1 step, done: True, closed: 0]"
+Remove-Item function:Get-Process, function:Get-BrowserWindow; Set-Item function:Wait-DiscordModules $wait
+
+# ---------------- browsers: winget's OK is checked, and what counts is the last try
+$exe = Join-Path $script:Tmp 'browser.exe'
+$fox = [pscustomobject]@{ Name = 'Firefox'; WingetId = 'exit1603'; LocalFilter = 'Firefox*.exe'; PreferWinget = $true; Url = 'https://x/firefox'; DetectPaths = @($exe) }
+function Confirm-AppInstalled { param($App, $Tries) return (Test-AnyPath $App.Detect) }
+function Find-DesktopFile { return $script:Local }
+function Start-Sleep { }
+function Invoke-Program { param($FilePath, $Arguments, $TimeoutMinutes, [switch]$Hidden) if ($script:Installs) { Set-Content -LiteralPath $exe -Value 'x' }; return $script:Code }
+function Browser { param($Id, $Local, [bool]$Installs, $Code = 0) Clear-Results; Remove-Item -LiteralPath $exe -ErrorAction SilentlyContinue; $fox.WingetId = $Id; $script:Local = $Local; $script:Installs = $Installs; $script:Code = $Code; $r = Install-Browser -Browser $fox -Hw ([pscustomobject]@{ CpuHasAvx2 = $true }) 6>$null; return "$r $(Get-ResultText -Last 9) [$(@($script:Manual | ForEach-Object Title) -join ', ')]" }
+Is 'winget fails, the installer from the Desktop works: only that counts' (Browser 'exit1603' 'C:\Firefox Installer.exe' $true) 'True OK Firefox: installer finished []'
+Is 'winget says OK without a browser, then the same' (Browser 'exit0' 'C:\Firefox Installer.exe' $true) 'True OK Firefox: installer finished []'
+Is 'its installer was closed' (Browser 'exit1603' 'C:\Firefox Installer.exe' $false) 'False Failed Firefox: its installer was closed before it was done []'
+Is 'winget says OK, but there is no browser' (Browser 'exit0' $null $false) "False Manual Firefox: winget is done, but Firefox isn't among the installed apps - look for an installer window that is still open [Finish installing Firefox, Install Firefox]"
+Remove-Item function:Start-Sleep
 
 # ---------------- exit codes in words
 Is 'Windows Installer 1603' (Get-InstallerErrorText -Code 1603) 'its installer reported an error - restart the PC and try again (installer exit code 1603)'

@@ -129,7 +129,7 @@
   },
 
   "SupportUrl": "https://discord.gg/4Gg8n6WhPN",
-  "AutostartKeep": "SteelSeries|Corsair|iCUE|LGHUB|Logi|SignalRgb|Stream ?Deck|Elgato|Volume Controller|Razer|NZXT|Woot|Parsec",
+  "AutostartKeep": "SteelSeries|Corsair|iCUE|LGHUB|Logitech|LogiOptions|LogiTune|SignalRgb|Stream ?Deck|Elgato|Volume Controller|Razer|NZXT|Woot|Parsec|Realtek|RtkAud",
   "AppTweaks": {
     "DiscordDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Discord Debloat by CatGamerOP (run twice).bat",
     "SpotifyDebloat": "2. Tweaking\\Tweaks\\Misc\\App Debloaters\\Spotify Debloat by CatGamerOP.bat"

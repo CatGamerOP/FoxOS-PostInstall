@@ -41,6 +41,7 @@ Ok 'its last line ends with & exit /b' ($bat.TrimEnd() -match '& exit /b$')
 Ok 'version.txt holds a version' ((Get-Content -LiteralPath "$script:AppDir\version.txt" -Raw).Trim() -match '^\d+\.\d+\.\d+$')
 foreach ($f in 'PostInstall.ps1', 'lib\Common.ps1', 'config\settings.json') { Ok "$f is where older copies look for it" (Test-Path -LiteralPath "$script:AppDir\$f") }
 $main = [IO.File]::ReadAllText("$script:AppDir\PostInstall.ps1")
+Ok 'the running time is not measured with the clock, which jumps when the time zone is set' ($main -notmatch 'Get-Date\) -' -and $main -match 'Stopwatch')
 $start = $main.Substring(0, $main.IndexOf("Write-Log 'Detecting hardware...'"))
 $old = 'Get-AppVersion', 'Initialize-Environment', 'Join-Path', 'Read-JsonFile', 'Resolve-DesktopRoot', 'Start-Process', 'Start-Sleep', 'Test-Internet', 'Test-IsAdmin', 'Test-UpdatableInstall', 'Update-PostInstallApp', 'Write-Host', 'Write-Log'
 $calls = @([Management.Automation.Language.Parser]::ParseInput($start, [ref]$null, [ref]$null).FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^\w+-\w+$' } | Select-Object -Unique)
