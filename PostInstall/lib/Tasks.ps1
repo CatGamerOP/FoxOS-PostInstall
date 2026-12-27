@@ -932,8 +932,8 @@ function Get-AutostartEntries {
         }
     }
     foreach ($e in $list) {
-        $b = (Get-Item -LiteralPath $e.Switch -ErrorAction SilentlyContinue | ForEach-Object { $_.GetValue($e.Value) })
-        $e.Off = $b -is [byte[]] -and $b.Count -and ($b[0] -band 1)   # 02 = on, 03 = off
+        $key = Get-Item -LiteralPath $e.Switch -ErrorAction SilentlyContinue
+        if ($key) { $b = $key.GetValue($e.Value); $e.Off = $b -is [byte[]] -and $b.Length -and [bool]($b[0] -band 1) }   # 02 = on, 03 = off
     }
     return $list.ToArray()
 }

@@ -974,7 +974,10 @@ function Show-FinishWindow {
         [void]$layout.RowStyles.Add($style)
     }
 
-    $headline = if ($failed) { "Finished - $failed item(s) need attention (red rows)." } else { 'Finished - everything selected was processed.' }
+    $manual = @($Results | Where-Object Status -eq 'Manual').Count
+    $headline = if ($failed) { "Finished - $failed item(s) didn't work (red rows). See the steps below." }
+                elseif ($manual) { "Finished - $manual item(s) still need you (orange rows)." }
+                else { 'Finished - everything selected was processed.' }
     if ($RebootNeeded) { $headline += '  A restart is needed to finish driver installs.' }
     $layout.Controls.Add((New-Label -Text $headline -Font $script:FontTitle -Color $(if ($failed) { Get-UiColor 'Bad' } else { Get-UiColor 'Good' })), 0, 0)
 
