@@ -34,6 +34,7 @@ param(
     [switch]$LocalOnly
 )
 $ErrorActionPreference = 'Stop'
+trap { Write-Host "Nothing was changed: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
 $repo = Split-Path $PSScriptRoot -Parent
 if (-not $ConfigDir) { $ConfigDir = Join-Path $repo 'PostInstall\config' }
 foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks') { . (Join-Path $repo "PostInstall\lib\$lib.ps1") }
@@ -47,8 +48,9 @@ if ($Driver.Count) {
     if (Test-Path -LiteralPath $path) { foreach ($d in (Read-JsonFile $path)) { $list.Add($d) } }
     $online = @(try { Get-GoogleDriveFolderFiles -FolderId $settings.Nvidia.DriveFolderId } catch { Write-Host "The Google Drive folder can't be read right now: $($_.Exception.Message)" -ForegroundColor Yellow })
     foreach ($f in $Driver) {
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "there is no file $f" }
         $file = Get-Item -LiteralPath $f
-        if ($file.Extension -ne '.exe') { throw "$($file.Name) is not an .exe" }
+        if ($file.Extension -ne '.exe') { throw "$($file.Name) is not a driver (.exe)" }
         Write-Host "Reading $($file.Name) ($([int]($file.Length / 1MB)) MB)..."
         $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         $there = @($online | Where-Object Name -eq $file.Name)[0]

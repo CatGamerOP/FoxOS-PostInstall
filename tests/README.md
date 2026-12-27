@@ -25,6 +25,7 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | Main | the whole app from start to end with a made-up PC, the restart, `Install.ps1` for an image, and that every function that is called exists |
 | Modes, Choices | a dry run and pictures that must not change anything, runs with saved choices, files that are refused |
 | Review | the script of the independent review of 1.4.0: its nine faults stay fixed |
+| Tools | `tools\Update-KnownFiles.ps1` keeps the list of tweak scripts up to date |
 | Update | the self-update: folders, installed copies, files in use, two windows, broken releases, what is kept |
 | OldVersions | every version since 1.2.0 (from the git tags) updates itself to this one, also after an update that was cut off at any file |
 | Download | the real download code against a small web server on this PC: resuming, cut-off files, web pages instead of files |
