@@ -80,7 +80,7 @@ $k = 0
 foreach ($p in $packages) {
     $t = @($p.Ids | ForEach-Object { [pscustomobject]@{ Name = $_; Ids = @($_) } }); $n += $t.Count
     if ($t) { foreach ($u in Get-UnlistedTargets -Folders $p.Dir.FullName -Targets $t) { $refused.Add("$($p.Dir.Name): $($u.Name)") } }
-    $t = @(foreach ($j in 1..8) { $k = ($k + 37) % [math]::Max(1, $pool.Count); $i = $pool[$k]; if ($i -and $p.Text.IndexOf($i.Split('\')[1], [StringComparison]::OrdinalIgnoreCase) -lt 0) { [pscustomobject]@{ Name = $i; Ids = @($i) } } })
+    $t = @(foreach ($j in 1..8) { $k = ($k + 37) % [math]::Max(1, $pool.Count); $i = $pool[$k]; if ($i -and $p.Ids -notcontains $i -and $p.Text.IndexOf($i.Split('\')[1], [StringComparison]::OrdinalIgnoreCase) -lt 0) { [pscustomobject]@{ Name = $i; Ids = @($i) } } })
     if ($t) { $others += $t.Count; $not = @(Get-UnlistedTargets -Folders $p.Dir.FullName -Targets $t | ForEach-Object Name); foreach ($x in $t) { if ($not -notcontains $x.Name) { $accepted.Add("$($p.Dir.Name): $($x.Name)") } } }
 }
 Ok "there are driver packages to look at ($(@($packages).Count), $n devices)" ($n -gt 300)
