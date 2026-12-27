@@ -387,7 +387,7 @@ function Select-MatchingDrivers {
         if ($others) {
             $it.Recommended = $false
             $it.AlsoChanges = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique)
-            $it.Reason += "; would also change $($it.AlsoChanges -join ', ')"
+            $it.Reason = "Also changes $($it.AlsoChanges -join ', ')! $($it.Reason)"
         }
         $out.Add($it)
     }

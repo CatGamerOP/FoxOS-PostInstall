@@ -71,7 +71,7 @@ $settings = [pscustomobject]@{ Nvidia = [pscustomobject]@{ DriveFolderId = 'abc'
 $opt = [pscustomobject]@{ DriverMethod = 'Drive'; DriveFileId = 'd1'; DriveFileName = 'NVIDIA 621.35 (stripped).exe'; OfficialVersion = ''; OfficialUrl = ''; App = $false; ControlPanel = $false; Profile = $false }
 $realKnown = ${function:Get-KnownNvidiaDrivers}
 function Get-KnownNvidiaDrivers { param($Url) return $known }
-function Save-GoogleDriveFile { param($Id, $Destination) $script:Steps += "download $Id"; [void][IO.Directory]::CreateDirectory((Split-Path $Destination)); Set-Content -LiteralPath $Destination -Value $script:Content; return $Destination }
+function Save-GoogleDriveFile { param($Id, $Destination, $Sha256) $script:Steps += "download $Id"; [void][IO.Directory]::CreateDirectory((Split-Path $Destination)); Set-Content -LiteralPath $Destination -Value $script:Content; return $Destination }
 function Save-WebFile { param($Url, $Destination) $script:Steps += "download $Url"; return $Destination }
 function Install-NvidiaPackage { param($Path, $Task, $Wanted, $Url, $PnpId) $script:Steps += "START $Wanted on $($PnpId.Substring(0, 21))"; $script:Started = $Path }
 $script:Content = 'the real driver'; Set-Content -LiteralPath "$script:Tmp\x" -Value $script:Content; $known[0].Sha256 = (Get-FileHash -LiteralPath "$script:Tmp\x").Hash
@@ -83,6 +83,39 @@ $script:Content = 'the real driver'
 Is 'saved choices with a file nobody knows: not even downloaded' (Setup @{ DriveFileId = 'evil'; DriveFileName = 'NVIDIA 999.99.exe' }) " | Failed NVIDIA driver (NVIDIA 999.99): it was not downloaded: it isn't one of the FoxOS drivers this app knows | Install the NVIDIA driver -> "
 $script:Content = 'evil'; Ok 'saved choices with a known name and another file: not started' ((Setup @{ DriveFileId = 'evil' }) -like 'download evil | Failed *was not started*'); $script:Content = 'the real driver'
 Is 'nothing picked: the newest known one, although there is a newer unknown one' (Setup @{ DriveFileId = ''; DriveFileName = '' }) 'download d1, START 621.35 on PCI\VEN_10DE&DEV_2786 |  | '
+
+# Nothing in the folder that is known: the customer is told why the folder opens, and it isn't Google's fault.
+$opens = ${function:Open-Url}; $waits = ${function:Show-WaitWindow}
+function Open-Url { param($Url) $script:Steps += 'folder' }
+function Show-WaitWindow { param($Title, $Text, $Ok, $Skip, $Minutes) $script:Text = $Text; return $false }
+$keep = $known; $known = @(); $r = Setup @{ DriveFileId = ''; DriveFileName = '' }; $known = $keep
+Ok 'only unknown drivers in the folder' ($r -like "folder | Manual NVIDIA driver (Google Drive): left for later: The FoxOS driver for your card (625.10) isn't on the list of checked ones yet | *" -and $script:Text -notmatch 'download limit' -and $script:Text -match 'Download the newest driver that supports your card there\.')
+
+Set-Item function:Open-Url $opens; Set-Item function:Show-WaitWindow $waits
+
+# ---------------- the tools next to the driver: NVCleanstall, the Control Panel's package, Profile Inspector
+$before = @{}; foreach ($f in 'Find-DesktopFile', 'Get-FileSigner', 'Test-NvidiaDriver', 'Install-WingetPackage', 'Test-AppxIdentity', 'Invoke-Program', 'Get-DesktopFileToRun', 'Open-Url', 'Show-WaitWindow') { $before[$f] = (Get-Item "function:$f").ScriptBlock }
+$script:Signed = 'TechPowerUp LLC'
+function Find-DesktopFile { param($Folder, $Filter) return $script:OnDesktop }
+function Get-FileSigner { param($Path) return [pscustomobject]@{ Valid = [bool]$script:Signed; By = $script:Signed; Status = '' } }
+$script:OnDesktop = "$script:Tmp\x"; Is 'NVCleanstall on the Desktop, signed by its maker' (Find-NVCleanstall -Signer '^TechPowerUp') "$script:Tmp\x"
+$script:Signed = 'Somebody'; $r = Find-NVCleanstall -Signer '^TechPowerUp' 6>$null; Ok '... by somebody else: not used' ($r -ne "$script:Tmp\x")
+function Test-NvidiaDriver { return $true }
+function Get-AppxPackage { param($Name, $ErrorAction) }
+function Add-AppxPackage { param($Path, $ErrorAction) $script:Steps += 'ADD' }
+function Install-WingetPackage { param($Id, $Source, $Name) $script:Steps += "store $Name"; return $true }
+function Get-Service { param($Name, $ErrorAction) }
+function Test-AppxIdentity { param($Path, $Name, $Publisher) $script:Steps += "is it $Name from $Publisher"; return $script:Real }
+function Invoke-Program { param($FilePath, $Arguments, $TimeoutMinutes) $script:Steps += "START $(Split-Path $FilePath -Leaf)"; return 0 }
+$settings.Nvidia | Add-Member NoteProperty ControlPanelPublisher 'CN=1'; $settings.Nvidia | Add-Member NoteProperty ControlPanelFolder 'x'; $settings.Nvidia | Add-Member NoteProperty ControlPanelFilter '*'; $settings.Nvidia | Add-Member NoteProperty ProfileInspector 'npi.exe'; $settings.Nvidia | Add-Member NoteProperty ProfileFile 'main.nip'; $settings.Nvidia | Add-Member NoteProperty ProfileInspectorFiles @('npi.exe.config')
+$script:Real = $true; Is 'the Control Panel''s package from the Desktop' ((Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }) -split ' \| ')[0] 'is it NVIDIACorp.NVIDIAControlPanel from CN=1, ADD'
+$script:Real = $false; Is '... not the real one: from the Store instead' ((Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }) -split ' \| ')[0] 'is it NVIDIACorp.NVIDIAControlPanel from CN=1, store NVIDIA Control Panel'
+$script:DesktopDir = $script:Tmp; Set-Content -LiteralPath "$script:Tmp\npi.exe", "$script:Tmp\main.nip" -Value 'x'
+function Get-DesktopFileToRun { param($Path, $With) if ($script:Strange) { throw 'nobody knows npi.exe' }; return "C:\checked\$(Split-Path $Path -Leaf)" }
+Is 'Profile Inspector: the checked copy' (Setup @{ DriverMethod = 'Skip'; Profile = $true }) 'START npi.exe | OK NVIDIA profile import: main.nip | '
+$script:Strange = $true; Is '... one nobody knows is not started' (Setup @{ DriverMethod = 'Skip'; Profile = $true }) ' | Failed NVIDIA profile import: nobody knows npi.exe | '
+foreach ($f in $before.Keys) { Set-Item "function:$f" $before[$f] }
+foreach ($f in 'Get-AppxPackage', 'Add-AppxPackage', 'Get-Service') { Remove-Item "function:$f" }
 
 # ---------------- NVIDIA's own driver from saved choices
 function Assert-FileSignedBy { param($Path, $Signer) $script:Steps += "signer $Signer" }

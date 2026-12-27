@@ -41,15 +41,19 @@ Is 'saved choices: only what they name is done, without a window' ($global:Trace
 Ok '... exit code 0, and no scan for new devices without a word about it' ($script:Exit -eq 0 -and -not $script:Errors)
 [IO.File]::WriteAllText("$W\few.json", '{ "Apps": [ "Steam", "Gone App" ], "Drivers": [ "https://x/old-audio.zip" ], "RescanDevices": true }'); Start-App 'customer' @{ SelectionFile = "$W\few.json" }
 Ok 'saved choices that cannot all be found: the rest is done, exit code 1' ($script:Exit -eq 1 -and $global:Trace -contains 'app Steam [Apps]' -and $script:Said -match 'Failed +Gone App' -and $script:Said -match 'Failed +Driver: old-audio\.zip')
+$global:NvidiaResult = 'Manual'; [IO.File]::WriteAllText("$W\nv.json", '{ "Nvidia": { "DriverMethod": "Official" } }'); Start-App 'customer' @{ SelectionFile = "$W\nv.json" }; $global:NvidiaResult = 'OK'
+Ok 'something that still needs the customer is not "all done": exit code 1' ($script:Exit -eq 1 -and $script:Said -match 'Manual +NVIDIA driver')
+Start-App 'customer' @{ SelectionFile = "$W\few.json" }
 Ok '... and they are on the page on the Desktop' ((Get-Content -LiteralPath "$W\Desktop\FoxOS - what is left.html" -Raw -Encoding UTF8) -match 'Gone App didn')
 
 # ---------------- pictures only: never a start, never an installation
 $env:SystemDrive = "$W\drive"; $global:Choices.Apps = @('Steam')
 function Start-Preview { param([hashtable]$With = @{}) Start-App 'dry' (@{ SnapshotDir = "$W\pictures" } + $With) }
-$gui = [IO.File]::ReadAllText("$app\lib\Gui.ps1"); [IO.File]::WriteAllText("$app\lib\Gui.ps1", $gui.Replace("    [void]`$form.ShowDialog()`r`n    `$form.Dispose()`r`n    return `$state.Result", "    `$global:Shown = `$true; if (`$SnapshotDir) { `$cancel.PerformClick() } else { `$start.PerformClick() }; return `$state.Result"))
+$gui = [IO.File]::ReadAllText("$app\lib\Gui.ps1"); [IO.File]::WriteAllText("$app\lib\Gui.ps1", $gui.Replace("    [void]`$form.ShowDialog()`r`n    `$form.Dispose()`r`n    return `$state.Result", "    `$global:Shown = `$true; `$global:Tips = @(`$lv.Items | ForEach-Object ToolTipText) -join '|'; if (`$SnapshotDir) { `$cancel.PerformClick() } else { `$start.PerformClick() }; return `$state.Result"))
 Ok 'the window can be tried without showing it' ([IO.File]::ReadAllText("$app\lib\Gui.ps1") -ne $gui)
 Add-Content -LiteralPath "$app\fakes.ps1" -Value 'function Show-FinishWindow { param($Results, $ManualSteps, $RebootNeeded, $Title, $LogFile, $Credits, $Report, $StepsFile, $SnapshotDir) $global:End = @{ Results = $Results; Steps = $ManualSteps; Dir = $SnapshotDir }; return ''Close'' }' -Encoding ASCII
-$global:Shown = $false; Start-Preview
+$driver.AlsoChanges = @('Working NVMe (now 1.0)'); $global:Shown = $false; Start-Preview; $driver.AlsoChanges = @()
+Ok 'the window names what else a driver would change' ($global:Tips -match 'Windows would also give it to: Working NVMe \(now 1\.0\)')
 Is 'pictures: no errors' $script:Errors ''
 Ok 'pictures: the window, then the finish window with made-up results' ($global:Shown -and $global:End.Dir -eq "$W\pictures" -and @($global:End.Results | ForEach-Object Status | Select-Object -Unique).Count -eq 4)
 Is 'pictures: nothing is started, nothing changed' $script:Forbidden ''

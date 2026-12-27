@@ -226,27 +226,29 @@ function Get-SafeFileName {
 }
 
 # A file downloaded earlier, when it still is what was downloaded then: its SHA-256 lies next to it (<file>.sha256). One that has
-# changed since, or that nobody knows where it came from, is deleted. Returns its path, or $null when it has to be downloaded.
+# changed since, or that nobody knows where it came from, is deleted. -Sha256: what the file has to be, when that is known: its
+# publisher may have a newer one under the same name by now. Returns its path, or $null when it has to be downloaded.
 function Get-EarlierDownload {
-    param([Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][string]$Path, [string]$Sha256)
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $was = "$(Get-Content -LiteralPath "$Path.sha256" -Raw -ErrorAction SilentlyContinue)".Trim()
+    $was = if ($Sha256) { $Sha256 } else { "$(Get-Content -LiteralPath "$Path.sha256" -Raw -ErrorAction SilentlyContinue)".Trim() }
     if ($was -and $was -eq (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash) { Write-Log "Using cached download: $Path"; return $Path }
-    Write-Log "$(Split-Path $Path -Leaf) from an earlier run can't be checked or has changed - it is downloaded again."
+    Write-Log "$(Split-Path $Path -Leaf) from an earlier run isn't the file that is needed now - it is downloaded again."
     if (-not $script:IsDryRun) { Remove-Item -LiteralPath $Path, "$Path.sha256" -Force -ErrorAction SilentlyContinue }
     return $null
 }
 
 # Downloads a file with a simple console progress line. Returns the local path.
-# A broken download is kept as <file>.part and resumed on the next try when the server allows it.
+# A broken download is kept as <file>.part and resumed on the next try when the server allows it. -Sha256: see Get-EarlierDownload.
 function Save-WebFile {
     param(
         [Parameter(Mandatory)][string]$Url,
         [Parameter(Mandatory)][string]$Destination,
         [hashtable]$Headers = @{},
-        [switch]$AllowHtml
+        [switch]$AllowHtml,
+        [string]$Sha256
     )
-    if (Get-EarlierDownload -Path $Destination) { return $Destination }
+    if (Get-EarlierDownload -Path $Destination -Sha256 $Sha256) { return $Destination }
     if ($script:IsDryRun) { Write-Log "would download $Url" 'Dry'; return $Destination }
 
     New-Item -ItemType Directory -Force -Path (Split-Path $Destination -Parent) | Out-Null
@@ -391,8 +393,9 @@ function Show-ChildWindow {
 # timeout; throws when Windows doesn't start the task.
 # FoxOS signs in with the built-in Administrator account, which has no "normal" rights: there the command still runs as
 # administrator, and winget still refuses packages that don't allow that (0x8A150056, e.g. Spotify.Spotify).
+# -NoWait: only start it (a program that stays open), without its output.
 function Invoke-AsLoggedOnUser {
-    param([Parameter(Mandatory)][string]$CommandLine, [double]$TimeoutMinutes = 30)
+    param([Parameter(Mandatory)][string]$CommandLine, [double]$TimeoutMinutes = 30, [switch]$NoWait)
     if ($script:IsDryRun) { Write-Log "would run (as the signed-in user): $CommandLine" 'Dry'; return 0 }
     $user = (Get-CimInstance Win32_ComputerSystem).UserName
     if (-not $user) { $user = "$env:USERDOMAIN\$env:USERNAME" }
@@ -400,7 +403,7 @@ function Invoke-AsLoggedOnUser {
     $log = Join-Path $env:PUBLIC "$name.log"
     Write-Log "Running as ${user}: $CommandLine"
     # /s /c "...": cmd removes just the outer quotes, so the command line can hold quoted paths.
-    $action = New-ScheduledTaskAction -Execute "$env:windir\System32\cmd.exe" -Argument ('/s /c "{0} > "{1}" 2>&1"' -f $CommandLine, $log)
+    $action = New-ScheduledTaskAction -Execute "$env:windir\System32\cmd.exe" -Argument $(if ($NoWait) { '/s /c "start "" {0}"' -f $CommandLine } else { '/s /c "{0} > "{1}" 2>&1"' -f $CommandLine, $log })
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     # Windows would stop the installer at the time limit, so that is far above the time this function waits.
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3)
@@ -409,6 +412,7 @@ function Invoke-AsLoggedOnUser {
         Start-ScheduledTask -TaskName $name -ErrorAction Stop
         $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
         Start-Sleep -Seconds 3
+        if ($NoWait) { return 0 }
         while ((Get-ScheduledTask -TaskName $name).State -eq 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
         $code = (Get-ScheduledTaskInfo -TaskName $name -ErrorAction Stop).LastTaskResult
         if (Test-Path -LiteralPath $log) {
@@ -522,8 +526,10 @@ function Initialize-Winget {
         foreach ($name in 'DesktopAppInstaller_Dependencies.zip', '*.msixbundle') {
             $asset = @($rel.assets | Where-Object { $_.name -like $name })[0]
             if (-not $asset) { if ($name -like '*.zip') { continue } else { throw "release $($rel.tag_name) has no $name" } }
-            $file = Save-WebFile -Url $asset.browser_download_url -Destination (Join-Path $dl $asset.name)
-            Assert-FileHash -Path $file -Sha256 (Get-DigestSha256 $asset.digest) -From 'GitHub'
+            $sha = Get-DigestSha256 $asset.digest
+            if (-not $sha) { throw "GitHub gives no SHA-256 for $($asset.name), so the download can't be checked" }
+            $file = Save-WebFile -Url $asset.browser_download_url -Destination (Join-Path $dl $asset.name) -Sha256 $sha
+            Assert-FileHash -Path $file -Sha256 $sha -From 'GitHub'
             if ($name -notlike '*.zip') {
                 Assert-FileSignedBy -Path $file -Signer '^Microsoft Corporation$'
                 Add-AppxPackage -Path $file -ErrorAction Stop

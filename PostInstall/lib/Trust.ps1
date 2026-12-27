@@ -112,11 +112,12 @@ function Protect-WorkFolder {
         [IO.Directory]::SetAccessControl($Path, $acl)
     }
     $admins = Get-AdminSids
-    foreach ($d in Get-ChildItem -LiteralPath $Path -Directory -Force) {
-        $mine = -not ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $admins -contains $d.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value
-        if (-not $mine -or $d.Name -notin 'Logs', 'Update') { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop }
-    }
-    return 'The work folder can only be changed by administrators from now on. Earlier downloads in it are fetched again when needed.'
+    $busy = @(foreach ($d in Get-ChildItem -LiteralPath $Path -Directory -Force) {
+            $mine = -not ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $admins -contains $d.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value
+            if ($mine -and $d.Name -in 'Logs', 'Update') { continue }
+            try { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop } catch { $d.Name }   # another window may be using it
+        })
+    return "The work folder can only be changed by administrators from now on. Earlier downloads in it are fetched again when needed.$(if ($busy) { " (Still in use, so not removed: $($busy -join ', '))" })"
 }
 
 # ---------------------------------------------------------------- scripts and tools in the Desktop folders
@@ -129,7 +130,7 @@ function Get-DesktopFileToRun {
     param([Parameter(Mandatory)][string]$Path, [string[]]$With = @())
     if (Test-AlwaysAdmin) { return $Path }
     $known = Read-JsonFile (Join-Path (Split-Path $PSScriptRoot -Parent) 'config\desktop-files.json')
-    foreach ($file in @($Path) + @($With | ForEach-Object { Join-Path (Split-Path $Path -Parent) $_ } | Where-Object { Test-Path -LiteralPath $_ })) {
+    foreach ($file in @($Path) + @($With | Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path $Path -Parent) $_ } | Where-Object { Test-Path -LiteralPath $_ })) {
         $rel = $file.Substring($script:DesktopDir.TrimEnd('\').Length + 1)
         $use = $file
         if (-not $script:IsDryRun) {

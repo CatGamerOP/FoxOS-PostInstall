@@ -318,8 +318,8 @@ function Get-NvidiaDriveDrivers {
 # Downloads a public Google Drive file. Files too big for Google's virus scan get a warning page first;
 # this confirms it the same way the page's "Download anyway" button does.
 function Save-GoogleDriveFile {
-    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Destination)
-    if (Get-EarlierDownload -Path $Destination) { return $Destination }
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Destination, [string]$Sha256)
+    if (Get-EarlierDownload -Path $Destination -Sha256 $Sha256) { return $Destination }
     if ($script:IsDryRun) { Write-Log "would download Google Drive file $Id to $Destination" 'Dry'; return $Destination }
 
     $url = "https://drive.usercontent.google.com/download?id=$Id&export=download"
@@ -427,7 +427,7 @@ function Invoke-NvidiaSetup {
     $cfg = $Settings.Nvidia
     $card = Get-NvidiaCardId -Hw $Hw
     $folderUrl = "https://drive.google.com/drive/folders/$($cfg.DriveFolderId)"
-    $later = $false   # the driver has been put off: then nobody is asked about it again
+    $later = $false   # the driver has been put off, or its installer wasn't even started: then nobody is asked about it again
 
     switch ($Options.DriverMethod) {
         'Official' {
@@ -442,6 +442,7 @@ function Invoke-NvidiaSetup {
                 if (-not $script:IsDryRun) { Assert-FileSignedBy -Path $exe -Signer '^NVIDIA Corporation' }
                 Install-NvidiaPackage -Path $exe -Task $task -Wanted $version -Url $cfg.DriverPageUrl -PnpId $card
             } catch {
+                $later = $true
                 Add-Result -Task $task -Status Failed -Detail $_.Exception.Message
                 Add-ManualStep -Title "Install the NVIDIA driver $version" -Task $task -Url $cfg.DriverPageUrl
             }
@@ -449,10 +450,12 @@ function Invoke-NvidiaSetup {
         { $_ -in 'Drive', 'Guide' } {   # 'Guide' = the old Discord option in a saved selection
             Write-Log 'NVIDIA driver from the FoxOS Google Drive folder' 'Step'
             $pick = $null
+            $why = "Google Drive didn't hand out the driver automatically"
             $known = @(Get-KnownNvidiaDrivers -Url $cfg.KnownDriversUrl)
             if ($Options.DriveFileId) {
                 $k = Find-KnownNvidiaDriver -Known $known -Id $Options.DriveFileId -Name $Options.DriveFileName
                 if (-not $k) {
+                    $later = $true
                     $task = "NVIDIA driver ($([IO.Path]::GetFileNameWithoutExtension([string]$Options.DriveFileName)))"
                     Add-Result -Task $task -Status Failed -Detail "it was not downloaded: it isn't one of the FoxOS drivers this app knows"
                     Add-ManualStep -Title 'Install the NVIDIA driver' -Task $task -Note 'open FoxOS Post-Install again and pick a driver on the GPU tab'
@@ -460,8 +463,11 @@ function Invoke-NvidiaSetup {
                 }
                 $pick = [pscustomobject]@{ Id = $Options.DriveFileId; Name = $k.Name; Sha256 = $k.Sha256; Version = [regex]::Match([string]$k.Name, '(?<!\d)\d{3}\.\d{2}(?!\d)').Value }
             } else {
-                try { $pick = @(Get-NvidiaDriveDrivers -FolderId $cfg.DriveFolderId -Known $known | Where-Object { $_.Sha256 -and (Test-NvidiaVersionFits -Version $_.Version -PnpId $card -CardDriver $Official) }) | Select-Object -First 1 }
-                catch { Write-Log "Couldn't list the Google Drive folder: $($_.Exception.Message)" 'Warn' }
+                try {
+                    $fit = @(Get-NvidiaDriveDrivers -FolderId $cfg.DriveFolderId -Known $known | Where-Object { Test-NvidiaVersionFits -Version $_.Version -PnpId $card -CardDriver $Official })
+                    $pick = $fit | Where-Object Sha256 | Select-Object -First 1
+                    if ($fit -and -not $pick) { $why = "The FoxOS driver for your card ($($fit[0].Version)) isn't on the list of checked ones yet" }
+                } catch { Write-Log "Couldn't list the Google Drive folder: $($_.Exception.Message)" 'Warn' }
             }
             $exe = $null
             if ($pick) {
@@ -469,13 +475,14 @@ function Invoke-NvidiaSetup {
                 $free = (Get-PSDrive -Name $script:WorkRoot.Substring(0, 1) -ErrorAction SilentlyContinue).Free
                 if ($free -and $free -lt 4GB -and -not (Test-Path -LiteralPath $dest)) { Write-Log ('Only {0:N1} GB free on drive {1}: - the driver needs about 3 GB to download and unpack.' -f ($free / 1GB), $script:WorkRoot.Substring(0, 1)) 'Warn' }
                 Write-Log "Downloading $($pick.Name) from Google Drive (about 1 GB)..."
-                try { $exe = Save-GoogleDriveFile -Id $pick.Id -Destination $dest }
+                try { $exe = Save-GoogleDriveFile -Id $pick.Id -Destination $dest -Sha256 $pick.Sha256 }
                 catch { Write-Log "Google Drive download failed: $($_.Exception.Message)" 'Error' }
             }
             if ($exe) {
                 $task = "NVIDIA driver ($([IO.Path]::GetFileNameWithoutExtension($pick.Name)))"
                 try { if (-not $script:IsDryRun) { Assert-FileHash -Path $exe -Sha256 $pick.Sha256 -From 'the FoxOS list' } }
                 catch {
+                    $later = $true
                     Add-Result -Task $task -Status Failed -Detail $_.Exception.Message
                     Add-ManualStep -Title 'Install the NVIDIA driver from nvidia.com' -Task $task -Url $cfg.DriverPageUrl -Note 'the file in the FoxOS folder has changed: please tell CatGamerOP on Discord'
                     break
@@ -494,12 +501,12 @@ function Invoke-NvidiaSetup {
                 $which = if ($pick) { '"' + $pick.Name + '"' } else { 'the newest driver that supports your card' }
                 $before = Get-NvidiaDriverVersion -PnpId $card
                 $done = (Show-WaitWindow -Title 'NVIDIA driver' -Ok 'It is installed' -Skip 'Later' -Minutes 30 -Text (
-                        "Google Drive didn't hand out the driver automatically, so the FoxOS driver folder is open in your browser now.`r`n`r`n" +
-                        "1. Download $which there (sign in to Google if it says the download limit is reached).`r`n" +
+                        "$why, so the FoxOS driver folder is open in your browser now.`r`n`r`n" +
+                        "1. Download $which there$(if ($pick) { ' (sign in to Google if it says the download limit is reached)' }).`r`n" +
                         '2. Run it. Leave "NVIDIA App" unticked unless you clip with it.' + "`r`n" + '3. Come back here.'))
                 if (-not $done -and (Get-NvidiaDriverVersion -PnpId $card) -eq $before) {
                     $later = $true
-                    Add-Result -Task $task -Status Manual -Detail "left for later: Google Drive didn't hand it out automatically"
+                    Add-Result -Task $task -Status Manual -Detail "left for later: $(if ($pick) { "Google Drive didn't hand it out automatically" } else { $why })"
                     Add-ManualStep -Title 'Install the NVIDIA driver from the FoxOS Google Drive folder' -Task $task -Url $folderUrl -Note "$which; leave ""NVIDIA App"" unticked unless you clip with it"
                 } else { Add-NvidiaDriverResult -Task $task -Before $before -Url $folderUrl -PnpId $card -Closed }
             }
@@ -749,7 +756,7 @@ function Install-GitHubReleaseApp {
         $sha = Get-DigestSha256 $asset.digest
         if (-not $sha) { throw "GitHub gives no SHA-256 for $($asset.name), so the download can't be checked" }
         Write-Log "Latest release: $($rel.tag_name) ($($asset.name))"
-        $file = Save-WebFile -Url $asset.browser_download_url -Destination (Join-Path $script:WorkRoot ('Downloads\' + (Get-SafeFileName $asset.name)))
+        $file = Save-WebFile -Url $asset.browser_download_url -Destination (Join-Path $script:WorkRoot ('Downloads\' + (Get-SafeFileName $asset.name))) -Sha256 $sha
         if (-not $script:IsDryRun) {
             Assert-FileHash -Path $file -Sha256 $sha -From 'GitHub'
             Assert-FileSignedBy -Path $file -Signer $App.Signer
@@ -823,6 +830,7 @@ function Install-DownloadedApp {
             if (-not $there -and $code -in $good) { throw "the installer finished, but $name isn't in the list of installed apps" }
             if ($there -and $code -notin $good) { Write-Log "The installer's exit code is $code, but $name is installed."; $code = 0 }
         }
+        if ($null -eq $code -and $App.AsUser) { $script:NotThereYet.Add($App) }   # still at work: looked for again at the end, and no restart until then
         Complete-InstallerResult -Name $name -Code $code
         return ($code -in $good)
     } catch {
@@ -1024,7 +1032,9 @@ function Wait-DiscordModules {
             $update = "$env:LOCALAPPDATA\Discord\Update.exe"
             if (-not (Test-Path -LiteralPath $update)) { return $false }
             Write-Log 'Starting Discord once so that it downloads its modules...'
-            Start-Process -FilePath $update -ArgumentList '--processStart Discord.exe --process-start-args "--start-minimized"'
+            $with = '--processStart Discord.exe --process-start-args "--start-minimized"'
+            # It lies in the user's own folder, where every program can change it. So it only gets the rights that user has.
+            if (Test-AlwaysAdmin) { Start-Process -FilePath $update -ArgumentList $with } else { [void](Invoke-AsLoggedOnUser -CommandLine "`"$update`" $with" -NoWait) }
         }
         Start-Sleep -Seconds 1
     }

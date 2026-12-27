@@ -513,7 +513,7 @@ function Show-PostInstallGui {
     $drvInfo = New-Label -Text ($boardLine + "`r`n" + $Catalog.Status.Message) -MaxWidth (S $wide) -Color $(if ($Catalog.Status.Ok) { Get-UiColor 'Good' } else { Get-UiColor 'Warn' })
     $drvLayout.Controls.Add($drvInfo, 0, 0)
 
-    $missingText = "Listed: drivers made for a device in this PC (matched by hardware ID) that are newer than the installed one. Not ticked: graphics drivers (unless Intel graphics is all this PC has), sound on Windows' own driver, and updates for storage controllers, mice, headsets and sound add-ons."
+    $missingText = "Listed: drivers made for a device in this PC (matched by hardware ID) that are newer than the installed one. Not ticked: graphics drivers (unless Intel graphics is all this PC has), sound on Windows' own driver, updates for storage controllers, mice, headsets and sound add-ons, and packages that would also change such a device."
     if ($Hw.MissingDevices.Count) {
         $missingText += "`r`nDevices without a working driver: " + ((@($Hw.MissingDevices | ForEach-Object { "$($_.Name) [$($_.Category)]" }) | Select-Object -Unique) -join ', ')
     }
@@ -547,7 +547,7 @@ function Show-PostInstallGui {
         [void]$it.SubItems.Add($(if ($d.Source -eq 'catalog') { 'MS Catalog' } else { $d.Source }))
         [void]$it.SubItems.Add($d.Match)
         [void]$it.SubItems.Add($d.Reason)
-        $it.ToolTipText = $(if ($d.Devices.Count) { 'Fits: ' + ($d.Devices -join "`r`n      ") } else { $d.Reason }) + $(if ($d.Source -eq 'catalog') { "`r`nFrom the Microsoft Update Catalog, $($d.Size)" } else { '' })
+        $it.ToolTipText = $(if ($d.Devices.Count) { 'Fits: ' + ($d.Devices -join "`r`n      ") } else { $d.Reason }) + $(if ($d.AlsoChanges.Count) { "`r`nWindows would also give it to: " + ($d.AlsoChanges -join ', ') }) + $(if ($d.Source -eq 'catalog') { "`r`nFrom the Microsoft Update Catalog, $($d.Size)" } else { '' })
         $it.Tag = $d
         $it.Checked = [bool]$d.Recommended
         if ($d.Recommended) { $it.Font = $script:FontBold }
@@ -618,7 +618,7 @@ function Show-PostInstallGui {
         $nv.DriveList.Font = $script:FontUi
         $nv.DriveList.Margin = New-Object Windows.Forms.Padding((S 24), 0, (S 3), (S 6))
         if ($nvList.Count) { foreach ($d in $nvList) { [void]$nv.DriveList.Items.Add($d.Label) } }
-        elseif (@($NvidiaUnknown).Count) { [void]$nv.DriveList.Items.Add('Too new for this version to check - the folder opens in your browser') }
+        elseif (@($NvidiaUnknown).Count) { [void]$nv.DriveList.Items.Add('Not on the list of checked drivers yet - the folder opens in your browser') }
         elseif ($NvidiaUnfit) { [void]$nv.DriveList.Items.Add('None of the FoxOS drivers supports this card') }
         else { [void]$nv.DriveList.Items.Add("Couldn't list the folder - it opens in your browser instead") }
         $nv.DriveList.SelectedIndex = 0
@@ -634,7 +634,7 @@ function Show-PostInstallGui {
         $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0
         $nv.Drive.Add_CheckedChanged({ $nv.DriveList.Enabled = $nv.Drive.Checked -and $nvList.Count -gt 0 })
         $byHand = @($NvidiaUnknown | ForEach-Object { $_.Label -replace '\s+\(.*$' }) -join ', '
-        $nvNote = $choice.Note + $(if ($nvList.Count -and $byHand) { " Also in the FoxOS folder on Google Drive, to install by hand: $byHand." }) + ' In the installer, leave "NVIDIA App" unticked unless you clip with it: the driver alone gives better latency.'
+        $nvNote = $choice.Note + $(if ($byHand) { " In the FoxOS folder on Google Drive, to install by hand: $byHand." }) + ' In the installer, leave "NVIDIA App" unticked unless you clip with it: the driver alone gives better latency.'
         $in.Controls.Add((New-Label -Text $nvNote -Color (Get-UiColor 'Dim') -MaxWidth (S ($wide - 50))))
         $gpuFlow.Controls.Add($grp)
 
@@ -848,6 +848,9 @@ function Show-PostInstallGui {
 
     $cancel.Add_Click({ $form.DialogResult = 'Cancel'; $form.Close() })
     $start.Add_Click({
+        # A package that Windows would also give to a device it isn't offered for: named once more before it is approved.
+        $also = @($lv.Items | Where-Object { $_.Checked -and $_.Tag.AlsoChanges.Count } | ForEach-Object { "$($_.Tag.Title) $($_.Tag.Version)`r`n     also changes: $($_.Tag.AlsoChanges -join ', ')" })
+        if ($also -and [Windows.Forms.MessageBox]::Show($form, "These drivers would also change other devices of this PC that work now:`r`n`r`n$($also -join "`r`n")`r`n`r`nIf Windows starts from one of them, a driver that doesn't fit could keep it from starting. Install them anyway?", $Settings.Title, 'YesNo', 'Warning', 'Button2') -ne 'Yes') { & $selectPage 0; return }
         $useDrive = [bool]($Hw.HasNvidia -and $nv.Drive.Checked)
         $driveFile = if ($useDrive -and $nvList.Count) { $nvList[$nv.DriveList.SelectedIndex] } else { $null }
         $state.Result = [pscustomobject]@{

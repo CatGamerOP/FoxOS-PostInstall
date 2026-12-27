@@ -357,12 +357,13 @@ function Get-UnlistedTargets {
 }
 
 # The .inf files of a package that are only for devices of this PC nobody has picked it for: Windows would change those too. (Files for
-# devices this PC doesn't have do nothing, extensions and components belong to the drivers next to them.) -Devices: all that are there.
+# devices this PC doesn't have do nothing. Extensions and what drives software components, such as sound effects, belong to the
+# drivers next to them and have to stay together with them.) -Devices: all that are there.
 function Get-UnaskedInfs {
     param($Infs, $Targets, $Devices)
     if (-not @($Targets).Count) { return }
     $picked = @($Targets | ForEach-Object PnpId)
-    $rest = @($Devices | Where-Object { $picked -notcontains $_.PnpId })
+    $rest = @($Devices | Where-Object { $picked -notcontains $_.PnpId -and -not @($_.Ids | Where-Object { $_ -like 'SWC\*' }).Count })
     foreach ($i in $Infs | Where-Object Kind -eq 'Driver') {
         if (@($Targets | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count) { continue }
         $hit = @($rest | Where-Object { Test-InfDrives -Inf $i -Device $_ })

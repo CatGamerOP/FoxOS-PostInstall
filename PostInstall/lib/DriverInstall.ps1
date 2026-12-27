@@ -240,7 +240,7 @@ function Get-DriverInstallCheck {
     foreach ($t in @($Item.Targets)) {
         $now = Get-DeviceDriverVersion $t.PnpId
         $problem = Get-DeviceProblem $t.PnpId
-        if ($problem -eq 14) { $RebootPending = $true }
+        if ($problem -eq 14) { $RebootPending = $true; $script:RebootNeeded = $true }
         $broken = $problem -in $script:NoDriverCodes
         $wanted = if ($t.Wanted) { [string]$t.Wanted } else { [string]$Item.Version }
         $was = if ($t.Version) { [string]$t.Version } else { 'no driver' }
@@ -250,7 +250,7 @@ function Get-DriverInstallCheck {
         elseif ($older) { $row.Text = "$($t.Name) went back from $was to $now"; $row.Why = "that isn't the $wanted of the package"; $left += $row }
         elseif ($now -ne $t.Version) {
             if ($broken) { $row.Text = "$($t.Name) has $now now but doesn't work (code $problem)"; $row.Why = 'the driver may be the wrong one for it'; $left += $row }
-            else { $row.Text = "$($t.Name): $was -> $now"; $done += $row }
+            else { $row.Text = "$($t.Name): $was -> $now$(if ($t.Wanted -and $now -ne $t.Wanted) { " (not the $($t.Wanted) of the package)" })"; $done += $row }
         }
         # The version it had before. Fine when the package holds nothing newer; else the change the user asked for did not happen.
         elseif ($t.State -eq 'Vendor' -and $wanted -and -not $broken -and (Test-SameDriverLine $wanted $now) -and (Compare-DriverVersion $wanted $now) -le 0) { $kept += $row }

@@ -22,7 +22,7 @@
 .PARAMETER SelectionFile
     Skip the window and use the choices saved by an earlier run (Logs\last-selection.json in the work folder). Only what the file
     names is done, and a file that isn't all right is refused before anything happens. Exit code: 0 when everything worked, 1 when
-    something failed or couldn't be found, 2 when the file can't be used.
+    something failed, couldn't be found or still needs you, 2 when the file can't be used.
 
 .PARAMETER DesktopRoot
     Folder holding Browsers, 1. Drivers and 2. Tweaking. Found automatically when omitted.
@@ -381,4 +381,4 @@ if ($restart) {
 } elseif ($script:RebootNeeded) {
     Write-Log 'Restart the PC to finish the driver installs.' 'Warn'
 }
-exit [int]($SelectionFile -and $failed)
+exit [int]($SelectionFile -and @($script:Results | Where-Object Status -in 'Failed', 'Manual').Count -gt 0)

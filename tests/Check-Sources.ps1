@@ -205,8 +205,7 @@ Try-Source 'NVIDIA drivers in the FoxOS Google Drive folder' {
 $known = @()
 Try-Source 'the list of FoxOS drivers on GitHub' { $script:known = @(Get-WebJson -Url $settings.Nvidia.KnownDriversUrl | ForEach-Object { $_ }); if (-not $script:known.Count) { throw 'it is empty' }; "$($script:known.Count) drivers" }
 $inFolder = @(try { Get-NvidiaDriveDrivers -FolderId $settings.Nvidia.DriveFolderId -Known $known } catch { })
-$missing = @($inFolder | Where-Object { -not $_.Sha256 }); $newest = $inFolder | Where-Object { -not $_.Studio } | Select-Object -First 1
-if ($known.Count) { foreach ($m in $missing) { Note "$($m.Name) in the FoxOS Google Drive folder" $(if ($m.Id -eq $newest.Id) { 'gone' } else { 'unclear' }) 'the app does not offer it: its SHA-256 is not on the list. Drag the file onto tools\Add NVIDIA driver.bat' } }
+if ($known.Count) { foreach ($m in $inFolder | Where-Object { -not $_.Sha256 }) { Note "$($m.Name) in the FoxOS Google Drive folder" 'gone' 'the app does not offer it: its SHA-256 is not on the list. Drag the file onto tools\Add NVIDIA driver.bat, or delete it from the folder' } }
 Try-Source 'AMD chipset software (amd.com)' { $d = Get-AmdChipsetDriver; $a = (Get-Answers -Urls $d.Url -Headers $d.Headers)[$d.Url]; if ($a.State -ne 'ok' -or $a.Type -like 'text/html*') { throw "$($d.Url): $($a.Why)" }; $d.Version }
 Try-Source 'board drivers from asus.com' { $d = @(Get-AsusDrivers -Product 'ROG STRIX B650E-F GAMING WIFI'); if ($d.Count -lt 5) { throw "only $($d.Count) drivers" }; $files[$d[0].Url] = 'ASUS driver'; "$($d.Count) drivers" }
 Try-Source 'board drivers from asrock.com' { $d = @(Get-AsrockDrivers -Product 'B650M Pro RS' -CpuVendor 'AMD'); if ($d.Count -lt 3) { throw "only $($d.Count) drivers" }; $files[$d[0].Url] = 'ASRock driver'; "$($d.Count) drivers" }

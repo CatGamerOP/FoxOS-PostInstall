@@ -105,6 +105,37 @@ Is 'another file than GitHub names' (Rust -Wrong 'hash') 'download, hash abab: F
 Is 'signed by somebody else' (Rust -Wrong 'signer') 'download, hash abab, signer ^Purslane: Failed RustDesk: not signed by its maker'
 foreach ($d in '', 'sha256:123', ('md5:' + 'ab' * 32)) { Is "GitHub gives '$d': not even downloaded" (Rust -Digest $d) ": Failed RustDesk: GitHub gives no SHA-256 for rustdesk-1.5.5-x86_64.msi, so the download can't be checked" }
 
+# ---------------- makers' own installers (ExitLag, Spotify, Medal): only with their signature; one that is still busy holds up a restart
+function Resolve-DownloadUrl { param($Url) return $Url }
+function Invoke-AsLoggedOnUser { param($CommandLine, $TimeoutMinutes, [switch]$NoWait) $script:Steps += 'START as the user'; return $script:Code }
+function Get-InstalledApps { param($Apps) return @($Apps | ForEach-Object Name | Where-Object { $script:Have -contains $_ -and $script:Steps -like 'START*' }) }
+$realOpen = ${function:Get-OpenInstallers}
+function Own { param([hashtable]$More = @{}, [string]$Wrong, $Code = 0) Clear-Results; $script:NotThereYet.Clear(); $script:Steps = @(); $script:Wrong = $Wrong; $script:Code = $Code; $script:Have = @('Tool'); [void](Install-DownloadedApp -App (App 'Tool' '' (@{ Download = 'https://x/tool.exe'; InstallArgs = '/S'; Signer = '^Tool Maker$' } + $More)) 6>$null); return "$($script:Steps -join ', '): $(Get-ResultText)" }
+Is 'its own installer: started after its signature was looked at' (Own) 'download, signer ^Tool Maker$, START: OK Tool:'
+Is 'signed by somebody else: not started' (Own -Wrong 'signer') 'download, signer ^Tool Maker$: Failed Tool: not signed by its maker'
+Is 'for the user''s own profile' (Own @{ AsUser = $true }) 'download, signer ^Tool Maker$, START as the user: OK Tool:'
+Is 'still busy after its time' (Own @{ AsUser = $true } '' $null) 'download, signer ^Tool Maker$, START as the user: Manual Tool: its installer is still open - finish it'
+Is '... so the PC is not restarted' (@(& $realOpen | Where-Object { $_ -ne 'Windows Installer' }) -join ', ') 'Tool'
+
+# ---------------- winget itself from GitHub: every file checked before Windows gets it
+$realWinget = ${function:Get-WingetPath}
+function Get-WingetPath { return $script:Winget }
+function Get-GitHubRelease { param($Repo) return [pscustomobject]@{ tag_name = 'v1.30'; assets = @([pscustomobject]@{ name = 'DesktopAppInstaller_Dependencies.zip'; digest = $script:Digest; browser_download_url = 'https://x/d.zip' }, [pscustomobject]@{ name = 'App.msixbundle'; digest = $script:Digest; browser_download_url = 'https://x/a' }) } }
+function Expand-Archive { param($LiteralPath, $DestinationPath, [switch]$Force) foreach ($a in 'x64', 'x86') { [void][IO.Directory]::CreateDirectory("$DestinationPath\$a"); Set-Content -LiteralPath "$DestinationPath\$a\part-$a.appx", "$DestinationPath\$a\readme.txt" -Value 'x' } }
+function Add-AppxPackage { param($Path, [switch]$RegisterByFamilyName, $MainPackage, $ErrorAction) if ($Path) { $script:Steps += "ADD $(Split-Path $Path -Leaf)"; if ($Path -like '*bundle') { $script:Winget = 'C:\winget.exe' } } }
+function Bootstrap { param([string]$Digest = $good, [string]$Wrong) $script:Winget = $null; $script:Steps = @(); $script:Digest = $Digest; $script:Wrong = $Wrong; $r = Initialize-Winget 6>$null; return "$r $($script:Steps -join ', ')" }
+Is 'winget: what it needs for this kind of PC, then itself' (Bootstrap) 'True download, hash abab, signer ^Microsoft , ADD part-x64.appx, download, hash abab, signer ^Microsoft Corporation$, ADD App.msixbundle'
+Is 'another file than GitHub names: Windows gets none of it' (Bootstrap -Wrong 'hash') 'False download, hash abab'
+Is 'not from Microsoft' (Bootstrap -Wrong 'signer') 'False download, hash abab, signer ^Microsoft , download, hash abab, signer ^Microsoft Corporation$'
+Is 'GitHub names no SHA-256: not even downloaded' (Bootstrap -Digest '') 'False '
+Remove-Item function:Add-AppxPackage, function:Expand-Archive; Set-Item function:Get-WingetPath $realWinget
+
+# ---------------- programs that go on when their time is over are remembered: no restart while they run
+. "$script:AppDir\lib\Common.ps1"; $script:StillRunning.Clear(); $script:NotThereYet.Clear(); $script:LogFile = $null
+$code = Invoke-Program -FilePath "$env:windir\System32\ping.exe" -Arguments '-n 3 127.0.0.1' -TimeoutMinutes 0.005 -Hidden 6>$null
+Is 'still running after its time' "$($null -eq $code) $(@(Get-OpenInstallers | Where-Object { $_ -ne 'Windows Installer' }) -join ', ')" 'True ping.exe'
+[void]$script:StillRunning[0].Process.WaitForExit(15000); Is 'done in the meantime' (@(Get-OpenInstallers | Where-Object { $_ -ne 'Windows Installer' }).Count) 0
+
 # ---------------- exit codes in words
 Is 'Windows Installer 1603' (Get-InstallerErrorText -Code 1603) 'its installer reported an error - restart the PC and try again (installer exit code 1603)'
 Is 'any other installer' (Get-InstallerErrorText -Code 2) 'installer exit code 2'

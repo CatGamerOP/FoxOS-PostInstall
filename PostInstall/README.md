@@ -115,8 +115,10 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
      maker's app looks after those) and for sound add-ons such as Realtek's or Dolby's (they belong to the installed sound
      driver). Up-to-date drivers are named on the Drivers tab and in the log.
    - Windows gives a package to every device its .inf files list. So a package that would also change a working device from that
-     second list (a RAID driver that also covers the SSD Windows starts from) isn't ticked, and the row says what else it would change.
-     Parts of a package that are only for devices it wasn't picked for are left out.
+     second list (a RAID driver that also covers the SSD Windows starts from) isn't ticked, the row says what else it would change, and
+     Start asks once more when you tick it.
+     Parts of a package that are only for devices it wasn't picked for are left out, except software components such as sound
+     effects: they belong to the driver next to them.
    - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
    - After installing, the script checks every device the package was picked for, which driver it uses now and whether it works, and
      reports what really happened: the new version, "Skipped - nothing newer in the package" when the package held the driver
@@ -266,7 +268,8 @@ Install.ps1 -ImageRoot <folder>             # the same into a FoxOS image folder
 
 A run with `-SelectionFile` does only what the file names (a small file like `{ "Apps": [ "Steam", "7-Zip" ] }` is fine) and scans
 for new devices only when `RescanDevices` is true in it. A file that isn't all right (not there, a wrong name, a text instead of true)
-is refused before anything happens. Exit code: 0 all done, 1 something failed or isn't there any more, 2 the file can't be used.
+is refused before anything happens. Exit code: 0 all done, 1 something failed, isn't there any more or still needs you (it is on the
+checklist), 2 the file can't be used.
 A dry run changes nothing: it keeps its choices in `Logs\last-dry-run.json`, not in place of the last real ones.
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.

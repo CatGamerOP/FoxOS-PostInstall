@@ -20,7 +20,7 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | DriverInstall | packages that would change other devices too, which installer of a package is started, and the result for every device |
 | Nvidia | the right driver per card, only known FoxOS drivers, and an honest result when its installer was closed |
 | Apps | results, time limit and order of the installs, browsers, RustDesk from GitHub |
-| Scripts | the FoxOS scripts from the Desktop folders: they never wait, their result is what they have changed, Discord's modules |
+| Scripts, Discord | the FoxOS scripts from the Desktop folders: they never wait, their result is what they have changed; Discord's waits until Discord is ready |
 | Autostart | which programs are kept from starting with Windows, which are left alone, and undoing it |
 | Main | the whole app from start to end with a made-up PC, the restart, `Install.ps1` for an image, and that every function that is called exists |
 | Modes, Choices | a dry run and pictures that must not change anything, runs with saved choices, files that are refused |
