@@ -25,8 +25,8 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
   they're already installed)
 - runs the browser, Discord and Spotify tweaks, applies the guide's MSI Afterburner settings and disables the
   ExitLag service
-- keeps the apps it installed from starting with Windows, except mouse, keyboard and RGB software and Parsec. Each one can be
-  turned on again in Task Manager > Startup apps
+- keeps the apps it installed from starting with Windows, except mouse, keyboard and RGB software and others that have to run to
+  do their job. Each one can be turned on again in Task Manager > Startup apps (ExitLag and Samsung Magician: in their settings)
 - updates the Microsoft Store apps and turns off content indexing on C:
 - ends with a checklist of what still needs you (logins, settings to change by hand, anything that failed and what to do
   about it). Each settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers

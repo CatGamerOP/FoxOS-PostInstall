@@ -8,6 +8,7 @@ Ok "autostart entries are read ($($list.Count))" (@($list | Where-Object { -not 
 $notepad = "$env:windir\System32\notepad.exe"   # its product name, "Microsoft Windows Operating System", is too long to be a name
 Is 'name of a program' (Get-AutostartTitle ([pscustomobject]@{ Name = 'x'; Command = '"' + $notepad + '" /a' })) (Get-Item -LiteralPath $notepad).VersionInfo.FileDescription
 Is 'unknown program: the name of the entry' (Get-AutostartTitle ([pscustomobject]@{ Name = 'EADM'; Command = '"C:\nowhere\x.exe" -silent' })) 'EADM'
+Is 'spelled like its folder' (Get-AutostartTitle ([pscustomobject]@{ Name = 'exitlag'; Command = 'C:\nowhere\ExitLag\exitlag_autostart.exe --minimized' })) 'ExitLag'
 # Discord starts through its updater, which calls itself "Update".
 Add-Type -OutputAssembly (Join-Path $script:Tmp 'Update.exe') -OutputType WindowsApplication -TypeDefinition '[assembly: System.Reflection.AssemblyProduct("Update")] [assembly: System.Reflection.AssemblyTitle("Update")] public class P { public static void Main() { } }'
 Is 'an updater: the name of the entry' (Get-AutostartTitle ([pscustomobject]@{ Name = 'Discord'; Command = '"' + (Join-Path $script:Tmp 'Update.exe') + '" --processStart Discord.exe' })) 'Discord'
@@ -39,8 +40,8 @@ function Get-AutostartEntries { return $script:Entries }
 function TurnOff { param($Entries, [string[]]$Before = @()) Clear-Results; $script:Written.Clear(); $script:Entries = $Entries; Disable-NewAutostarts -Before $Before -Keep $keep 6>$null; return "$($script:Written -join ' ') | $(Get-ResultText)" }
 Is 'an app' (TurnOff @((Entry 'Steam' '"C:\Steam\steam.exe" -silent'))) 'Steam=3/12 | OK Installed apps: start with Windows: turned off for Steam (to change it: Task Manager > Startup apps)'
 $task = Entry 'exitlag' 'C:\Program Files\ExitLag\exitlag_autostart.exe --minimized'; $task.Switch = 'task'; $task.Value = '\exitlag-S-1-5-21-1'
-Is 'a task, and where to turn it on again' (TurnOff @((Entry 'Steam' '"C:\Steam\steam.exe" -silent'), $task)) 'Steam=3/12 task \ + exitlag-S-1-5-21-1 | OK Installed apps: start with Windows: turned off for Steam, exitlag (to change it: Task Manager > Startup apps, for exitlag the settings in the program itself)'
-Is 'only a task' (TurnOff @($task)) 'task \ + exitlag-S-1-5-21-1 | OK Installed apps: start with Windows: turned off for exitlag (to change it: for exitlag the settings in the program itself)'
+Is 'a task, and where to turn it on again' (TurnOff @((Entry 'Steam' '"C:\Steam\steam.exe" -silent'), $task)) 'Steam=3/12 task \ + exitlag-S-1-5-21-1 | OK Installed apps: start with Windows: turned off for Steam, ExitLag (to change it: Task Manager > Startup apps, for ExitLag the settings in the program itself)'
+Is 'only a task' (TurnOff @($task)) 'task \ + exitlag-S-1-5-21-1 | OK Installed apps: start with Windows: turned off for ExitLag (to change it: for ExitLag the settings in the program itself)'
 Is 'one that was there before' (TurnOff @((Entry 'Backup' 'C:\b.exe')) @('run|Backup')) ' | Skipped Installed apps: start with Windows: none of them does'
 Is 'one that is off already' (TurnOff @((Entry 'Epic' 'C:\e.exe' -Off))) ' | Skipped Installed apps: start with Windows: none of them does'
 Is 'mouse software stays on' (TurnOff @((Entry 'LGHUB' '"C:\Program Files\LGHUB\system_tray\lghub_system_tray.exe" --minimized'))) ' | Skipped Installed apps: start with Windows: none of them does; still on: LGHUB'

@@ -149,10 +149,12 @@ For a new release:
    (`%APPDATA%\discord\logs`) shows when that is over, usually after 15 to 40 seconds; if it isn't after two minutes, the
    script runs at the end instead.
    Also on the System & Tweaks tab, ticked by default:
-   - installed apps don't start with Windows: the autostart entries that came with the browsers and apps are switched off the
-     way Task Manager does it, so Task Manager > Startup apps turns each one on again. Left on: what the drivers bring along
-     or lies in the Windows folder, and programs that have to run to do their job (mouse, keyboard and RGB software, volume
-     control, Parsec; `AutostartKeep` in `config\settings.json`).
+   - installed apps don't start with Windows: the autostart entries that came with the browsers and apps are switched off
+     the way Task Manager does it, so Task Manager > Startup apps turns each one on again. Scheduled tasks that do nothing
+     but start a program at sign-in (ExitLag, Samsung Magician) are disabled too; those programs have a setting for it. Left
+     on: what the drivers bring along or lies in the Windows folder, services, updaters, and programs that have to run to do
+     their job (mouse, keyboard and RGB software, volume control, Process Lasso, Parsec; `AutostartKeep` in
+     `config\settings.json`).
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
      itself is on the Apps tab). Afterburner is closed first if it's running.
    - guide step 9: OpenRGB (latest release from openrgb.org, winget if that fails) and PawnIO. OpenRGB is installed

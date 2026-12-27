@@ -1040,6 +1040,7 @@ function Get-AutostartTitle {
         # Not "Update": Discord and others start through an Update.exe, and that reads as if updates were turned off.
         foreach ($t in $i.ProductName, $i.FileDescription) { if ("$t".Trim() -and "$t".Trim().Length -le 32 -and "$t".Trim() -ne 'Update') { return "$t".Trim() } }
     }
+    foreach ($p in $exe -split '\\') { if ($p -eq $Entry.Name) { return $p } }   # "exitlag" as its folder spells it: ExitLag
     return $Entry.Name
 }
 
