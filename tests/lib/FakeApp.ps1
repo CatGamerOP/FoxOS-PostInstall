@@ -21,6 +21,7 @@ function Get-NvidiaCardDriver { param($PnpId, $Build) return $global:Official }
 function Get-NvidiaDriveDrivers { param($FolderId, $Known) if ($global:DriveFails) { throw 'busy' }; return @([pscustomobject]@{ Id = 'd1'; Name = '621.35 Game Ready.exe'; Version = '621.35'; Studio = $false; Label = '621.35 Game Ready'; Sha256 = $(if (-not $global:DriverUnknown) { 'ab' * 32 }) }) }
 function Get-TimeZoneFromIp { return [pscustomobject]@{ Iana = 'Europe/Berlin'; WindowsId = 'W. Europe Standard Time' } }
 function Test-WingetInstalled { param($Id) return $false }
+function Show-WaitWindow { param($Title) $global:Trace.Add("FORBIDDEN window $Title"); return $false }
 function Get-WingetPath { if (-not $global:NoWinget) { return 'C:\nowhere\winget.exe' } }
 function Protect-WorkFolder { param($Path, [switch]$OnlyNew) $global:Trace.Add("work folder, only when new $OnlyNew"); return '' }
 function Get-ConsoleUserDesktop { return $global:Desktop }

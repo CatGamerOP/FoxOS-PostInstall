@@ -2,6 +2,14 @@
 . "$PSScriptRoot\lib\TestHelpers.ps1" -Name 'drivers'
 . "$PSScriptRoot\lib\FakeDevices.ps1"
 $script:LogFile = $null
+# ---------------- what kind of device: its IDs and what Windows takes it for count, its name only when these leave it open
+foreach ($c in @('WLAN', 'Network Controller', '', 'PCI\VEN_8086&DEV_7AF0&CC_0280'), @('WLAN', 'Intel(R) Wi-Fi 7 BE200 320MHz', 'Net', 'PCI\VEN_8086&DEV_272B&CC_0280'), @('WLAN', '802.11ac NIC', '', 'USB\VID_0BDA&PID_8812'), @('WLAN', 'Realtek 8812BU Wireless LAN 802.11ac USB NIC', 'Net', 'USB\VID_0BDA&PID_B812'), @('WLAN', 'Wireless Network Adapter', '', 'USB\VID_2357&PID_012D'),
+    @('LAN', 'Ethernet Controller', '', 'PCI\VEN_10EC&DEV_8125&CC_0200'), @('Bluetooth', 'Intel(R) Wireless Bluetooth(R)', 'Bluetooth', 'USB\VID_8087&PID_0036'), @('Audio', 'Realtek USB Audio', 'MEDIA', 'USB\VID_0B05&PID_1B9B&MI_00'), @('HID', 'Intel(R) HID Event Filter', 'HIDClass', 'ACPI\INTC1078'), @('SerialIO', 'Intel(R) Serial IO I2C Host Controller', '', 'ACPI\INTC10D9'),
+    @('Other', 'Wireless Mouse', 'Mouse', 'HID\VID_046D&PID_1234'), @('Other', 'Razer DeathAdder V3 Pro Wireless', 'HIDClass', 'USB\VID_1532&PID_00B7&MI_00'), @('Other', 'HyperX Cloud II Wireless', '', 'USB\VID_03F0&PID_018B&MI_03'), @('Other', 'Xbox Wireless Controller', 'XboxComposite', 'USB\VID_045E&PID_0B12'), @('Other', 'Wireless Receiver', '', 'USB\VID_1532&PID_007E'),
+    @('Other', 'Bluetooth Mouse', 'Mouse', 'HID\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&02046D_PID&B034'), @('Other', 'Wireless LAN Keyboard', 'Keyboard', 'HID\VID_1234&PID_5678'), @('Chipset', 'AMD Wireless Button Driver', 'HIDClass', 'ACPI\AMDI0051'), @('Software', 'Realtek Wireless Effects', '', 'SWC\VEN_10EC&AID_0001')) {
+    Is "$($c[1])" (Get-DeviceDriverCategory -Name $c[1] -Class $c[2] -Ids @($c[3])) $c[0]
+}
+
 # ---------------- Realtek Ethernet: release number only
 foreach($c in @(
  @('1125.31.603.2026','1125.31.20.603',$false,'same June 3 build, Windows Update number'), @('1125.31.50.603','1125.31.20.603',$false,'same build with power saving'),
