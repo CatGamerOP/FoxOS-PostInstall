@@ -116,10 +116,10 @@ function Get-PackagesFromGitHub {
     foreach ($id in $file.Keys) {
         $t = $texts[$file[$id]]
         if ($t.State -ne 'ok') { $out[$id].Found = $null; $out[$id].Why = "its description on GitHub: $($t.Why)"; continue }
-        # One entry per installer; the one for this kind of PC, else any.
+        # One entry per installer. Those for this kind of PC, up to three: winget may take the .msi or the .exe.
         $list = @([regex]::Split($t.Text, '(?m)^\s*- (?=\w+:)') | ForEach-Object { $u = [regex]::Match($_, '(?m)^\s*InstallerUrl:\s*(\S+)').Groups[1].Value; if ($u) { [pscustomobject]@{ Url = $u; Arch = [regex]::Match($_, '(?m)^\s*Architecture:\s*(\S+)').Groups[1].Value } } })
-        $best = foreach ($arch in 'x64', 'neutral', 'x86') { $list | Where-Object Arch -eq $arch | Select-Object -First 1; }
-        $out[$id].Urls = @(@($best) + $list | Where-Object { $_ } | Select-Object -First 1 | ForEach-Object Url)
+        $arch = @('x64', 'neutral', 'x86' | Where-Object { $list.Arch -contains $_ }) + '' | Select-Object -First 1
+        $out[$id].Urls = @($list | Where-Object { -not $arch -or $_.Arch -eq $arch } | ForEach-Object Url | Select-Object -Unique -First 3)
     }
     return $out
 }
