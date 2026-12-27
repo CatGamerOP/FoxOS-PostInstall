@@ -61,6 +61,8 @@ For a new release:
 - Copies from 1.3.1 on don't install a release with a syntax error in a `.ps1` or `config\*.json` file. Any other fault
   that keeps the app from starting would keep it from updating again too, so open an older copy and let it update before
   publishing.
+- `tests\Run-Tests.ps1` checks all of this with every version since 1.2.0, `tests\Check-Sources.ps1` whether every download is
+  still there (see `tests\README.md` in the repository; the release zip doesn't hold them).
 
 ## What it does
 
@@ -83,11 +85,11 @@ For a new release:
      Programs and Features (AMD Chipset Software / Intel Chipset Device Software). A package whose real driver version
      can't be read is offered only to devices without a vendor driver.
    - Ticked: anything newer than installed; any device with no driver; LAN, Wi-Fi, Bluetooth, Serial IO, HID, Intel ME and
-     monitors that only have Windows' generic driver. Not ticked: graphics drivers, updates for storage controllers that
-     work (RAID, Intel VMD, Samsung's NVMe driver: Windows starts from them), sound that runs on Windows' driver, updates
-     for mice, headsets and other peripherals (their maker's app looks after those) and for sound add-ons such as
-     Realtek's or Dolby's (they belong to the installed sound driver). Up-to-date drivers are named on the Drivers tab and
-     in the log.
+     monitors that only have Windows' generic driver. Not ticked: graphics drivers (except Intel's when the PC has no other
+     graphics and no Intel driver), updates for storage controllers that work (RAID, Intel VMD, Samsung's NVMe driver:
+     Windows starts from them), sound that runs on Windows' driver, updates for mice, headsets and other peripherals (their
+     maker's app looks after those) and for sound add-ons such as Realtek's or Dolby's (they belong to the installed sound
+     driver). Up-to-date drivers are named on the Drivers tab and in the log.
    - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
    - After installing, the script checks the driver each device uses now and reports what really happened: the new
      version, "Skipped - nothing newer in the package" when the package held the driver already installed, or Failed
@@ -102,6 +104,11 @@ For a new release:
    newest Game Ready driver first. The chosen one is downloaded (resumes if the connection drops), then its installer
    opens. It's ticked when there's no NVIDIA driver or the Drive has a newer one than installed. If Google refuses the
    download (its daily download limit for a popular file), the folder opens in the browser instead.
+   Only drivers that support the card are listed: NVIDIA is asked for its newest driver for the card's device ID, like the
+   NVIDIA App does. Cards whose support has ended (GTX 900 and 10: 582.x, GTX 600 and 700: 475.x) don't get anything newer than
+   that branch; without an answer from NVIDIA, 590 and newer is left out for everything older than RTX 20 and GTX 16. When no
+   driver on the Drive supports the card, NVIDIA's own one takes its place: downloaded from nvidia.com and opened only when
+   NVIDIA has signed it. The result says which driver the card really uses afterwards, so a closed installer isn't an OK.
    NVCleanstall (the other driver option) runs from the Desktop when it's there, else from where it's installed;
    if it's neither, winget installs it (`TechPowerUp.NVCleanstall`). NVIDIA Control Panel: the appx from
    `2. Tweaking\GPU\NVIDIA`, else (or if that fails) the same app from the Microsoft Store (`9NF8H0H7WMLT`).
@@ -113,9 +120,8 @@ For a new release:
    the LIGHTSPEED receiver it ships with (list in `lib\Hardware.ps1`). Receivers that also come with keyboards (C547,
    used by the PRO X SUPERLIGHT, G502 X and G309) don't count, since a receiver shows up as a mouse even with only a
    keyboard paired. Of those mice only the PRO X SUPERLIGHT is found, when it's plugged in by its cable; for the
-   others tick it yourself. Office mice (M/MX series, Unifying, Bolt) and Bluetooth don't count either. The PRO X3
-   SUPERSTRIKE isn't pre-ticked yet: it needs OMM 2.7, and winget still has 2.6. It isn't ticked when G HUB is already installed, since
-   the two shouldn't run at the same time. It's a portable app, so it's installed for all users in
+   others tick it yourself. Office mice (M/MX series, Unifying, Bolt) and Bluetooth don't count either. It isn't ticked when
+   G HUB is already installed, since the two shouldn't run at the same time. It's a portable app, so it's installed for all users in
    `C:\Program Files\WinGet\Packages` and gets a Start menu shortcut, which a later run removes again if the app
    was uninstalled.
    Samsung Magician (firmware updates, drive health and benchmarks for Samsung SSDs) is ticked when the PC has a
@@ -130,8 +136,17 @@ For a new release:
    with the built-in Administrator account. ExitLag brings out a new version every few weeks and has no "latest" link, so
    the script asks its download server for the version numbers that can follow the one in `config\apps.json` and takes
    the newest.
-   Browser tweaks and the Discord / Spotify debloat scripts are ticked by default (skipped if the app isn't installed).
+   Every app installed with winget is looked up in Programs and Features afterwards: winget also says OK when an installer has
+   only opened. Those that wait for clicks (`Clicks` in `config\apps.json`, today Razer Synapse) come last, and an installer
+   that isn't done after 30 minutes is stopped, so the rest doesn't wait for it.
+   Browser tweaks are ticked by default (skipped if the browser wasn't picked). So are the Discord and Spotify debloat scripts,
+   unless that app was there before. They close their app, so they run right after it was installed, without a window or a
+   question: whether Discord's overlay goes too is a box of its own (off by default). For Discord the script first waits until
+   its modules are there, which takes about ten seconds.
    Also on the System & Tweaks tab, ticked by default:
+   - installed apps don't start with Windows: the autostart entries that weren't there before are switched off the way Task
+     Manager does it, so Task Manager > Startup apps turns each one on again. Left on: programs that have to run to do their
+     job (mouse, keyboard and RGB software, volume control, Parsec; `AutostartKeep` in `config\settings.json`).
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
      itself is on the Apps tab). Afterburner is closed first if it's running.
    - guide step 9: OpenRGB (latest release from openrgb.org, winget if that fails) and PawnIO. OpenRGB is installed
@@ -145,8 +160,11 @@ For a new release:
      as not indexed. Files in use are skipped, like "Ignore All" in Explorer. Takes a few minutes on a full drive.
    - ExitLag: `sc config ExitLagPmService start= disabled` when ExitLag is installed, also right after the script installed
      it. The service is Intel's PresentMon (measures FPS and hardware data); the connection doesn't need it.
-4. Runs everything in order, logs it, then shows a checklist of what still needs a person (logins, failed items, and
-   the settings changed by hand: their **How** button lists them). Nothing needs the FoxOS Discord customer role.
+4. Runs everything in order, logs it, then shows a checklist of what still needs a person (logins, failed items with what to
+   do about them, and the settings changed by hand: their **How** button lists them). Nothing needs the FoxOS Discord customer
+   role. The same list is saved as `FoxOS - what is left.html` on the Desktop, with boxes to tick off and a short report for
+   support: the PC's parts, what failed and the last warnings, without the name of the Windows account, short enough for one
+   Discord message. **Copy report** in the finish window copies it too.
 
 Driver packages: known installers run silently (AMD chipset `/S`, Intel `SetupChipset`/`SetupME`/`SetupSerialIO -s`, Intel Wi-Fi/BT `-q`);
 LAN/Wi-Fi/BT/audio/Serial IO packages with .inf files and everything from the Update Catalog go through `pnputil`, also when
@@ -205,22 +223,25 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
 
 ## Editing
 
-- `config\apps.json` - the app list (name, category, winget id, Default = pre-ticked, After = reminder shown at the end).
+- `config\apps.json` - the app list (name, category, winget id, Default = pre-ticked, After = reminder shown at the end, Url =
+  website for the checklist when it can't be installed).
   "Already installed" is found by the app's name in Programs and Features (the part before any brackets); add
   `Match` (a regex for that name) when it's listed differently, `MinVersion` when older versions don't count, `Appx`
   for the Store version, or `Detect` (paths). The name only counts alone or followed by a version or bracket, so
   "Medal of Honor" isn't Medal and "Discord Canary" isn't Discord.
   `TickIf` pre-ticks an app when that hardware flag is set (`HasLogitechGMouse`, `HasSamsungSsd`), unless the app
   named in `NotWith` is installed. `Scope` (`machine` / `user`) is passed to winget, `Source` picks the winget source
-  (`msstore` for a Microsoft Store listing), and `Portable` adds a Start menu shortcut for a portable package (winget
-  doesn't make one). An app that isn't in winget can use `GitHub` (`owner/repo`) and `Asset` (a regex for the file
+  (`msstore` for a Microsoft Store listing), `Location` is an install folder for packages that need to be told one (winget
+  0x8A15005F, today Battle.net), `Clicks` marks an installer that waits for the customer, and `Portable` adds a Start menu
+  shortcut for a portable package (winget doesn't make one). An app that isn't in winget can use `GitHub` (`owner/repo`) and `Asset` (a regex for the file
   name) instead of `Id`: the latest release's matching file is installed - an .msi silently, an .exe only with
   `InstallArgs`. Or `Download`, a direct link to the maker's installer: it's run with `InstallArgs` when its digital
   signature is valid and the name in it matches `Signer` (a regex). A version in braces in the link
   (`SetupExitLag-{5.25.0}-x64.exe`) means that version or the newest one after it. `AsUser` runs the installer as the
   signed-in user, for apps that install into the user's profile. An app with only a `Url` gets a * in the window: its
   download page is in the checklist at the end.
-- `config\settings.json` - window theme, self-update (`Update`), credits and links, browsers (local installer filter, silent args, winget
+- `config\settings.json` - window theme, self-update (`Update`), credits and links, where customers get help (`SupportUrl`),
+  programs that may start with Windows (`AutostartKeep`, a regex), browsers (local installer filter, silent args, winget
   fallback, tweak scripts), NVIDIA (Google Drive folder ID, paths, the NVCleanstall winget ID and the NVIDIA Control
   Panel's Store ID), MSI Afterburner settings, OpenRGB/PawnIO,
   Discord/Spotify debloat scripts, and the `Guide` checklist. Each checklist step has Step, Title, Url (the Open button;

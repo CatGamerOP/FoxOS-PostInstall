@@ -19,11 +19,12 @@ $script:LogitechGMice = @{
     'C08F' = 'G403 HERO'; 'C090' = 'G703 HERO'; 'C091' = 'G903 HERO'; 'C092' = 'G102/G203 LIGHTSYNC'
     'C094' = 'PRO X SUPERLIGHT'; 'C09A' = 'PRO 2 LIGHTSPEED'; 'C09B' = 'PRO X SUPERLIGHT 2'; 'C09D' = 'G102/G203 LIGHTSYNC'
     'C09F' = 'PRO X SUPERLIGHT 2c'; 'C0A0' = 'PRO X SUPERLIGHT 2 DEX'; 'C0A7' = 'G304 X'; 'C0A8' = 'PRO X2 SUPERSTRIKE'
+    'C0A9' = 'PRO X3 SUPERSTRIKE'
     'C332' = 'G502 Proteus Spectrum'
     'C539' = 'LIGHTSPEED receiver (G703/G903/G403/G502/PRO Wireless/G603/G604)'; 'C53A' = 'POWERPLAY mat'
     'C53F' = 'LIGHTSPEED receiver (G305/G304)'; 'C543' = 'LIGHTSPEED receiver (PRO 2)'
     'C54D' = 'LIGHTSPEED receiver (PRO X SUPERLIGHT 2/2c/DEX, PRO X2)'
-    # PRO X3 SUPERSTRIKE (cable C0A9, receiver C54F) needs OMM 2.7.4428+, but winget only has 2.6.1749 so far.
+    'C54F' = 'LIGHTSPEED receiver (PRO X3 SUPERSTRIKE)'   # needs OMM 2.7, which winget has since September 2026
 }
 
 function Get-BoardVendor {

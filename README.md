@@ -14,7 +14,8 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
   motherboard's site and in the Microsoft Update Catalog, and only drivers newer than the installed ones are offered. After
   installing it scans again for devices that only show up then, until every new one has its driver
 - installs a browser, the FoxOS stripped NVIDIA driver (downloaded from the FoxOS Google Drive folder) or NVCleanstall,
-  NVIDIA Control Panel and the FoxOS Main driver profile
+  NVIDIA Control Panel and the FoxOS Main driver profile. Only drivers that support your card are offered; GTX 900 and 10
+  cards get NVIDIA's own newest driver for them
 - sets the time zone
 - installs the apps you tick (Steam, Discord, Spotify, Epic Games, ExitLag, MSI Afterburner beta...) silently, most of
   them with winget; apps that are already installed are marked and left unticked. For Logitech G mice there's Onboard
@@ -24,11 +25,14 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
   they're already installed)
 - runs the browser, Discord and Spotify tweaks, applies the guide's MSI Afterburner settings and disables the
   ExitLag service
+- keeps the apps it installed from starting with Windows, except mouse, keyboard and RGB software and Parsec. Each one can be
+  turned on again in Task Manager > Startup apps
 - updates the Microsoft Store apps and turns off content indexing on C:
-- ends with a checklist of what still needs you (logins, settings to change by hand, anything that failed). Each
-  settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers
+- ends with a checklist of what still needs you (logins, settings to change by hand, anything that failed and what to do
+  about it). Each settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers
   (motherboard, monitor, Realtek audio), Microsoft Store and Notepad, Discord, Spotify, Steam, Epic Games, OBS, ExitLag, Chrome,
-  Brave and Firefox
+  Brave and Firefox. The same list is saved on the Desktop as **FoxOS - what is left**, so it is still there after a restart,
+  with a short report to copy and send in the FoxOS Discord when something didn't work
 
 No Discord customer role is needed: everything from the customer channels is in the script. The window is black by default.
 
@@ -67,3 +71,4 @@ To see what it would do without installing anything, open a Command Prompt in th
 Needs Windows 10 or 11 (64-bit), an internet connection and winget (App Installer).
 
 More detail on how drivers are picked, and how to change the app list: [PostInstall/README.md](PostInstall/README.md).
+The tests: [tests/README.md](tests/README.md).

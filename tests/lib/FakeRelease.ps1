@@ -32,7 +32,7 @@ function Get-Tree {
     param([Parameter(Mandatory)][string]$Dir)
     $root = [IO.Path]::GetFullPath($Dir).TrimEnd('\')
     $h = @{}
-    foreach ($f in Get-ChildItem -LiteralPath $Dir -Recurse -File -Force) { $h[$f.FullName.Substring($root.Length + 1)] = (Get-FileHash -LiteralPath $f.FullName).Hash }
+    foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File -Force) { $h[$f.FullName.Substring($root.Length + 1)] = (Get-FileHash -LiteralPath $f.FullName).Hash }
     return $h
 }
 function Test-SameTree { param($A, $B) return ($A.Count -eq $B.Count -and -not @($A.Keys | Where-Object { $A[$_] -ne $B[$_] })) }

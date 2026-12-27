@@ -1,0 +1,32 @@
+# Every Monday: can the app still get everything it installs? On every push: do all tests still pass?
+# GitHub sends an e-mail when one of them fails; the run's page then says what is gone.
+# GitHub switches the Monday run off after 60 days without a change in this repository. Actions > Checks > Enable turns it on again.
+name: Checks
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    name: Tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # with the release tags: the older versions are tested too
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
+  sources:
+    name: Downloads
+    if: github.event_name != 'push'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Check-Sources.ps1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # read-only; GitHub answers more questions with it

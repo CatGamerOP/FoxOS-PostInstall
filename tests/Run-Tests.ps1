@@ -41,7 +41,7 @@ while ($todo.Count -or $running.Count) {
         if ($late) { & taskkill.exe /PID $r.Process.Id /T /F 2>&1 | Out-Null }
         $out = @(Get-Content -LiteralPath $r.Log -ErrorAction SilentlyContinue)
         # Its last line is "12 ok, 0 failed"; without it the test broke off. An error nobody expected counts too.
-        $sum = [regex]::Match([string]($out | Select-Object -Last 1), '^(\d+) ok, (\d+) failed$')
+        $sum = [regex]::Match("$($out | Select-Object -Last 1)", '^(\d+) ok, (\d+) failed$')
         $err = "$(Get-Content -LiteralPath "$($r.Log).err" -Raw -ErrorAction SilentlyContinue)".Trim()
         $good = -not $late -and $sum.Success -and $sum.Groups[2].Value -eq '0' -and -not $err -and $r.Process.ExitCode -eq 0
         if ($sum.Success) { $checks += [int]$sum.Groups[1].Value }
