@@ -31,6 +31,8 @@ $gui = [IO.File]::ReadAllText("$script:AppDir\lib\Gui.ps1"); $i = $gui.IndexOf('
 $names = @([regex]::Matches($made, '(?m)^ {12}(\w+) +=') | ForEach-Object { $_.Groups[1].Value }); $sub = @([regex]::Matches($made, '(?m)^ {16}(\w+) +=') | ForEach-Object { $_.Groups[1].Value })
 Is 'the window saves exactly these choices' "$(($names | Sort-Object) -join ' ') / $(($sub | Sort-Object) -join ' ')" "$((@($script:ChoiceKinds.Keys) | Sort-Object) -join ' ') / $((@($script:ChoiceKinds.Nvidia.Keys) | Sort-Object) -join ' ')"
 
+Ok '... and what it has asked about: devices a driver would change too' ($made -match 'DriversAlsoChange = @\(\$lv\.Items \| Where-Object Checked \| ForEach-Object \{ \$_\.Tag\.AlsoIds \}')
+
 # ---------------- what this PC or this version doesn't have
 $apps = @([pscustomobject]@{ Name = 'Steam' }); $browsers = @([pscustomobject]@{ Key = 'brave' })
 $catalog = [pscustomobject]@{ Items = @([pscustomobject]@{ Url = 'https://x/lan-2.zip' }); Status = [pscustomobject]@{ NotNeeded = @{ 'https://x/audio-1.zip' = 'Realtek Audio already has version 1' } } }
@@ -41,6 +43,9 @@ Is 'a driver a newer one has replaced' (Unmatched '{ "Drivers": [ "https://x/lan
 Is 'a driver that is not needed any more' (Unmatched '{ "Drivers": [ "https://x/audio-1.zip" ] }') 'Skipped Driver: audio-1.zip: Realtek Audio already has version 1'
 Is 'a driver an earlier run has installed' (Unmatched '{ "Drivers": [ "https://x/lan-1.zip" ] }' $false $true @('https://x/lan-1.zip')) 'Skipped Driver: lan-1.zip: installed by an earlier run'
 Is 'drivers without the internet' (Unmatched '{ "Drivers": [ "https://x/lan-1.zip" ] }' $false $false) "Failed Driver: lan-1.zip: the driver lists couldn't be read without an internet connection"
+$catalog.Items += [pscustomobject]@{ Url = 'https://x/raid.cab'; Title = 'RAID'; Version = '2.0'; AlsoIds = @('PCI\1', 'PCI\2'); AlsoChanges = @('NVMe (now 1.0)', 'AHCI (now 10.0)') }
+foreach ($a in '', ', "DriversAlsoChange": [ "PCI\\1" ]') { Is "a driver that would change more than the choices agree to$a" (Unmatched "{ ""Drivers"": [ ""https://x/raid.cab"" ]$a }") "Manual Driver: RAID 2.0: not installed: it would also change NVMe (now 1.0), AHCI (now 10.0), and the saved choices don't agree to that. Open FoxOS Post-Install and tick it on the Drivers tab: it asks about it" }
+Is '... they agree to all of it' (Unmatched '{ "Drivers": [ "https://x/raid.cab" ], "DriversAlsoChange": [ "PCI\\1", "PCI\\2" ] }') ''
 Is 'an NVIDIA driver without such a card' (Unmatched '{ "Nvidia": { "DriverMethod": "Drive" } }') 'Skipped NVIDIA driver: this PC has no NVIDIA graphics card'
 Is '... with one' (Unmatched '{ "Nvidia": { "DriverMethod": "Drive" } }' $true) ''
 

@@ -217,8 +217,10 @@ Remove-StalePortableShortcut -Apps $apps
 $autostartBefore = @(if ($sel.NoAutostart) { Get-AutostartEntries | ForEach-Object Id })
 $selectedApps = @($apps | Where-Object { $sel.Apps -contains $_.Name })
 $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contains $_.Key })
-$selectedDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url } |
+$chosenDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url })
+$selectedDrivers = @($chosenDrivers | Where-Object { -not (Get-UnapprovedChanges -Item $_ -Choices $sel) } |
     Sort-Object @{ e = { [array]::IndexOf($script:DriverCategoryOrder, $_.Category) } })
+foreach ($d in $chosenDrivers | Where-Object { $selectedDrivers -notcontains $_ }) { foreach ($t in $d.Targets) { $script:DeviceNotes[$t.PnpId] = "a driver was found, but it would also change $($d.AlsoChanges -join ', ')" } }
 
 $needsWinget = @($selectedApps | Where-Object Id).Count -or $selectedBrowsers.Count -or $sel.Rgb -or $sel.Nvidia.App -or   # the other apps don't use winget
     $sel.Nvidia.ControlPanel -or $sel.Nvidia.DriverMethod -eq 'NVCleanstall'   # their Store / winget fallback when the Desktop file is missing
@@ -252,7 +254,9 @@ if (-not $online) { foreach ($d in @($hw.Devices | Where-Object State -eq 'Missi
 $rescan = $online -and $sel.RescanDevices -and ($selectedDrivers.Count -or $unchecked)
 if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingDevices.Count) {
     Invoke-Section 'Drivers' -Tab 'Drivers' {
-        foreach ($d in $selectedDrivers) { Install-DriverItem -Item $d -Silent:([bool]$sel.DriversSilent) }
+        # A driver the customer has unticked stays as it is: another package may not bring it along either.
+        $unticked = @($catalog.Items | Where-Object { $_.Recommended -and $sel.Drivers -notcontains $_.Url } | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId })
+        foreach ($d in $selectedDrivers) { $d | Add-Member -NotePropertyName Settled -NotePropertyValue $unticked -Force; Install-DriverItem -Item $d -Silent:([bool]$sel.DriversSilent) }
         if ($rescan) {
             Install-NewDeviceDrivers -Hw $hw -Known @($hw.Devices | ForEach-Object PnpId | Where-Object { $unchecked -notcontains $_ }) -Silent:([bool]$sel.DriversSilent)
         }

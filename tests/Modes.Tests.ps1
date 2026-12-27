@@ -41,6 +41,13 @@ Is 'saved choices: only what they name is done, without a window' ($global:Trace
 Ok '... exit code 0, and no scan for new devices without a word about it' ($script:Exit -eq 0 -and -not $script:Errors)
 [IO.File]::WriteAllText("$W\few.json", '{ "Apps": [ "Steam", "Gone App" ], "Drivers": [ "https://x/old-audio.zip" ], "RescanDevices": true }'); Start-App 'customer' @{ SelectionFile = "$W\few.json" }
 Ok 'saved choices that cannot all be found: the rest is done, exit code 1' ($script:Exit -eq 1 -and $global:Trace -contains 'app Steam [Apps]' -and $script:Said -match 'Failed +Gone App' -and $script:Said -match 'Failed +Driver: old-audio\.zip')
+# A driver that would also change a device that works: the window asks, saved choices have to say that it's fine.
+$driver.AlsoChanges = @('Working NVMe (now 1.0)'); $driver | Add-Member AlsoIds @('PCI\NVME')
+[IO.File]::WriteAllText("$W\also.json", '{ "Drivers": [ "https://x/audio.zip" ] }'); Start-App 'customer' @{ SelectionFile = "$W\also.json" }
+Ok 'saved choices with a driver that would change more than they say: not installed, exit code 1' ($script:Exit -eq 1 -and -not ($global:Trace -like 'driver *') -and $script:Said -match 'Manual +Driver: Realtek Audio 1\.0 - not installed: it would also change Working NVMe \(now 1\.0\)')
+[IO.File]::WriteAllText("$W\also.json", '{ "Drivers": [ "https://x/audio.zip" ], "DriversAlsoChange": [ "PCI\\NVME" ] }'); Start-App 'customer' @{ SelectionFile = "$W\also.json" }
+Ok '... they do say it: installed' ($global:Trace -contains 'driver Realtek Audio [Drivers]')
+$driver.AlsoChanges = @(); $driver.AlsoIds = @()
 $global:NvidiaResult = 'Manual'; [IO.File]::WriteAllText("$W\nv.json", '{ "Nvidia": { "DriverMethod": "Official" } }'); Start-App 'customer' @{ SelectionFile = "$W\nv.json" }; $global:NvidiaResult = 'OK'
 Ok 'something that still needs the customer is not "all done": exit code 1' ($script:Exit -eq 1 -and $script:Said -match 'Manual +NVIDIA driver')
 Start-App 'customer' @{ SelectionFile = "$W\few.json" }

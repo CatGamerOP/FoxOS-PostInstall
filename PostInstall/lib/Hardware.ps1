@@ -113,6 +113,9 @@ function Get-DeviceDriverCategory {
     $s = (($Ids + $Name) -join ' ').ToUpperInvariant()
     if ($s -match '(^|\s)SWC\\')                                                   { return 'Software' }
     if ($s -match '(^|\s)MONITOR\\')                                               { return 'Monitor' }
+    # What Windows can start from goes by its class (01xx in its IDs), before any name: "Serial ATA" is no Serial IO, and Intel's
+    # "VMD Managed Controller" doesn't say what it is.
+    if ($Class -in 'SCSIAdapter', 'HDC' -or $s -match 'CC_01')                     { return 'Storage' }
     # Intel HID Event Filter, IDs from its .inf (2.2.2.20)
     if ($s -match 'ACPI\\(INT33D5|INTC(1051|1054|1070|1076|1077|1078|107B|10CB|10CC|10F1|10F2|110E|1134|113B|114F))') { return 'HID' }
     if ($s -match 'ACPI\\(INT34|INT33C|INTC10[0-9A-F]{2})')                        { return 'SerialIO' }
@@ -130,7 +133,7 @@ function Get-DeviceDriverCategory {
     if (-not $Class -and $Name -match 'WI-?FI|WLAN|802\.11|WIRELESS[ -]*(LAN|NETWORK|NIC|ADAPTER|N|AC|AX|BE)\b' -and
         $Name -notmatch 'MOUSE|KEYBOARD|HEADSET|HEADPHONE|EARBUD|SPEAKER|CONTROLLER|GAMEPAD|RECEIVER|CHARG|DISPLAY|PRINTER|CAMERA') { return 'WLAN' }
     if ($s -match 'CC_0403|HDAUDIO\\|AUDIO')                                       { return 'Audio' }
-    if ($s -match 'CC_0104|CC_0106|CC_0108|RAID|NVME')                             { return 'Storage' }
+    if ($s -match 'RAID|NVME')                                                     { return 'Storage' }
     if ($s -match 'CC_0C03|USB4|THUNDERBOLT')                                      { return 'USB' }
     if ($s -match 'CC_03')                                                         { return 'Graphics' }
     if ($s -match 'PCI\\VEN_(8086|1022)|ACPI\\AMDI|ACPI\\INT')                     { return 'Chipset' }

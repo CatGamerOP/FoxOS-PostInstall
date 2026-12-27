@@ -125,7 +125,7 @@ namespace PostInstall {
     // An .inf as Windows' own setup code reads it: the devices in its [Manufacturer] and models sections for this processor and
     // this version of Windows, with every %NAME% filled in and without comments.
     public sealed class Inf {
-        public string Class = "", ClassGuid = "", Provider = "", Version = "";
+        public string Class = "", ClassGuid = "", Provider = "", Version = "", Date = "";
         public HashSet<string> Ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         [StructLayout(LayoutKind.Sequential)] struct Line { public IntPtr Inf, CurrentInf; public uint Section, Number; }
@@ -153,7 +153,7 @@ namespace PostInstall {
             IntPtr inf = SetupOpenInfFileW(path, null, 2, out errorLine);
             if (inf == new IntPtr(-1)) return null;
             try {
-                var r = new Inf { Class = Value(inf, "Class", 1), ClassGuid = Value(inf, "ClassGuid", 1), Provider = Value(inf, "Provider", 1), Version = Value(inf, "DriverVer", 2) };
+                var r = new Inf { Class = Value(inf, "Class", 1), ClassGuid = Value(inf, "ClassGuid", 1), Provider = Value(inf, "Provider", 1), Date = Value(inf, "DriverVer", 1), Version = Value(inf, "DriverVer", 2) };
                 Line maker, model, next;
                 for (bool more = SetupFindFirstLineW(inf, "Manufacturer", null, out maker); more; maker = next) {
                     uint need;
@@ -178,15 +178,17 @@ namespace PostInstall {
 '@
 }
 
-# What an .inf file says: Ids of the devices it is for (upper case, *X is ACPI\X), Version, Provider and Kind: 'Driver', or 'Extension'
-# and 'Component' (SWC\...), which only add to another driver. $null when Windows can't read the file.
+# What an .inf file says: Ids of the devices it is for (upper case, *X is ACPI\X), Version, Date, Provider and Kind: 'Driver', or
+# 'Extension' and 'Component' (SWC\...), which only add to another driver. $null when Windows can't read the file.
 function Read-Inf {
     param([Parameter(Mandatory)][string]$Path)
     Initialize-InfReader
     $r = [PostInstall.Inf]::Read($Path)
     if (-not $r) { return $null }
     $kind = switch -Regex ("$($r.Class) $($r.ClassGuid)") { 'SoftwareComponent|5c4c3332-344d-483c-8739-259e934c9cc8' { 'Component'; break } '^Extension|e2f84ce7-8efa-411c-aa69-97454ca4cb57' { 'Extension'; break } default { 'Driver' } }
-    return [pscustomobject]@{ Path = $Path; Kind = $kind; Provider = $r.Provider; Version = [regex]::Match($r.Version, '^[\d.]+').Value; Ids = $r.Ids }
+    $m = [regex]::Match($r.Date, '^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$')   # always month/day/year
+    $date = $null; if ($m.Success) { try { $date = New-Object datetime ([int]$m.Groups[3].Value), ([int]$m.Groups[1].Value), ([int]$m.Groups[2].Value) } catch {} }
+    return [pscustomobject]@{ Path = $Path; Kind = $kind; Provider = $r.Provider; Version = [regex]::Match($r.Version, '^[\d.]+').Value; Date = $date; Ids = $r.Ids }
 }
 
 # The same for an .inf that isn't on the disk.
@@ -268,6 +270,14 @@ function Save-HwIdCache {
     } catch { Write-Log "Couldn't save the hardware ID cache: $($_.Exception.Message)" 'Warn' }
 }
 
+# Keeps what the .inf files of an unpacked package list, for the next start: its page can say less (Select-MatchingDrivers).
+function Add-HwIdCache {
+    param([Parameter(Mandatory)][string]$Url, $Infs)
+    $cache = Read-HwIdCache
+    $cache[$Url] = [pscustomobject]@{ Infs = @($Infs | Where-Object { $_.Kind -eq 'Driver' -and $_.Ids.Count } | ForEach-Object { [pscustomobject]@{ Name = [IO.Path]::GetFileName($_.Path); Ver = $_.Version; Ids = @($_.Ids) } }); InfFiles = @($Infs).Count; Read = (Get-Date).ToString('s') }
+    Save-HwIdCache $cache
+}
+
 # Reads several packages at once (4 at a time). Returns a hashtable Url -> @{ Ok; Entry; Error }.
 function Read-PackageHardwareIdsParallel {
     param([object[]]$Items)
@@ -327,7 +337,7 @@ function Get-PackageHardwareIds {
 
 # The .inf files in some folders, as Read-Inf reads them.
 function Read-InfFolders {
-    param([Parameter(Mandatory)][string[]]$Folders)
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Folders)
     foreach ($f in $Folders) {
         foreach ($i in Get-ChildItem -LiteralPath $f -File -Filter *.inf -ErrorAction SilentlyContinue | Where-Object Extension -eq '.inf') {
             $r = Read-Inf -Path $i.FullName
@@ -336,8 +346,14 @@ function Read-InfFolders {
     }
 }
 
-# Does an .inf drive this device: does it list one of its hardware IDs? A software component's drives only that component (SWC\...),
-# an extension none.
+# Does an .inf list this device by one of its hardware IDs, whatever kind of .inf it is?
+function Test-InfLists {
+    param([Parameter(Mandatory)]$Inf, $Device)
+    foreach ($i in @($Device.Ids)) { if ($i -and $Inf.Ids.Contains((ConvertTo-MatchId $i))) { return $true } }
+    return $false
+}
+
+# Does it drive the device? A software component's .inf drives only that component (SWC\...), an extension none.
 function Test-InfDrives {
     param([Parameter(Mandatory)]$Inf, $Device)
     if ($Inf.Kind -eq 'Extension') { return $false }
@@ -356,17 +372,47 @@ function Get-UnlistedTargets {
         })
 }
 
-# The .inf files of a package that are only for devices of this PC nobody has picked it for: Windows would change those too. (Files for
-# devices this PC doesn't have do nothing. Extensions and what drives software components, such as sound effects, belong to the
-# drivers next to them and have to stay together with them.) -Devices: all that are there.
+# Would an .inf change a device it isn't installed for, without anybody having been asked (Test-UnaskedChange)? An extension adds to
+# the driver a device has, so there is no version to compare.
+function Test-InfChanges {
+    param([Parameter(Mandatory)]$Inf, [Parameter(Mandatory)]$Device, [Parameter(Mandatory)]$Item)
+    $settled = @($Item.Settled) -contains $Device.PnpId
+    if ($Inf.Kind -eq 'Extension') { return [bool]($settled -or ($Device.State -ne 'Missing' -and $Device.Category -in $script:AskFirst)) }
+    return (Test-UnaskedChange -Settled:$settled -Cand ([pscustomobject]@{ Item = $Item; Device = $Device; Ver = $Inf.Version; Exact = [bool]$Inf.Version; Date = $Inf.Date; Ids = $Inf.Ids }))
+}
+
+# The .inf files of a package that may not be installed, because Windows would change devices with them that nobody has picked it for:
+# - those that are only for such devices,
+# - those that are for a picked device too, when the other one isn't changed without asking (a storage controller that works, say).
+#   For names the devices (PnpId) that go without their driver because of that.
+# Fine is what the customer has agreed to: the item's Targets, and AlsoIds, which the question before Start has named. (Files for
+# devices this PC doesn't have do nothing. What drives software components, such as sound effects, belongs to the drivers next to it
+# and has to stay together with them.) -Devices: all that are there.
 function Get-UnaskedInfs {
-    param($Infs, $Targets, $Devices)
-    if (-not @($Targets).Count) { return }
-    $picked = @($Targets | ForEach-Object PnpId)
+    param([Parameter(Mandatory)]$Item, $Infs, $Devices)
+    $targets = @($Item.Targets)
+    if (-not $targets.Count) { return }
+    $picked = @($targets | ForEach-Object PnpId)
     $rest = @($Devices | Where-Object { $picked -notcontains $_.PnpId -and -not @($_.Ids | Where-Object { $_ -like 'SWC\*' }).Count })
-    foreach ($i in $Infs | Where-Object Kind -eq 'Driver') {
-        if (@($Targets | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count) { continue }
-        $hit = @($rest | Where-Object { Test-InfDrives -Inf $i -Device $_ })
-        if ($hit) { [pscustomobject]@{ Path = $i.Path; Devices = @($hit | ForEach-Object Name | Select-Object -Unique) } }
+    foreach ($i in $Infs | Where-Object Kind -ne 'Component') {
+        $others = @($rest | Where-Object { Test-InfLists -Inf $i -Device $_ })
+        if (-not $others) { continue }
+        $for = @($targets | Where-Object { Test-InfLists -Inf $i -Device $_ })
+        if ($for) {
+            $others = @($others | Where-Object { @($Item.AlsoIds) -notcontains $_.PnpId -and (Test-InfChanges -Inf $i -Device $_ -Item $Item) })
+            if (-not $others) { continue }
+        }
+        [pscustomobject]@{ Path = $i.Path; For = @($for | ForEach-Object PnpId); Devices = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique) }
+    }
+}
+
+# Which version does the package really have for each of the item's devices? Its page can say another one, and a board's package can
+# hold several. Wanted: what Windows should pick; Versions: all it can pick from.
+function Set-WantedVersions {
+    param([Parameter(Mandatory)]$Item, $Infs)
+    $order = @{ e = { Get-MatchRank -Device $t -DriverIds $_.Ids } }, @{ e = { if ($_.Date) { $_.Date } else { [datetime]::MinValue } }; Descending = $true }, @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }
+    foreach ($t in @($Item.Targets)) {
+        $has = @($Infs | Where-Object { $_.Version -and (Test-InfDrives -Inf $_ -Device $t) } | Sort-Object $order)
+        if ($has) { $t | Add-Member -NotePropertyMembers @{ Wanted = $has[0].Version; Versions = @($has | ForEach-Object Version | Select-Object -Unique) } -Force }
     }
 }

@@ -54,6 +54,22 @@ function Get-DeviceMatchingId {
     if ($drv) { return $drv.MatchingId } else { return '' }
 }
 
+# Would Windows itself take a driver instead of the one a device uses? How exactly it is made for the device counts first, then its
+# date, then its version. $false as well when that can't be told, because one of the dates isn't known. -Ids: those the driver lists.
+function Test-WindowsPrefers {
+    param([string]$Version, $Date, [Parameter(Mandatory)]$Device, $Ids)
+    if (-not $Version -or -not $Device.DriverVersion -or (Compare-DriverVersion $Version $Device.DriverVersion) -eq 0) { return $false }
+    $own = Get-DeviceMatchingId $Device.PnpId
+    if ($own -and $Ids) {
+        $have = [array]::IndexOf([object[]]@($Device.Ids), $own)
+        $new = Get-MatchRank -Device $Device -DriverIds $Ids
+        if ($have -ge 0 -and $new -ge 0 -and $new -ne $have) { return $new -lt $have }
+    }
+    if (-not $Date -or -not $Device.DriverDate) { return $false }
+    $days = ([datetime]$Date - [datetime]$Device.DriverDate).TotalDays   # (the catalog's list is up to a day off)
+    return ($days -ge 2 -or ($days -gt -2 -and (Compare-DriverVersion $Version $Device.DriverVersion) -gt 0))
+}
+
 # DisplayVersion of an installed program (Programs and Features), '' if not installed.
 function Get-InstalledProgramVersion {
     param([Parameter(Mandatory)][string]$NamePattern)
@@ -77,13 +93,14 @@ function Get-InstalledText {
 # Offered: device has no driver; device has Windows' generic driver (network, Wi-Fi, Bluetooth, Serial IO, HID, Intel ME,
 # monitor; sound and Intel graphics unticked); device has the vendor's driver, or one of Windows' own software components, and
 # this one is newer. A version we can't compare (installer package matched by chip maker) is never offered over a vendor driver.
-# Updates left unticked: graphics; mice, headsets... (their maker's app looks after those); sound add-ons such as Realtek's or
-# Dolby's (tuned per PC maker, they belong to the installed sound driver).
+# Updates left unticked: storage and graphics ($script:AskFirst); mice, headsets... (their maker's app looks after those); sound
+# add-ons such as Realtek's or Dolby's (tuned per PC maker, they belong to the installed sound driver).
 function Get-DriverOffer {
     param($Cand)
     $d = $Cand.Device
-    $cat = $Cand.Item.Category
-    $date = if ($Cand.Item.Source -eq 'catalog') { $Cand.Item.Date } else { $null }   # vendor sites give the date of the release, not the driver's
+    # A package is named after one of the devices it is for. Whether one of them needs to be asked about goes by the device itself.
+    $cat = if ($d.Category -in $script:AskFirst) { $d.Category } else { $Cand.Item.Category }
+    $date = Get-CandidateDate $Cand
     $newer = [bool]($Cand.Exact -and (Test-NewerDriver -Version $Cand.Ver -Date $date -Device $d))
     $stamp = { param($v, $when) if ($when -and $cat -eq 'Software') { '{0} ({1:yyyy-MM-dd})' -f $v, $when } else { $v } }   # their version numbers can go down
     $update = 'update {0} -> {1}' -f (& $stamp $d.DriverVersion $d.DriverDate), (& $stamp $Cand.Ver $date)
@@ -106,10 +123,34 @@ function Get-DriverOffer {
             if (-not $newer) { return $null }
             $gadget = $d.PnpId -match '^(USB|HID)\\' -and ($cat -eq 'Other' -or ($cat -eq 'Audio' -and $d.PnpId -notmatch $script:BoardSoundRx))
             $addOn = $cat -eq 'Software' -and $d.DriverProvider -notmatch 'Intel|Microsoft|AMD|Advanced Micro'
-            # Storage: Windows starts from it (RAID, Intel VMD, Samsung's NVMe driver), so a working driver is only replaced on request.
-            return @{ Tick = ($cat -notin 'Graphics', 'Storage' -and -not $gadget -and -not $addOn); Text = $update }
+            return @{ Tick = ($cat -notin $script:AskFirst -and -not $gadget -and -not $addOn); Text = $update }
         }
     }
+}
+
+# The date of the driver itself, $null when it isn't known: vendor sites only give the date of the release.
+function Get-CandidateDate {
+    param($Cand)
+    if ($Cand.Date) { return $Cand.Date }   # from its .inf
+    if ($Cand.Item.Source -eq 'catalog') { return $Cand.Item.Date }
+    return $null
+}
+
+# Windows gives a package to every device its .inf files list, not only to those it is offered for. Would that change this device
+# without anybody having been asked? What is offered and ticked by itself is fine, unless the decision about the device has been
+# made before (-Settled). -Cand: Item, Device, Ver, Exact and, if known, Date and Ids of the driver.
+function Test-UnaskedChange {
+    param([Parameter(Mandatory)]$Cand, [switch]$Settled)
+    $offer = Get-DriverOffer $Cand
+    if ($offer) { return [bool]($Settled -or -not $offer.Tick) }
+    # Not offered, because it isn't worth it. Windows' own driver would be replaced all the same,
+    if ($Cand.Device.State -eq 'Generic') { return [bool]($Settled -or $Cand.Device.Category -in $script:AskFirst) }
+    if ($Cand.Device.State -ne 'Vendor') { return $false }
+    # and a maker's too when Windows likes this one better (a lower version with a later date, another build for a Realtek network chip),
+    # or when nobody can say which version it is (a package with only an installer in it) and Windows may start from the device.
+    if (-not $Cand.Exact -and $Cand.Device.Category -in $script:AskFirst) { return $true }
+    $ids = if ($Cand.Ids) { $Cand.Ids } else { $Cand.Item.HardwareIds }
+    return (Test-WindowsPrefers -Version $Cand.Ver -Date (Get-CandidateDate $Cand) -Device $Cand.Device -Ids $ids)
 }
 
 # ---------------------------------------------------------------- catalog + matching
@@ -227,8 +268,8 @@ function Test-ScannablePackage {
 #   Catalog lists the driver for. Packages with only an installer inside fall back to chip maker + device type (Intel ME
 #   packages: the ME controller). Each device keeps its newest matching driver; Get-DriverOffer decides whether it is
 #   offered (see there).
-# Windows gives a package to every device its .inf files list, not only to those it is offered for. So a package that would also
-# change a working device nobody gets an update for without asking (a storage controller, say) isn't ticked, and it says so.
+# A package that would also change a working device nobody gets an update for without asking (Test-UnaskedChange) isn't ticked, and
+# it says so.
 # -Only: offer drivers for just these devices (PnpId), the ones that turned up during the run. What was decided about all others
 # stands: a package that would change one of them isn't ticked either.
 function Select-MatchingDrivers {
@@ -297,17 +338,25 @@ function Select-MatchingDrivers {
             foreach ($d in $devices | Where-Object Category -eq 'ME') { $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 1; Exact = $true; Ver = $it.Version }) }
             continue
         }
+        # Its .inf files: read from the website above, or when it was unpacked (Install-DriverItem keeps what they list if that is more
+        # than its page says).
+        $scan = if ((Test-ScannablePackage $it) -or $cache.ContainsKey($it.Url)) { Get-PackageHardwareIds -Item $it -Cache $cache } else { $null }
         if ($it.HardwareIds.Count) {
             $it.Match = 'hardware ID'
+            $by = @{}
             foreach ($id in $it.HardwareIds) {
                 $key = ConvertTo-MatchId $id
                 if ($index.ContainsKey($key)) {
-                    foreach ($d in $index[$key]) { $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version }) }
+                    foreach ($d in $index[$key]) { $by[$d.PnpId] = $true; $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version }) }
+                }
+            }
+            foreach ($inf in @(if ($scan) { $scan.Infs })) {
+                foreach ($d in $devices | Where-Object { -not $by[$_.PnpId] -and (Get-MatchRank -Device $_ -DriverIds $inf.Set) -ge 0 }) {
+                    $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = [bool]$inf.Ver; Ver = $(if ($inf.Ver) { $inf.Ver } else { $it.Version }) })
                 }
             }
             continue
         }
-        $scan = if (Test-ScannablePackage $it) { Get-PackageHardwareIds -Item $it -Cache $cache } else { $null }
         if ($scan -and $scan.Ok -and $scan.Infs.Count) {
             $it.Match = 'hardware ID'
             foreach ($inf in $scan.Infs) {
@@ -330,15 +379,12 @@ function Select-MatchingDrivers {
         }
     }
 
-    # The devices a package would change without being asked: see above. (Storage on Windows' own driver isn't offered anything at
-    # all, but Windows would still give it the package's.)
+    # The devices a package would change without being asked: see above.
     $chosen = { param($Device) -not $Only -or $Only -contains $Device.PnpId }
+    $settled = @($devices | Where-Object { -not (& $chosen $_) } | ForEach-Object PnpId)
     $side = @{}
     foreach ($c in $cands) {
-        $offer = Get-DriverOffer $c
-        $asked = & $chosen $c.Device
-        $changes = if ($offer) { -not $offer.Tick -or -not $asked } else { $c.Device.State -eq 'Generic' -and ($c.Device.Category -eq 'Storage' -or -not $asked) }
-        if (-not $changes) { continue }
+        if (-not (Test-UnaskedChange -Cand $c -Settled:($settled -contains $c.Device.PnpId))) { continue }
         if (-not $side.ContainsKey($c.Item.Id)) { $side[$c.Item.Id] = [ordered]@{} }
         $side[$c.Item.Id][$c.Device.PnpId] = $c.Device
     }
@@ -375,7 +421,9 @@ function Select-MatchingDrivers {
             @{ e = { if ($_.Hit.Device.PnpId -match '^(PCI|USB|HDAUDIO|ACPI)\\') { 0 } else { 1 } } })
         $main = $offers[0]
         $it.Devices = @($offers | ForEach-Object { "$($_.Hit.Device.Name) - $(@(@(Get-DeviceSearchIds $_.Hit.Device) + @($_.Hit.Device.Ids))[0])" } | Select-Object -Unique)
-        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Ids = @($_.Hit.Device.Ids); Wanted = $(if ($_.Hit.Exact) { $_.Hit.Ver } else { '' }) } })
+        # (Rank 1: matched by the kind of device only, so the version is the package's and not surely the driver's.)
+        $it.Targets = @($offers | ForEach-Object { [pscustomobject]@{ PnpId = $_.Hit.Device.PnpId; Name = $_.Hit.Device.Name; Category = $_.Hit.Device.Category; Version = $_.Hit.Device.DriverVersion; State = $_.Hit.Device.State; Ids = @($_.Hit.Device.Ids); Wanted = $(if ($_.Hit.Exact -and $_.Hit.Rank -ge 2) { $_.Hit.Ver } else { '' }) } })
+        $it.Settled = $settled
         $more = if ($offers.Count -gt 1) { " (+$($offers.Count - 1) more)" } else { '' }
         $it.Reason = "$($main.Hit.Device.Name)$more - $($main.Text)"
         $it.Installed = Get-InstalledText $main.Hit.Device
@@ -388,6 +436,7 @@ function Select-MatchingDrivers {
         $others = @(if ($side.ContainsKey($it.Id)) { $side[$it.Id].Values | Where-Object { $meant -notcontains $_.PnpId } })
         if ($others) {
             $it.Recommended = $false
+            $it.AlsoIds = @($others | ForEach-Object PnpId)
             $it.AlsoChanges = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique)
             $it.Reason = "Also changes $($it.AlsoChanges -join ', ')! $($it.Reason)"
         }

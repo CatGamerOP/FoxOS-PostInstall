@@ -18,6 +18,27 @@ Ok 'two network cards: both are updated without asking anyway' ((Match (Package 
 $s1 = Device '0011' 'Sound A' 'Generic' '10.0' 'Audio'; $s2 = Device '0012' 'Sound B' 'Generic' '10.0' 'Audio'; $r = Match (Package 'Sound' '0011', '0012' '2.0' 'Audio') @($s1, $s2)
 Ok 'two sound devices the same driver is offered for: neither is "also changed"' ($r -like '`[ `] Sound: Sound * (+1 more) - *' -and $r -notlike '*Also changes*')
 Is '... next to a missing one it is' (Match (Package 'Sound' '0011', '0013' '2.0' 'Audio') @($s1, (Device '0013' 'New sound' 'Missing' '' 'Audio'))) "[ ] Sound: Also changes Sound A (now 10.0)! New sound (+1 more) - no driver"
+# The package is named after one of its devices; what counts is what each device is.
+$new = Device '0006' 'New controller' 'Missing' '' 'Chipset'; $card = Device '0007' 'Graphics card' 'Vendor' '1.0' 'Graphics'
+foreach ($label in 'Storage', 'Chipset', 'ME', 'SerialIO', 'LAN', 'USB', 'Audio', 'Software', 'Other') {
+    Is "a package called $label with a working storage controller" (Match (Package 'Mixed' '0001', '0006' '2.0' $label) @($nvme, $new)) '[ ] Mixed: Also changes Working NVMe (now 1.0)! New controller (+1 more) - no driver'
+    Is "... that Windows runs with its own driver" (Match (Package 'Mixed' '0004', '0006' '2.0' $label) @($plain, $new)) '[ ] Mixed: Also changes Disk controller (now 10.0)! New controller - no driver'
+}
+Is 'a working graphics card' (Match (Package 'Mixed' '0007', '0006' '2.0' 'Chipset') @($card, $new)) '[ ] Mixed: Also changes Graphics card (now 1.0)! New controller (+1 more) - no driver'
+Is 'a storage package for a part that is none' (Match (Package 'RAID' '0008' '2.0' 'Storage') (Device '0008' 'Bridge' 'Vendor' '1.0' 'Chipset')) '[ ] RAID: Bridge - update 1.0 -> 2.0'
+# Only an installer in it, so nobody can say what it does to the controller that works.
+$rst = New-DriverItem -Title 'Intel RST' -Version '20.2' -Url 'https://x/rst.exe' -Source 'asus.com' -Category 'Storage'
+Is 'an installer for storage' (Match $rst $raid) '[x] Intel RST: New RAID - no driver'
+Is '... next to a controller that works' (Match $rst @($raid, $nvme)) '[ ] Intel RST: Also changes Working NVMe (now 1.0)! New RAID - no driver'
+# Not offered, because it isn't newer to the app - but Windows goes by the date first and would take it.
+function Dated { param($Dev, $Date) $Dev.DriverDate = [datetime]$Date; return $Dev }
+function DatedPackage { param($Devs, $Version, $Date, $Category = 'LAN') $i = Package 'LAN' $Devs $Version $Category; $i.Date = [datetime]$Date; return $i }
+$other = Device '0005' 'New card' 'Missing' '' 'LAN'
+Is 'a lower version with a later date' (Match (DatedPackage @('0003', '0005') '0.9' '2026-06-01') @((Dated (Device '0003' 'Network card' 'Vendor' '1.0' 'LAN') '2026-01-01'), $other)) '[ ] LAN: Also changes Network card (now 1.0)! New card - no driver'
+Is '... with an earlier one' (Match (DatedPackage @('0003', '0005') '0.9' '2025-06-01') @((Dated (Device '0003' 'Network card' 'Vendor' '1.0' 'LAN') '2026-01-01'), $other)) '[x] LAN: New card - no driver'
+$rtl = Dated (Device '0003' 'Realtek 2.5GbE' 'Vendor' '1125.31.20.603' 'LAN') '2026-06-03'; $rtl.PnpId = 'PCI\VEN_10EC&DEV_8125\1'
+Is 'Realtek''s build without power saving stays' (Match (DatedPackage @('0003', '0005') '1125.33.50.909' '2026-09-09') @($rtl, $other)) '[ ] LAN: Also changes Realtek 2.5GbE (now 1125.31.20.603)! New card - no driver'
+
 [void](Match (Package 'LAN' '0003' '1.0' 'LAN') $lan); Is 'a package this PC does not need any more is remembered' $script:St.NotNeeded['https://x/LAN.cab'] 'Network card already has version 1.0'
 
 # ---------------- devices that turn up during the run: compared with all the others
@@ -49,6 +70,13 @@ Is 'Setup.exe before what it uses' (Plan 'Setup.exe', 'driver.msi') 'Interactive
 Is 'two that could be meant: the customer chooses' (Plan 'SetupWin10.exe', 'SetupWin11.exe') 'Choose  [SetupWin10.exe, SetupWin11.exe]'
 Is 'one that is known: silently, and its maker is named' "$(Plan 'a\SetupChipset.exe', 'Setup.exe' 'Chipset') $((Get-DriverInstallPlan -File 'C:\x\package.zip' -Category 'Chipset' -Silent).Signer)" 'Exe a\SetupChipset.exe [-s -norestart] ^Intel'
 foreach ($k in $script:KnownInstallers) { Ok "$($k.Pattern) names its maker" ([string]$k.Signer -match '^\^\w') }
+
+# ---------------- another package can have done it already
+$script:Now = @{}; $script:Trouble = @{}; function Get-DeviceDriverVersion { param($PnpId) return [string]$script:Now[$PnpId] }; function Get-DeviceProblem { param($PnpId) return $script:Trouble[$PnpId] }
+function Needed { param($Now, $Trouble = 0) $script:Now = @{ A = $Now }; $script:Trouble = @{ A = $Trouble }; return (Test-DriverStillNeeded -Item ([pscustomobject]@{ Version = '3.0'; Category = 'Other'; Targets = @([pscustomobject]@{ PnpId = 'A'; Version = '1.0'; Wanted = '2.0' }) })) }
+Is 'still the old one, none at all, one in between' "$(Needed '1.0') $(Needed '') $(Needed '1.5')" 'True True True'
+Is 'the version this package has for it, a newer one' "$(Needed '2.0') $(Needed '2.5')" 'False False'
+Is '... but the device reports an error, or only needs a restart' "$(Needed '2.0' 43) $(Needed '2.0' 14)" 'True False'
 
 # ---------------- before it is started, its signature is looked at; a dry run doesn't even unpack
 $script:Run = @()
@@ -84,30 +112,88 @@ function Get-DeviceProblem { param($PnpId) return $script:Trouble[$PnpId] }; $sc
 function Start-Sleep { }
 $r = Install $item
 Ok 'the one that is only for the working controller is left out' ($r -notlike '*nvme.inf*' -and $r -like '*raid.inf*')
-Ok '... extensions, components and files for devices that are not there stay in' ($r -like '*ext.inf*' -and $r -like '*part.inf*' -and $r -like '*other.inf*')
+Ok '... and so is what adds to the driver of that one' ($r -notlike '*ext.inf*')
+Ok '... components and files for devices that are not there stay in' ($r -like '*part.inf*' -and $r -like '*other.inf*')
 Ok '... and the sound effects that belong to a sound driver, whatever offers a newer version of them' ($r -like '*sound.inf*')
 Ok '... and the result is about the device' ($r -like '*| OK Driver: RAID 2.0: New RAID: no driver -> 2.0 `[`]')
 $script:All = @($raid); Is 'nothing to leave out: the folder in one go' (Install $item) "download, START pnputil.exe /add-driver ""$script:Folder\*.inf"" /install | OK Driver: RAID 2.0: New RAID: no driver -> 2.0 []"
 $item.Targets[0].Ids = @('PCI\VEN_8086&DEV_1234'); Is 'the package is not for the device after all' (Install $item) "download | Failed Driver: RAID 2.0: the package's .inf files don't list New RAID (PCI\VEN_8086&DEV_1234) - not installed []"
+
+# ---------------- one file for the picked device and for another one: Windows would change both
+function One { param([hashtable]$Files, $Targets, $Devices, [string[]]$Also = @(), [string[]]$Settled = @(), [string]$Name = 'Mixed')
+    $script:Folder = New-Folder 'readme.txt'; foreach ($f in $Files.Keys) { Write-Inf $f 'System' $Files[$f] }
+    $i = Package $Name '0002' '2.0' 'Chipset'; $i.AlsoIds = $Also; $i.Settled = $Settled
+    $i.Targets = @($Targets | ForEach-Object { [pscustomobject]@{ PnpId = $_.PnpId; Name = $_.Name; Category = $_.Category; Ids = $_.Ids; Version = $_.DriverVersion; State = $_.State; Wanted = '2.0' } })
+    $script:All = $Devices; $script:Now = @{}; foreach ($t in $Targets) { $script:Now[$t.PnpId] = '2.0' }
+    return (Install $i) -replace [regex]::Escape($script:Folder), 'DIR'
+}
+$ids = { param([string[]]$Devs) @($Devs | ForEach-Object { "PCI\VEN_8086&DEV_$_" }) }
+$both = @{ 'one.inf' = (& $ids '0001', '0002') }
+Is 'a working storage controller its page did not name: nothing is installed' (One $both $raid @($raid, $nvme)) 'download | Manual Driver: Mixed 2.0: not installed, because it would also change Working NVMe (now 1.0) [Install Mixed only for New RAID]'
+Ok '... with the way to install it for the one device' ($script:Manual[0].Details -like "*double-click New RAID*Browse my computer for drivers*$($script:Folder)*" -and $script:Manual[0].Url -eq 'devmgmt.msc')
+Is '... and the device without a driver says why' $script:DeviceNotes[$raid.PnpId] 'a driver was found, but it would also change Working NVMe (now 1.0)'
+Ok '... it does not count as installed' ((Get-InstalledPackages) -notcontains 'https://x/Mixed.cab')
+Is 'the next start knows it, names the controller and leaves it to the customer' (Match (Package 'Mixed' '0002' '2.0' 'Chipset') @($raid, $nvme)) '[ ] Mixed: Also changes Working NVMe (now 1.0)! New RAID (+1 more) - no driver'
+$again = @(Select-MatchingDrivers -Items @(Package 'Mixed' '0002' '2.0' 'Chipset') -Hw ([pscustomobject]@{ CpuVendor = 'Other'; Devices = @($raid, $nvme) }) 6>$null)[0]
+Is '... by its ID as well' ($again.AlsoIds -join ', ') $nvme.PnpId
+Is 'after that question: installed' (One $both $raid @($raid, $nvme) $again.AlsoIds) 'download, START pnputil.exe /add-driver "DIR\*.inf" /install | OK Driver: Mixed 2.0: New RAID: no driver -> 2.0 []'
+Is 'the other one has this version already' (One $both $raid @($raid, (Device '0001' 'Working NVMe' 'Vendor' '2.0'))) 'download, START pnputil.exe /add-driver "DIR\*.inf" /install | OK Driver: Mixed 2.0: New RAID: no driver -> 2.0 []'
+Is 'the other one is updated without asking anyway' (One $both $raid @($raid, (Device '0001' 'Bridge' 'Vendor' '1.0' 'Chipset'))) 'download, START pnputil.exe /add-driver "DIR\*.inf" /install | OK Driver: Mixed 2.0: New RAID: no driver -> 2.0 []'
+Is '... unless its driver was unticked' (One $both $raid @($raid, (Device '0001' 'Bridge' 'Vendor' '1.0' 'Chipset')) -Settled 'PCI\VEN_8086&DEV_0001\1') 'download | Manual Driver: Mixed 2.0: not installed, because it would also change Bridge (now 1.0) [Install Mixed only for New RAID]'
+Is 'a disk controller on Windows'' own driver' (One $both $raid @($raid, (Device '0001' 'AHCI' 'Generic' '10.0'))) 'download | Manual Driver: Mixed 2.0: not installed, because it would also change AHCI (now 10.0) [Install Mixed only for New RAID]'
+$r = One @{ 'one.inf' = (& $ids '0001', '0002'); 'lan.inf' = (& $ids '0003') } @($raid, $lan) @($raid, $lan, $nvme)
+Ok 'two picked devices, and only one of them shares its file: the other one gets its driver' ($r -like 'download, START pnputil.exe /add-driver "DIR\lan.inf" /install | Manual Driver: Mixed 2.0: only 1 of 2 devices have it: Network card: 1.0 -> 2.0; New RAID was left out `[Install Mixed only for New RAID`]')
+Ok '... and the step says why' ($script:Manual[0].Details -like 'New RAID was left out: its file would also change Working NVMe (now 1.0).*')
+$script:Folder = New-Folder 'x.txt'; Write-Inf 'raid.inf' 'SCSIAdapter' 'PCI\VEN_8086&DEV_0002'; Write-Inf 'both-ext.inf' 'Extension' (& $ids '0001', '0002'); $item.Targets[0].Ids = $raid.Ids; $item.Targets[0].Wanted = '2.0'; $script:All = @($raid, $nvme); $script:Now = @{ $raid.PnpId = '2.0' }
+$r = Install $item; Ok 'an extension for both is left out, the driver is not' ($r -like '*raid.inf*' -and $r -notlike '*both-ext.inf*' -and $r -like '*| OK Driver: RAID 2.0: New RAID: no driver -> 2.0 `[`]')
+
+# ---------------- which version is the right one says the package itself
+$part = Device '0006' 'Part' 'Vendor' '1.0' 'ME'
+function Versions { param([hashtable]$Infs, $Now, $Wanted = '3.0', $File = 'https://x/V.cab', $Name = 'V')
+    $script:Folder = New-Folder 'readme.txt'; foreach ($f in $Infs.Keys) { Write-Inf $f 'System' 'PCI\VEN_8086&DEV_0006'; $p = "$script:Folder\$f"; [IO.File]::WriteAllText($p, ([IO.File]::ReadAllText($p) -replace '01/01/2026,2\.0', $Infs[$f])) }
+    if ($File -like '*.zip') { Set-Content -LiteralPath "$script:Folder\SetupME.exe" -Value 'x' }
+    $i = Package $Name '0006' '3.0' 'ME'; $i.Url = $File; $i.Targets = @([pscustomobject]@{ PnpId = $part.PnpId; Name = 'Part'; Category = 'ME'; Ids = $part.Ids; Version = '1.0'; State = 'Vendor'; Wanted = $Wanted })
+    $script:All = @($part); $script:Now = @{ $part.PnpId = $Now }; $r = Install $i; return ($r -split ' \| ', 2)[1]
+}
+Is 'its page says 3.0, its file 2.5' (Versions @{ 'a.inf' = '01/01/2026,2.5' } '2.5') 'OK Driver: V 3.0: Part: 1.0 -> 2.5 []'
+Is 'two files for the device: either of them' (Versions @{ 'a.inf' = '01/01/2026,3.0'; 'b.inf' = '01/01/2025,2.8' } '2.8') 'OK Driver: V 3.0: Part: 1.0 -> 2.8 []'
+Ok '... but nothing else' ((Versions @{ 'a.inf' = '01/01/2026,3.0'; 'b.inf' = '01/01/2025,2.8' } '2.6') -like 'Manual Driver: V 3.0: the installer finished, but Part has 2.6 now, not the 3.0 of the package - *')
+Is 'an installer with the files next to it: the same' (Versions @{ 'a.inf' = '01/01/2026,2.5' } '2.5' '' 'https://x/ME.zip' 'ME') 'OK Driver: ME 3.0: Part: 1.0 -> 2.5 []'
+Ok '... with another version than any of them' ((Versions @{ 'a.inf' = '01/01/2026,2.5' } '2.2' '' 'https://x/ME.zip' 'ME') -like 'Manual Driver: ME 3.0: *Part has 2.2 now, not the 2.5 of the package*')
+Is 'no file says it: the number of a package proves nothing' (Versions @{ } '2.2' '' 'https://x/ME.zip' 'ME') 'OK Driver: ME 3.0: Part: 1.0 -> 2.2 []'
 
 # ---------------- the result: every device counts
 $script:DriverSupportUrl = 'https://board.example/support'
 function T { param($Name, $Version, $State = 'Vendor', $Wanted = '3.0') return [pscustomobject]@{ Name = $Name; PnpId = $Name; Ids = @(); Version = $Version; State = $State; Wanted = $Wanted } }
 function Check { param($Targets, [hashtable]$Now, [hashtable]$Trouble = @{}, [switch]$Reboot) $script:Now = $Now; $script:Trouble = $Trouble; $script:C = Get-DriverInstallCheck -Item ([pscustomobject]@{ Version = '3.0'; Targets = @($Targets) }) -RebootPending:$Reboot; return "$($script:C.Status): $($script:C.Detail)" }
 Is 'all of them' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '3.0'; B = '3.0' }) 'OK: A: 2.0 -> 3.0 (+1 more)'
-Is 'one goes back, one still has none' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '1.0' }) "Failed: the installer finished, but A went back from 2.0 to 1.0 (+1 more) - that isn't the 3.0 of the package"
+Is 'one goes back, one still has none: both are named' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '1.0' }) "Failed: the installer finished, but A went back from 2.0 to 1.0 (that isn't the 3.0 of the package), B still has no driver (Windows didn't install it)"
 Ok '... with both in the steps' ($script:C.Manual -like '*A went back from 2.0 to 1.0*B still has no driver*')
 Is 'only one of two' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '3.0' }) 'Manual: only 1 of 2 devices have it: A: 2.0 -> 3.0; B still has no driver'
 Is '... the other one is noted for the checklist' (@($script:C.Left | ForEach-Object Name) -join ', ') 'B'
-Is 'the other one after a restart' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '3.0' } -Reboot) 'OK: reboot required - until then B still has no driver; already done: A'
-$script:RebootNeeded = $false; Is 'Windows says itself that it needs a restart' (Check @(T 'B' '' 'Missing') @{ } @{ B = 14 }) 'OK: reboot required - until then B still has no driver'
+Is 'the installer asks for a restart: the other one is not settled by that' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '3.0' } -Reboot) 'Manual: restart the PC first - so far B still has no driver; already done: A'
+Is '... it stays on the list' (@($script:C.Left | ForEach-Object Name) -join ', ') 'B'
+Ok '... and the step begins with the restart' ($script:C.Title -eq 'Restart the PC, then check B' -and $script:C.Manual -like '*Restart the PC first*start FoxOS Post-Install again*')
+Is 'one device needs a restart, the other one has none' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '3.0' } @{ A = 14; B = 28 }) 'Manual: restart the PC first - so far B still has no driver; already done: A'
+$script:RebootNeeded = $false; Is 'Windows says itself that it needs a restart' (Check @(T 'B' '' 'Missing') @{ } @{ B = 14 }) 'Manual: restart the PC first - so far B still has no driver'
 Ok '... and the end of the run says so too' $script:RebootNeeded
+Is 'every device has it, one works after a restart' (Check @((T 'A' '2.0'), (T 'B' '' 'Missing')) @{ A = '3.0'; B = '3.0' } @{ B = 14 }) 'OK: A: 2.0 -> 3.0 (+1 more); restart the PC to finish'
+foreach ($nr in 43, 12, 31, 38, 52) { Is "one of two reports error $nr" (Check @((T 'A' '2.0'), (T 'B' '2.0')) @{ A = '3.0'; B = '3.0' } @{ B = $nr }) "Manual: only 1 of 2 devices have it: A: 2.0 -> 3.0; B has 3.0 now but doesn't work (code $nr)" }
+Ok '... with the way back' ($script:C.Title -eq "Look after B: not working with the new driver" -and $script:C.Manual -like '*Roll Back Driver*')
+Is 'one of two gets another version' (Check @((T 'A' '2.0'), (T 'B' '2.0')) @{ A = '3.0'; B = '2.5' }) 'Manual: only 1 of 2 devices have it: A: 2.0 -> 3.0; B has 2.5 now, not the 3.0 of the package'
+Is '... and it is that one that is left' (@($script:C.Left | ForEach-Object Name) -join ', ') 'B'
 Is 'installed, but the device does not start' (Check @(T 'A' '2.0') @{ A = '3.0' } @{ A = 10 }) "Failed: the installer finished, but A has 3.0 now but doesn't work (code 10) - the driver may be the wrong one for it"
 Is 'nothing newer in it' (Check @(T 'A' '3.0') @{ A = '3.0' }) 'Skipped: nothing newer in the package - A keeps 3.0'
 Is 'nothing newer for one of two' (Check @((T 'A' '3.0'), (T 'B' '1.0')) @{ A = '3.0'; B = '3.0' }) 'OK: B: 1.0 -> 3.0; unchanged: A'
 Is 'Windows keeps the old one' (Check @(T 'A' '2.0') @{ A = '2.0' }) 'Failed: the installer finished, but A still has 2.0 - Windows prefers the installed one'
 Is 'Windows keeps its own' (Check @(T 'A' '10.0' 'Generic') @{ A = '10.0' }) 'Failed: the installer finished, but A still has 10.0 - Windows kept its driver'
-Is 'another version than the package has: said' (Check @(T 'A' '2.0') @{ A = '2.5' }) 'OK: A: 2.0 -> 2.5 (not the 3.0 of the package)'
+Is 'another version than the package has' (Check @(T 'A' '2.0') @{ A = '2.5' }) 'Manual: the installer finished, but A has 2.5 now, not the 3.0 of the package - Windows took another driver for it'
+Is 'only the version of the package is known, not the one it has for the device' (Check @(T 'A' '2.0' 'Vendor' '') @{ A = '2.5' }) 'OK: A: 2.0 -> 2.5'
+Is 'Windows had a newer one than the package' (Check @(T 'A' '2.0') @{ A = '3.1' }) 'OK: A: 2.0 -> 3.1 (newer than the 3.0 of the package)'
+$rt = T 'A' '1125.21.903.2024' 'Vendor' '1125.31.20.603'; $rt.PnpId = 'PCI\VEN_10EC&DEV_8125\1'; $rt | Add-Member Category 'LAN'
+Is 'Realtek''s build with power saving is no newer one' (Check @($rt) @{ 'PCI\VEN_10EC&DEV_8125\1' = '1125.31.50.603' }) 'Manual: the installer finished, but A has 1125.31.50.603 now, not the 1125.31.20.603 of the package - Windows took another driver for it'
+$real = ${function:Get-DeviceProblem}; $script:Asks = 0; function Get-DeviceProblem { param($PnpId) $script:Asks++; if ($script:Asks -le 2) { return 10 }; return 0 }
+Is 'a device that takes a moment to start' (Check @(T 'A' '2.0') @{ A = '3.0' }) 'OK: A: 2.0 -> 3.0'; Set-Item function:Get-DeviceProblem $real
 Is 'Windows writes versions without leading zeros' (Check @(T 'A' '1125.21.903.2024' 'Vendor' '1126.031.20.0603') @{ A = '1126.31.20.603' }) 'OK: A: 1125.21.903.2024 -> 1126.31.20.603'
 Is 'a device can get another version of the same package' (Check @(T 'A' '1.0' 'Vendor' '2.5') @{ A = '2.5' }) 'OK: A: 1.0 -> 2.5'
 Is 'the other line of Realtek is not a step back' (Check @(T 'A' '1125.21' 'Vendor' '10.80') @{ A = '10.80' }) 'OK: A: 1125.21 -> 10.80'

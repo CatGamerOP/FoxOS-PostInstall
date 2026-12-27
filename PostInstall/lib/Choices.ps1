@@ -5,7 +5,7 @@
 
 # Every choice and the kind of value it has. What a file doesn't name is off: such a run does only what the file asks for.
 $script:ChoiceKinds = [ordered]@{
-    Drivers = 'list'; DriversSilent = 'switch'; RescanDevices = 'switch'; OpenSupportPage = 'switch'
+    Drivers = 'list'; DriversAlsoChange = 'list'; DriversSilent = 'switch'; RescanDevices = 'switch'; OpenSupportPage = 'switch'
     Browsers = 'list'; BrowserTweaks = 'switch'
     Nvidia = [ordered]@{
         DriverMethod = 'text'; DriveFileId = 'text'; DriveFileName = 'text'; OfficialVersion = 'text'; OfficialUrl = 'text'
@@ -53,16 +53,30 @@ function Read-SavedChoices {
     return $c
 }
 
+# Which working devices would a chosen driver package change besides those it is for, without the choices agreeing to that? The window
+# asks about them before it starts and saves the answer (DriversAlsoChange: device paths); a run with saved choices has nobody to ask.
+function Get-UnapprovedChanges {
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Choices)
+    $fine = @($Choices.DriversAlsoChange)
+    if (@($Item.AlsoIds | Where-Object { $_ -and $fine -notcontains $_ }).Count) { return ($Item.AlsoChanges -join ', ') }
+    return ''
+}
+
 # What the file asks for and this PC or this version of the app doesn't have, as results (Task, Status, Detail). A driver that isn't
-# needed any more is only skipped (-Installed: the packages earlier runs have installed); everything else counts as failed, so that
-# nobody takes the run for complete.
+# needed any more is only skipped (-Installed: the packages earlier runs have installed), one that would change more than the file
+# agrees to is left to the customer; everything else counts as failed, so that nobody takes the run for complete.
 function Get-UnmatchedChoices {
     param([Parameter(Mandatory)]$Choices, [Parameter(Mandatory)]$Apps, [Parameter(Mandatory)]$Browsers, [Parameter(Mandatory)]$Catalog, [Parameter(Mandatory)]$Hw, [bool]$Online = $true, [string[]]$Installed = @())
     $row = { param($Task, $Status, $Detail) [pscustomobject]@{ Task = $Task; Status = $Status; Detail = $Detail } }
     foreach ($n in $Choices.Apps) { if (@($Apps | ForEach-Object Name) -notcontains $n) { & $row $n 'Failed' "the saved choices name it, but this version's app list doesn't have it" } }
     foreach ($n in $Choices.Browsers) { if (@($Browsers | ForEach-Object Key) -notcontains $n) { & $row "Browser $n" 'Failed' "the saved choices name it, but this version doesn't have it" } }
     foreach ($u in $Choices.Drivers) {
-        if (@($Catalog.Items | ForEach-Object Url) -contains $u) { continue }
+        $item = @($Catalog.Items | Where-Object Url -eq $u)[0]
+        if ($item) {
+            $also = Get-UnapprovedChanges -Item $item -Choices $Choices
+            if ($also) { & $row "Driver: $($item.Title) $($item.Version)" 'Manual' "not installed: it would also change $also, and the saved choices don't agree to that. Open FoxOS Post-Install and tick it on the Drivers tab: it asks about it" }
+            continue
+        }
         $name = "Driver: $(try { [IO.Path]::GetFileName(([uri]$u).AbsolutePath) } catch { $u })"
         $why = if ($Catalog.Status.NotNeeded -and $Catalog.Status.NotNeeded[$u]) { $Catalog.Status.NotNeeded[$u] } elseif ($Installed -contains $u) { 'installed by an earlier run' }
         if ($why) { & $row $name 'Skipped' $why }

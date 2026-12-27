@@ -260,8 +260,8 @@ function Get-CatalogSteps {
 # Place of the first of the device's IDs that a driver lists: 0 is its most exact ID, -1 = the driver isn't for this device.
 function Get-MatchRank {
     param([Parameter(Mandatory)]$Device, $DriverIds)
-    $listed = New-Object 'System.Collections.Generic.HashSet[string]'
-    foreach ($i in @($DriverIds)) { if ($i) { [void]$listed.Add($i) } }
+    if ($DriverIds -is [Collections.Generic.HashSet[string]]) { $listed = $DriverIds }
+    else { $listed = New-Object 'System.Collections.Generic.HashSet[string]'; foreach ($i in @($DriverIds)) { if ($i) { [void]$listed.Add($i) } } }
     $n = 0
     foreach ($i in @($Device.Ids)) { if ($listed.Contains($i)) { return $n }; $n++ }
     return -1

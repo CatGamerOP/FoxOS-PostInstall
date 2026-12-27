@@ -27,7 +27,8 @@ Is 'another maker''s card' (Get-NvidiaCardDriver -PnpId 'PCI\VEN_1002&DEV_744C&S
 $script:Now = ''; $realVersion = ${function:Get-NvidiaDriverVersion}
 function Get-NvidiaDriverVersion { return $script:Now }
 function Test-NvidiaDriver { return [bool]$script:Now }   # not whether this PC has one
-function Closed { param($Before, $After, $Wanted, [switch]$StillOpen) Clear-Results; $script:Now = $After; Add-NvidiaDriverResult -Task 'NVIDIA driver' -Before $Before -Wanted $Wanted -Url 'https://x' -Closed:(-not $StillOpen) 6>$null; return "$(Get-ResultText) [$($script:Manual.Count) step]" }
+$realProblem = ${function:Get-DeviceProblem}; $script:Code = 0; function Get-DeviceProblem { param($PnpId) return $script:Code }; function Start-Sleep { }
+function Closed { param($Before, $After, $Wanted, [switch]$StillOpen, $Code = 0) Clear-Results; $script:Now = $After; $script:Code = $Code; Add-NvidiaDriverResult -Task 'NVIDIA driver' -Before $Before -Wanted $Wanted -Url 'https://x' -PnpId (& $card '2786') -Closed:(-not $StillOpen) 6>$null; return "$(Get-ResultText) [$($script:Manual.Count) step]" }
 Is 'installed on a new PC' (Closed '' '621.35' '621.35') 'OK NVIDIA driver: driver 621.35 is installed [0 step]'
 Is 'cancelled on a new PC' (Closed '' '' '621.35') 'Failed NVIDIA driver: no NVIDIA driver is installed: the installer was closed too early, or it needs a restart [1 step]'
 Is 'cancelled, older driver there' (Closed '596.36' '596.36' '621.35') 'Manual NVIDIA driver: the card still uses 596.36 - 621.35 was not installed [1 step]'
@@ -37,6 +38,12 @@ Is 'NVCleanstall installed a newer one' (Closed '596.36' '621.47' '') 'OK NVIDIA
 Is 'NVCleanstall installed an older one' (Closed '596.36' '582.66' '') 'OK NVIDIA driver: driver 582.66 is installed, older than 596.36 before [0 step]'
 Is 'another version than the one that was picked, older than before' (Closed '580.00' '570.00' '591.00') 'Manual NVIDIA driver: the card uses 570.00 now, not the 591.00 that was picked (before: 580.00) [1 step]'
 Is 'another version on a card that had none' (Closed '' '582.66' '621.35') 'Manual NVIDIA driver: the card uses 582.66 now, not the 621.35 that was picked [1 step]'
+Is 'installed, but the card reports an error' (Closed '596.36' '621.35' '621.35' -Code 43) "Failed NVIDIA driver: driver 621.35 is installed, but the card doesn't work with it (code 43) [1 step]"
+Is 'NVCleanstall, and the card reports an error' (Closed '' '621.47' '' -Code 43) "Failed NVIDIA driver: driver 621.47 is installed, but the card doesn't work with it (code 43) [1 step]"
+Is 'another version, and an error on top' (Closed '580.00' '570.00' '591.00' -Code 43) "Manual NVIDIA driver: the card uses 570.00 now, not the 591.00 that was picked (before: 580.00); the card doesn't work with it (code 43) [1 step]"
+$script:RebootNeeded = $false; Is 'it needs a restart' (Closed '596.36' '621.35' '621.35' -Code 14) 'OK NVIDIA driver: driver 621.35 is installed; restart the PC to finish [0 step]'; Ok '... and the end of the run says so' $script:RebootNeeded
+$script:Asks = 0; function Get-DeviceProblem { param($PnpId) $script:Asks++; if ($script:Asks -le 2) { return 31 }; return 0 }
+Is 'a card that takes a moment to start' (Closed '' '621.35' '621.35') 'OK NVIDIA driver: driver 621.35 is installed [0 step]'; Set-Item function:Get-DeviceProblem $realProblem; Remove-Item function:Start-Sleep
 Is 'installer still open' (Closed '' '' '621.35' -StillOpen) 'Manual NVIDIA driver: its installer is still open - finish it [0 step]'
 
 # ---------------- what the GPU tab offers and preselects
@@ -141,6 +148,10 @@ Is 'later' (Refused '' '' $false) "Manual NVIDIA driver (Google Drive): left for
 Is 'later, older driver there' (Refused '610.10' '610.10' $false) "Manual NVIDIA driver (Google Drive): left for later: Google Drive didn't hand it out automatically [Install the NVIDIA driver from the FoxOS Google Drive folder]"
 Is 'installed by hand' (Refused '' '621.35' $true) 'OK NVIDIA driver (Google Drive): driver 621.35 is installed []'
 Is 'installed by hand, but "Later" clicked' (Refused '' '621.35' $false) 'OK NVIDIA driver (Google Drive): driver 621.35 is installed []'
+Is 'installed by hand: another one than was picked' (Refused '580.00' '570.00' $true) 'Manual NVIDIA driver (Google Drive): the card uses 570.00 now, not the 621.35 that was picked (before: 580.00) [Install the NVIDIA driver 621.35]'
+Is '... also when it is newer than before' (Refused '580.00' '617.42' $true) 'Manual NVIDIA driver (Google Drive): the card uses 617.42 now, not the 621.35 that was picked (before: 580.00) [Install the NVIDIA driver 621.35]'
+Is '"It is installed" clicked, but nothing has changed' (Refused '580.00' '580.00' $true) 'Manual NVIDIA driver (Google Drive): the card still uses 580.00 - 621.35 was not installed [Install the NVIDIA driver 621.35]'
+Is 'the picked one was there already' (Refused '621.35' '621.35' $true) 'OK NVIDIA driver (Google Drive): driver 621.35 is installed []'
 Ok 'the folder was opened' ($script:Opened -eq 'https://drive.google.com/drive/folders/abc')
 Ok 'the window names the file that was picked for this card' ($script:Asked[0] -like '*1. Download "621.35 Game Ready.exe" there*')
 $opt.ControlPanel = $true; $opt.Profile = $true

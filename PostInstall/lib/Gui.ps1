@@ -855,6 +855,7 @@ function Show-PostInstallGui {
         $driveFile = if ($useDrive -and $nvList.Count) { $nvList[$nv.DriveList.SelectedIndex] } else { $null }
         $state.Result = [pscustomobject]@{
             Drivers         = @($lv.Items | Where-Object Checked | ForEach-Object { $_.Tag.Url })
+            DriversAlsoChange = @($lv.Items | Where-Object Checked | ForEach-Object { $_.Tag.AlsoIds } | Where-Object { $_ })   # agreed to just now
             DriversSilent   = $cbSilent.Checked
             RescanDevices   = $cbRescan.Checked
             OpenSupportPage = $cbSupport.Checked

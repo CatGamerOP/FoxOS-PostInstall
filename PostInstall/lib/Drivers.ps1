@@ -18,6 +18,10 @@ $script:KnownInstallers = @(
     @{ Pattern = '^AsusSetup\.exe$';                   Args = '-s';             Signer = '^ASUSTeK' }
 )
 
+# Devices whose working driver isn't replaced without asking: Windows starts from storage (RAID, Intel VMD, Samsung's NVMe driver), and
+# the graphics card has a tab of its own.
+$script:AskFirst = @('Storage', 'Graphics')
+
 # For these categories a plain INF install (pnputil) is cleaner than the vendor's setup program.
 $script:PreferInfCategories = @('LAN', 'WLAN', 'Bluetooth', 'Audio', 'SerialIO', 'HID', 'USB', 'Storage')
 
@@ -90,8 +94,12 @@ function New-DriverItem {
         Devices     = @()
         HardwareIds = @()   # set when the source already says which hardware IDs the driver is for
         Installed   = ''
-        Targets     = @()   # devices it is offered for (PnpId, Name, Ids, Version and State before, Wanted version), checked after installing
+        # Devices it is offered for, checked after installing: PnpId, Name, Category, Ids, Version and State before, Wanted (the version
+        # the package has for it, '' when only the package's own version is known).
+        Targets     = @()
         AlsoChanges = @()   # names of other devices it would change, see Select-MatchingDrivers
+        AlsoIds     = @()   # their PnpIds: named in the question before Start, so approved when it gets installed
+        Settled     = @()   # PnpIds of devices whose driver has been decided about already: it may not change those
     }
 }
 

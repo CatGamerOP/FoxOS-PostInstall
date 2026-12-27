@@ -396,22 +396,31 @@ function Install-NvidiaPackage {
     Add-NvidiaDriverResult -Task $Task -Before $before -Wanted $Wanted -Url $Url -PnpId $PnpId -Closed:($null -ne $code)
 }
 
-# Result of an NVIDIA driver step by the version the card (-PnpId) used before and uses now.
+# Result of an NVIDIA driver step by the version the card (-PnpId) used before and uses now, and by whether it works with it.
+# -Wanted: the version that was picked, if one was.
 function Add-NvidiaDriverResult {
     param([Parameter(Mandatory)][string]$Task, [string]$Before, [string]$Wanted, [string]$Url, [string]$PnpId, [switch]$Closed)
     $now = Get-NvidiaDriverVersion -PnpId $PnpId
     if (-not $Closed) { Add-Result -Task $Task -Status Manual -Detail 'its installer is still open - finish it'; return }
+    # What Windows reports about the card: 0 = it works, 14 = it does after a restart. It can take a moment to start with a new driver.
+    $code = $null
+    for ($i = 0; $now -and $PnpId -and $i -lt 4; $i++) { $code = Get-DeviceProblem $PnpId; if (-not $code -or $code -eq 14) { break }; Start-Sleep -Seconds 2 }
+    if ($code -eq 14) { $script:RebootNeeded = $true }
+    $broken = if ($code -and $code -ne 14) { "the card doesn't work with it (code $code)" } else { '' }
     if (-not $now) {
         Add-Result -Task $Task -Status Failed -Detail 'no NVIDIA driver is installed: the installer was closed too early, or it needs a restart'
         Add-ManualStep -Title 'Install the NVIDIA driver' -Task $Task -Url $Url -Note 'open FoxOS Post-Install again (GPU tab), or restart first if the installer asked for it'
     } elseif ($Wanted -and $now -ne $Wanted) {
         # The installer has put another driver on the card than the one that was picked, or none.
-        Add-Result -Task $Task -Status Manual -Detail $(if ($now -eq $Before) { "the card still uses $now - $Wanted was not installed" } else { "the card uses $now now, not the $Wanted that was picked$(if ($Before) { " (before: $Before)" })" })
+        Add-Result -Task $Task -Status Manual -Detail "$(if ($now -eq $Before) { "the card still uses $now - $Wanted was not installed" } else { "the card uses $now now, not the $Wanted that was picked$(if ($Before) { " (before: $Before)" })" })$(if ($broken) { "; $broken" })"
         Add-ManualStep -Title "Install the NVIDIA driver $Wanted" -Task $Task -Url $Url -Note 'open FoxOS Post-Install again (GPU tab)'
+    } elseif ($broken) {
+        Add-Result -Task $Task -Status Failed -Detail "driver $now is installed, but $broken"
+        Add-ManualStep -Title "The graphics card doesn't work with driver $now" -Task $Task -Url 'devmgmt.msc' -Note 'restart the PC first; if Device Manager still shows an error then, open FoxOS Post-Install again and pick another driver (GPU tab)'
     } elseif ($Before -and $now -eq $Before -and -not $Wanted) {
         Add-Result -Task $Task -Status Skipped -Detail "closed - the card still uses driver $now"
     } else {
-        Add-Result -Task $Task -Status OK -Detail "driver $now is installed$(if ($Before -and (Compare-DriverVersion $now $Before) -lt 0) { ", older than $Before before" })"
+        Add-Result -Task $Task -Status OK -Detail "driver $now is installed$(if ($Before -and (Compare-DriverVersion $now $Before) -lt 0) { ", older than $Before before" })$(if ($code -eq 14) { '; restart the PC to finish' })"
     }
 }
 
@@ -508,7 +517,7 @@ function Invoke-NvidiaSetup {
                     $later = $true
                     Add-Result -Task $task -Status Manual -Detail "left for later: $(if ($pick) { "Google Drive didn't hand it out automatically" } else { $why })"
                     Add-ManualStep -Title 'Install the NVIDIA driver from the FoxOS Google Drive folder' -Task $task -Url $folderUrl -Note "$which; leave ""NVIDIA App"" unticked unless you clip with it"
-                } else { Add-NvidiaDriverResult -Task $task -Before $before -Url $folderUrl -PnpId $card -Closed }
+                } else { Add-NvidiaDriverResult -Task $task -Before $before -Wanted "$($pick.Version)" -Url $folderUrl -PnpId $card -Closed }
             }
         }
         'NVCleanstall' {

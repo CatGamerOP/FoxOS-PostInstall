@@ -113,17 +113,24 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
      graphics and no Intel driver), updates for storage controllers that work (RAID, Intel VMD, Samsung's NVMe driver:
      Windows starts from them), sound that runs on Windows' driver, updates for mice, headsets and other peripherals (their
      maker's app looks after those) and for sound add-ons such as Realtek's or Dolby's (they belong to the installed sound
-     driver). Up-to-date drivers are named on the Drivers tab and in the log.
+     driver). Storage and graphics are told by the device itself (what Windows takes it for, its class code), not by what the
+     package is called. Up-to-date drivers are named on the Drivers tab and in the log.
    - Windows gives a package to every device its .inf files list. So a package that would also change a working device from that
-     second list (a RAID driver that also covers the SSD Windows starts from) isn't ticked, the row says what else it would change, and
-     Start asks once more when you tick it.
-     Parts of a package that are only for devices it wasn't picked for are left out, except software components such as sound
-     effects: they belong to the driver next to them.
+     second list (a chipset package that also covers the SSD Windows starts from) isn't ticked, the row says what else it would
+     change, and Start asks once more when you tick it. The same goes for a device the script has nothing newer for, when Windows
+     would take the package's driver all the same: it goes by the driver's date first, then by its version.
+     Before installing, the unpacked .inf files are compared with all devices of the PC once more, since the page a package was
+     found on can say less. Files that are only for devices it wasn't picked for are left out, except software components such as
+     sound effects: they belong to the driver next to them. A file that is for a picked device and would also change another one
+     nobody was asked about isn't installed: the checklist then has the way to install it for the one device only (Device
+     Manager), and at the next start the row names the other device. What you have unticked stays as it is as well.
    - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
-   - After installing, the script checks every device the package was picked for, which driver it uses now and whether it works, and
-     reports what really happened: the new version, "Skipped - nothing newer in the package" when the package held the driver
-     already installed, "only 1 of 2 devices have it", or Failed when Windows kept its own; then the checklist has the Device
-     Manager steps and the support page.
+   - After installing, the script checks every device the package was picked for: does it use the version the package has for it
+     (read from its .inf files), and does it work? OK means yes for all of them, or after a restart when Windows says so about
+     the device itself. Otherwise the result names each device that isn't done, whatever the others say: another version
+     than the package's, an error code from Device Manager (43, say), no driver, "only 1 of 2 devices have it". The checklist
+     then has the Device Manager steps and the support page. "Skipped - nothing newer in the package" means it held the driver
+     already installed.
    - Then it scans for new devices and installs their drivers too, until no new ones turn up (checkbox on the Drivers tab,
      on by default). Example: Intel's ME driver adds two or three software devices ("Generic software component" in Device
      Manager) that need drivers of their own. A package that would also change a device that was there before is left to you. Whatever
@@ -140,7 +147,8 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
    that branch; without an answer from NVIDIA, 590 and newer is left out for everything older than RTX 20 and GTX 16. When no
    driver on the Drive supports the card, NVIDIA's own one takes its place: downloaded from nvidia.com and opened only when
    NVIDIA has signed it. (If the Drive folder can't be read, nobody knows what fits: then it opens in the browser, and only cards
-   whose support has ended get NVIDIA's own one.) The result says which driver the card really uses afterwards, so a closed installer isn't an OK.
+   whose support has ended get NVIDIA's own one.) The result says which driver the card really uses afterwards and whether it
+   works with it, so a closed installer, another version than the picked one or code 43 isn't an OK, also after an installation by hand.
    NVCleanstall (the other driver option) runs from the Desktop when it's there, else from where it's installed;
    if it's neither, winget installs it (`TechPowerUp.NVCleanstall`). NVIDIA Control Panel: the appx from
    `2. Tweaking\GPU\NVIDIA`, else (or if that fails) the same app from the Microsoft Store (`9NF8H0H7WMLT`).
@@ -271,6 +279,8 @@ A run with `-SelectionFile` does only what the file names (a small file like `{ 
 for new devices only when `RescanDevices` is true in it. A file that isn't all right (not there, a wrong name, a text instead of true)
 is refused before anything happens. Exit code: 0 all done, 1 something failed, isn't there any more or isn't finished (the
 checklist says what), 2 the file can't be used.
+A driver that would also change another device that works needs that device's path in `DriversAlsoChange`: the window saves it when
+you have said yes to its question. Without it that driver isn't installed.
 A dry run changes nothing: it keeps its choices in `Logs\last-dry-run.json`, not in place of the last real ones.
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.

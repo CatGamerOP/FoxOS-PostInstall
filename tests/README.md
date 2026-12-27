@@ -17,14 +17,14 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | Trust | what may run as administrator: signatures, fingerprints, the work folder that only administrators can change |
 | Drivers, Catalog | which devices are looked up, which driver is newer, what is offered and ticked (made-up devices) |
 | DriverFit | a package that fits a device is never refused, and one that doesn't is: small examples, then the packages Windows keeps on this PC (`-All` for every one) and the drivers in use |
-| DriverInstall | packages that would change other devices too, which installer of a package is started, and the result for every device |
-| Nvidia | the right driver per card, only known FoxOS drivers, and an honest result when its installer was closed |
+| DriverInstall | packages and single driver files that would change other devices too, which installer of a package is started, which version is the right one, and the result for every device |
+| Nvidia | the right driver per card, only known FoxOS drivers, and an honest result: installer closed, another version installed, a card that reports an error |
 | Apps | results, time limit and order of the installs, browsers, RustDesk from GitHub |
 | Scripts, Discord | the FoxOS scripts from the Desktop folders: they never wait, their result is what they have changed; Discord's waits until Discord is ready |
 | Autostart | which programs are kept from starting with Windows, which are left alone, and undoing it |
 | Main | the whole app from start to end with a made-up PC, the restart, `Install.ps1` for an image, and that every function that is called exists |
 | Modes, Choices | a dry run and pictures that must not change anything, runs with saved choices, files that are refused |
-| Review | the script of the independent review of 1.4.0: its nine faults stay fixed |
+| Review, ReviewFollowUp | the scripts of the independent review of 1.4.0 and of its second look: what they found stays fixed |
 | Tools | `tools\Update-KnownFiles.ps1` keeps the list of tweak scripts up to date |
 | Update | the self-update: folders, installed copies, files in use, two windows, broken releases, what is kept |
 | OldVersions | every version since 1.2.0 (from the git tags) updates itself to this one, also after an update that was cut off at any file |
