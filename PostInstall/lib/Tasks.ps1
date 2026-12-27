@@ -1122,7 +1122,8 @@ function Get-AutostartEntries {
         @("$user\$cv\Run", "$user\$cv\Explorer\StartupApproved\Run")) {
         $key = Get-Item -LiteralPath $p[0] -ErrorAction SilentlyContinue
         if (-not $key) { continue }
-        foreach ($n in $key.GetValueNames()) { if ($n) { $list.Add([pscustomobject]@{ Id = "$($p[0])|$n"; Name = $n; Command = [string]$key.GetValue($n); Switch = $p[1]; Value = $n; Off = $false }) } }
+        # GOG leaves an entry without a command behind: that one starts nothing.
+        foreach ($n in $key.GetValueNames()) { if ($n -and "$($key.GetValue($n))".Trim()) { $list.Add([pscustomobject]@{ Id = "$($p[0])|$n"; Name = $n; Command = [string]$key.GetValue($n); Switch = $p[1]; Value = $n; Off = $false }) } }
     }
     $mine = [string](Get-ItemProperty -LiteralPath "$user\$cv\Explorer\Shell Folders" -ErrorAction SilentlyContinue).Startup
     foreach ($p in @([Environment]::GetFolderPath('CommonStartup'), "$all\$cv\Explorer\StartupApproved\StartupFolder"), @($mine, "$user\$cv\Explorer\StartupApproved\StartupFolder")) {
@@ -1213,15 +1214,17 @@ function Restore-Autostarts {
 }
 
 # Turns off the autostart entries that came with the apps that were picked (-Apps), the way Task Manager does, so that the customer
-# can turn each one on again there. An entry is only an app's when its program lies in one of the app's folders, or when the app's
-# "Autostart" pattern in apps.json names it. Everything else stays as it is, whenever it appeared: the PC may have set up something
-# of its own in the meantime. -Before: the Ids of those that were there before or came with a driver. -Keep: a regex for programs
-# that have to run all the time to do their job (mouse, keyboard and RGB software).
+# can turn each one on again there. An entry is only an app's when its program lies in one of the app's folders, when it has exactly
+# the app's name (an .msi often doesn't say where it put the app: Everything), or when the app's "Autostart" pattern in apps.json
+# names it. Everything else stays as it is, whenever it appeared: the PC may have set up something of its own in the meantime.
+# -Before: the Ids of those that were there before or came with a driver. -Keep: a regex for programs that have to run all the time
+# to do their job (mouse, keyboard and RGB software).
 function Disable-NewAutostarts {
     param([string[]]$Before = @(), [string]$Keep, $Apps = @())
     $task = 'Installed apps: start with Windows'
     if ($script:IsDryRun) { Write-Log 'would turn off the autostart entries that came with the installed apps' 'Dry'; Add-Result -Task $task -Status OK; return }
     $folders = @(Get-AppFolders -Apps $Apps | Select-Object -Unique)
+    $names = @($Apps | ForEach-Object { Get-AppShortName $_.Name } | Where-Object { $_ })
     $patterns = @($Apps | ForEach-Object { $_.Autostart } | Where-Object { $_ })
     $changes = New-Object System.Collections.Generic.List[object]
     foreach ($c in @(Read-AutostartUndo)) { $changes.Add($c) }
@@ -1237,7 +1240,7 @@ function Disable-NewAutostarts {
         if ($Keep -and "$($e.Name) $($e.Command)" -match $Keep) { if (-not $on.Contains($title)) { $on.Add($title) }; continue }
         $exe = Get-CommandExe $e.Command
         $mine = $exe -and @($folders | Where-Object { $exe.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count
-        if (-not $mine) { $mine = @($patterns | Where-Object { "$($e.Name) $($e.Command)" -match $_ }).Count }
+        if (-not $mine) { $mine = $names -contains $e.Name -or $names -contains $title -or @($patterns | Where-Object { "$($e.Name) $($e.Command)" -match $_ }).Count }
         if (-not $mine) { if (-not $unknown.Contains($title)) { $unknown.Add($title) }; Write-Log "Left on: $title ($($e.Command)) - it doesn't belong to an app that was picked." ; continue }
         try {
             $change = [pscustomobject]@{ When = (Get-Date -Format 's'); Title = $title; Switch = $e.Switch; Value = $e.Value; Was = '' }

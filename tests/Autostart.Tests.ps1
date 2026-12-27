@@ -17,6 +17,12 @@ Is 'a name with a web address' (Get-AutostartTitle ([pscustomobject]@{ Name = 'x
 Add-Type -OutputAssembly (Join-Path $script:Tmp 'Update.exe') -OutputType WindowsApplication -TypeDefinition '[assembly: System.Reflection.AssemblyProduct("Update")] [assembly: System.Reflection.AssemblyTitle("Update")] public class P { public static void Main() { } }'
 Is 'an updater: the name of the entry' (Get-AutostartTitle ([pscustomobject]@{ Name = 'Discord'; Command = '"' + (Join-Path $script:Tmp 'Update.exe') + '" --processStart Discord.exe' })) 'Discord'
 
+# ---------------- an entry without a command starts nothing (GOG Galaxy leaves one behind)
+$run = [pscustomobject]@{}; $run | Add-Member ScriptMethod GetValueNames { 'GalaxyClient', 'GogGalaxy' }; $run | Add-Member ScriptMethod GetValue { param($n) if ($n -eq 'GogGalaxy') { 'C:\nowhere\GalaxyClient.exe /launchViaAutoStart' } else { '' } }
+function Get-Item { param($LiteralPath, $ErrorAction) if ($LiteralPath -like '*HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run') { return $run } }
+Is 'an entry without a command is none' (@(Get-AutostartEntries | Where-Object Id -like '*\Run|*' | ForEach-Object Name) -join ', ') 'GogGalaxy'
+Remove-Item function:Get-Item
+
 # ---------------- scheduled tasks that only start a program at sign-in (as they were on a test PC on 2026-12-27)
 function Get-ScheduledTask {
     param($ErrorAction)
@@ -62,6 +68,11 @@ Is 'only a task' (TurnOff @($exit)) 'task \ + exitlag | OK Installed apps: start
 Is 'somebody else''s, set up at the same time: left alone and named' (TurnOff @($steam, $backup)) "Steam=3/12 | OK Installed apps: start with Windows: turned off for Steam; left alone, because it isn't one of these apps: NightlyBackupAgent (to change it: Task Manager > Startup apps)"
 Is 'a program with a similar folder' (TurnOff @((Entry 'Backup' """$x86\Steam Backup Tool\b.exe"""))) " | Skipped Installed apps: start with Windows: none of them does; left alone, because it isn't one of these apps: Backup"
 Is 'an app that was not picked' (TurnOff @($steam) @() @(App 'Discord')) " | Skipped Installed apps: start with Windows: none of them does; left alone, because it isn't one of these apps: Steam"
+# Everything is an .msi that doesn't say where it put itself; then its name has to do, but only the whole of it.
+$every = @(App 'Everything (file search)')
+Is 'an app whose folder nobody knows: its name' (TurnOff @((Entry 'Everything' '"C:\Program Files\Everything\Everything.exe" -startup')) @() $every) 'Everything=3/12 | OK Installed apps: start with Windows: turned off for Everything (to change it: Task Manager > Startup apps)'
+Is 'the name that its program carries' (TurnOff @((Entry 'x' ('"' + (Join-Path $script:Tmp 'Named.exe') + '"'))) @() @(App 'Discord')) 'x=3/12 | OK Installed apps: start with Windows: turned off for Discord (to change it: Task Manager > Startup apps)'
+Is 'only a part of the name' (TurnOff @((Entry 'Everything Toolbar' 'C:\nowhere\Toolbar.exe')) @() $every) " | Skipped Installed apps: start with Windows: none of them does; left alone, because it isn't one of these apps: Everything Toolbar"
 Is 'one that was there before, even of a picked app' (TurnOff @($steam, $backup) @('run|Steam', 'run|NightlyBackupAgent')) ' | Skipped Installed apps: start with Windows: none of them does'
 Is 'one that is off already' (TurnOff @((Entry 'Steam' """$x86\Steam\steam.exe""" -Off))) ' | Skipped Installed apps: start with Windows: none of them does'
 Is 'mouse software stays on' (TurnOff @((Entry 'LGHUB' '"C:\Program Files\LGHUB\system_tray\lghub_system_tray.exe" --minimized'))) ' | Skipped Installed apps: start with Windows: none of them does; still on: LGHUB'

@@ -184,11 +184,12 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
    - installed apps don't start with Windows: the autostart entries that came with the browsers and apps are switched off
      the way Task Manager does it, so Task Manager > Startup apps turns each one on again. Scheduled tasks that do nothing
      but start a program at sign-in (ExitLag, Samsung Magician) are disabled too; those programs have a setting for it. An entry
-     counts as an app's when its program lies in the folder the app was installed to (or when `Autostart` in `config\apps.json`
-     names it). Everything else stays on, also when it appeared during the run, and the result names it. Left on as well: what
-     lies in the Windows folder, services, updaters, and programs that have to run to do their job (mouse, keyboard and RGB
-     software, volume control, Process Lasso, Parsec; `AutostartKeep` in `config\settings.json`). What was switched off is
-     written down in `Logs\autostart-changes.json` in the work folder; `PostInstall.ps1 -RestoreAutostart` switches all of it on again.
+     counts as an app's when its program lies in the folder the app was installed to, when it has exactly the app's name, or when
+     `Autostart` in `config\apps.json` names it. Everything else stays on, also when it appeared during the run, and the result
+     names it. Left on as well: what lies in the Windows folder, services, updaters, and programs that have to run to do their
+     job (mouse, keyboard and RGB software, volume control, Process Lasso, Parsec; `AutostartKeep` in `config\settings.json`).
+     What was switched off is written down in `Logs\autostart-changes.json` in the work folder;
+     `PostInstall.ps1 -RestoreAutostart` switches all of it on again.
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
      itself is on the Apps tab). Afterburner is closed first if it's running.
    - guide step 9: OpenRGB and PawnIO, both with winget. OpenRGB is installed

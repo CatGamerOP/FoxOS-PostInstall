@@ -591,10 +591,10 @@ function Show-PostInstallGui {
     $brFlow.Controls.Add((New-Label -Text ' '))
     $cbBrTweaks = New-CheckBox -Text 'Also run the FoxOS browser tweaks from 2. Tweaking\Tweaks\Network\Browsers Tweaks for the browsers selected above' -Checked $true -MaxWidth (S $wide)
     $brFlow.Controls.Add($cbBrTweaks)
-    $brFlow.Controls.Add((New-Label -Text ("Chrome: privacy/AI policies + hardening, removes the Google updater services.`r`n" +
-                "Brave: removes the updater services, turns off Rewards, Wallet, VPN, News and Leo AI.`r`n" +
+    $brFlow.Controls.Add((New-Label -Text ("Chrome: privacy/AI policies + hardening, removes old Google services.`r`n" +
+                "Brave: turns off Rewards, Wallet, VPN, News and Leo AI, removes its services.`r`n" +
                 "Firefox: telemetry policy, removes the crash reporter and maintenance service.`r`n" +
-                "Removing the updater services stops automatic browser updates.") -Color (Get-UiColor 'Dim') -MaxWidth (S $wide)))
+                "Chrome and Brave still update themselves, Firefox does while it is open.") -Color (Get-UiColor 'Dim') -MaxWidth (S $wide)))
 
     # ---------------- GPU tab
     $gpuPage, $gpuFlow = New-ScrollPage
