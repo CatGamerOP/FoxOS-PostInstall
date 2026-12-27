@@ -28,6 +28,7 @@ foreach ($a in $apps) {
 Ok 'the address updates come from' ($settings.Update.Repo -eq 'CatGamerOP/FoxOS-PostInstall' -and $settings.Update.Asset -eq 'FoxOS-PostInstall.zip' -and $settings.Update.Enabled -eq $true)
 Ok 'work folder' ($settings.WorkFolder -eq '%ProgramData%\FoxOS-PostInstall')
 Ok 'link for help' ($settings.SupportUrl -match '^https://discord\.gg/\w+$')
+foreach ($b in $settings.Browsers) { Ok "$($b.Name) has a winget package, a website for when it fails, and paths to find it by" ($b.WingetId -and [string]$b.Url -match '^https://' -and @($b.DetectPaths).Count) }
 Ok 'autostart pattern works' $(try { [void][regex]::new($settings.AutostartKeep); $true } catch { $false })
 foreach ($g in $settings.Guide) {
     foreach ($n in @($g.Apps)) { if ($n) { Ok "guide step '$($g.Title)' names a known app ($n)" ($apps.Name -contains $n) } }

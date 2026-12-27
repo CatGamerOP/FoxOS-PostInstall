@@ -105,7 +105,7 @@ function Install-Browser {
         Complete-InstallerResult -Name $name -Code $code -Interactive -Url ([string]$Browser.Url)
         return ($code -eq 0)
     }
-    if ($Browser.Url) { Add-ManualStep -Title "Install $name" -Task $name -Url $Browser.Url }
+    if (-not $wingetId) { Add-Result -Task $name -Status Failed -Detail 'its installer is missing' -Url ([string]$Browser.Url) }
     return $false
 }
 
@@ -355,6 +355,7 @@ function Invoke-NvidiaSetup {
     param([Parameter(Mandatory)]$Options, [Parameter(Mandatory)]$Settings, [Parameter(Mandatory)]$Hw)
     $cfg = $Settings.Nvidia
     $folderUrl = "https://drive.google.com/drive/folders/$($cfg.DriveFolderId)"
+    $later = $false   # the driver has been put off: then nobody is asked about it again
 
     switch ($Options.DriverMethod) {
         'Official' {
@@ -396,16 +397,24 @@ function Invoke-NvidiaSetup {
                 Install-NvidiaPackage -Path $exe -Task "NVIDIA driver ($([IO.Path]::GetFileNameWithoutExtension($pick.Name)))" -Wanted $pick.Version -Url $folderUrl
             } else {
                 $task = 'NVIDIA driver (Google Drive)'
+                if (-not $script:IsDryRun -and -not (Test-Internet)) {
+                    $later = $true
+                    Add-Result -Task $task -Status Manual -Detail 'there is no internet connection'
+                    Add-ManualStep -Title 'Install the NVIDIA driver' -Task $task -Url $folderUrl -Note 'connect the PC to the internet, then open FoxOS Post-Install again (GPU tab)'
+                    break
+                }
                 Open-Url $folderUrl
                 if ($script:IsDryRun) { Add-Result -Task $task -Status Manual -Detail 'the automatic download failed'; break }
+                $which = if ($pick) { '"' + $pick.Name + '"' } else { 'the newest driver that supports your card' }
                 $before = Get-NvidiaDriverVersion
                 $done = (Show-WaitWindow -Title 'NVIDIA driver' -Ok 'It is installed' -Skip 'Later' -Minutes 30 -Text (
                         "Google Drive didn't hand out the driver automatically, so the FoxOS driver folder is open in your browser now.`r`n`r`n" +
-                        '1. Download the newest driver there (sign in to Google if it says the download limit is reached).' + "`r`n" +
+                        "1. Download $which there (sign in to Google if it says the download limit is reached).`r`n" +
                         '2. Run it. Leave "NVIDIA App" unticked unless you clip with it.' + "`r`n" + '3. Come back here.'))
                 if (-not $done -and (Get-NvidiaDriverVersion) -eq $before) {
+                    $later = $true
                     Add-Result -Task $task -Status Manual -Detail "left for later: Google Drive didn't hand it out automatically"
-                    Add-ManualStep -Title 'Install the NVIDIA driver from the FoxOS Google Drive folder' -Task $task -Url $folderUrl -Note 'the newest one; leave "NVIDIA App" unticked unless you clip with it'
+                    Add-ManualStep -Title 'Install the NVIDIA driver from the FoxOS Google Drive folder' -Task $task -Url $folderUrl -Note "$which; leave ""NVIDIA App"" unticked unless you clip with it"
                 } else { Add-NvidiaDriverResult -Task $task -Before $before -Url $folderUrl -Closed }
             }
         }
@@ -449,7 +458,7 @@ function Invoke-NvidiaSetup {
 
     $ok = $script:IsDryRun -or (Test-NvidiaDriver)
     # The installer can still be busy although its window is gone. Nobody to ask when the driver was left out on purpose.
-    while (-not $ok -and $Options.DriverMethod -ne 'Skip') {
+    while (-not $ok -and -not $later -and $Options.DriverMethod -ne 'Skip') {
         if (-not (Show-WaitWindow -Title 'NVIDIA driver' -Ok 'Check again' -Skip 'Go on without it' -Minutes 10 -Text (
                     "There is no NVIDIA driver yet. If its installer is still open, finish it and click ""Check again"".`r`n`r`n" +
                     'Without a driver, the NVIDIA Control Panel and the FoxOS profile are left out.'))) { break }
@@ -882,19 +891,34 @@ function Get-BrowserWindow {
 
 function Get-DiscordModules { return @(Get-ChildItem -Path "$env:LOCALAPPDATA\Discord\app-*\modules\*" -Directory -ErrorAction SilentlyContinue) }
 
-# Discord downloads its modules when it runs for the first time, and the debloat script removes some of them. Its installer starts
-# it, so this normally only waits: until there are some and no new one has come for 3 seconds. Started here only when it isn't
-# running, and minimized: a second start would open its window and the sign-in page.
+# Which parts has Discord asked its updater for since it was started, and how many of them are still missing? Its updater log has a
+# line for each: 'InstallModule { name: "discord_media"' and later 'Install of module discord_media finished'. $null: no such log.
+function Get-DiscordRequests {
+    $text = [string](Get-Content -LiteralPath "$env:APPDATA\discord\logs\Discord_updater_rCURRENT.log" -Raw -ErrorAction SilentlyContinue)
+    if ($text -notmatch 'received command \d') { return $null }
+    $text = $text.Substring([math]::Max(0, $text.LastIndexOf('received command 0:')))   # the last start
+    $asked = @([regex]::Matches($text, 'InstallModule \{ name: "(\w+)"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    $done = @([regex]::Matches($text, 'Install of module (\w+) finished') | ForEach-Object { $_.Groups[1].Value })
+    return [pscustomobject]@{ Asked = $asked.Count; Missing = @($asked | Where-Object { $done -notcontains $_ }).Count }
+}
+
+# The debloat script removes some of the parts (modules) Discord downloads when it runs for the first time, and they stay away. Run too
+# early, Discord would get the rest afterwards and keep it. It comes in two steps: the updater installs about 6 of them, then Discord
+# itself starts and asks for as many more. So this waits until everything it has asked for is there and nothing new has come for
+# -Calm seconds; without its log, for -CalmBlind seconds. Discord's installer starts it. Only when it isn't running, it is started
+# here, minimized: a second start would open its window and the sign-in page.
 function Wait-DiscordModules {
-    param([int]$Seconds = 120)
-    $until = (Get-Date).AddSeconds($Seconds)
-    $last = 0; $same = 0; $idle = 0; $started = $false
-    while ((Get-Date) -lt $until) {
+    param([int]$Seconds = 120, [int]$Calm = 8, [int]$CalmBlind = 30)
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $still = [Diagnostics.Stopwatch]::StartNew()
+    $last = ''; $idle = 0; $started = $false
+    while ($clock.Elapsed.TotalSeconds -lt $Seconds) {
         $n = @(Get-DiscordModules).Count
-        if ($n -ge 5 -and $n -eq $last) { $same++ } else { $same = 0 }
-        if ($same -ge 3) { return $true }
-        $last = $n
-        if ($n -lt 5 -and -not (Get-Process -Name 'Discord' -ErrorAction SilentlyContinue)) { $idle++ } else { $idle = 0 }
+        $r = Get-DiscordRequests
+        $now = "$n $($r.Asked) $($r.Missing)"
+        if ($now -ne $last) { $last = $now; $still.Restart() }
+        $ready = $n -ge 5 -and $(if ($r) { $r.Asked -and -not $r.Missing } else { $true })
+        if ($ready -and $still.Elapsed.TotalSeconds -ge $(if ($r) { $Calm } else { $CalmBlind })) { return $true }
+        if (-not $ready -and -not (Get-Process -Name 'Discord' -ErrorAction SilentlyContinue)) { $idle++ } else { $idle = 0 }
         if ($idle -ge 6 -and -not $started) {
             $started = $true
             $update = "$env:LOCALAPPDATA\Discord\Update.exe"

@@ -16,6 +16,14 @@ if (-not $NoApp) {
     Initialize-Environment -WorkRoot (Join-Path $script:Tmp 'work')
 }
 
+# What no test may do to the PC it runs on: a test can slip past its fakes, on a PC that has what they pretend is missing. A function
+# is found before a program or cmdlet of the same name. A test that expects one of these puts its own in its place.
+$global:TestForbidden = New-Object Collections.Generic.List[string]
+foreach ($n in 'Set-Service', 'Start-Service', 'Stop-Service', 'New-Service', 'Set-TimeZone', 'Set-Date', 'New-ItemProperty', 'Set-ItemProperty', 'Remove-ItemProperty', 'Add-AppxPackage', 'Remove-AppxPackage', 'Invoke-CimMethod', 'Set-CimInstance',
+    'Register-ScheduledTask', 'Start-ScheduledTask', 'Unregister-ScheduledTask', 'Restart-Computer', 'Stop-Computer', 'shutdown.exe', 'w32tm.exe', 'sc.exe', 'reg.exe', 'pnputil.exe', 'powercfg.exe') {
+    Set-Item -LiteralPath "function:$n" -Value ([scriptblock]::Create("`$global:TestForbidden.Add('$n ' + (`$args -join ' ')); throw 'a test must not run $n'"))
+}
+
 $script:Passed = 0; $script:FailedTests = 0
 # Same text?
 function Is {
@@ -32,6 +40,7 @@ function Ok {
 function Get-ResultText { param([int]$Last = 1) return (@($script:Results | Select-Object -Last $Last | ForEach-Object { "$($_.Status) $($_.Task): $($_.Detail)" }) -join ' | ') }
 function Clear-Results { $script:Results.Clear(); $script:Manual.Clear() }
 function Complete-Tests {
+    if ($global:TestForbidden.Count) { $script:FailedTests++; Write-Output "FAIL this test tried to change the PC: $($global:TestForbidden -join ' | ')" }
     Remove-Item -LiteralPath $script:Tmp -Recurse -Force -ErrorAction SilentlyContinue
     Write-Output "$script:Passed ok, $script:FailedTests failed"
     exit [int]($script:FailedTests -gt 0)

@@ -50,6 +50,18 @@ $shell = ConvertTo-StepsPage -Steps @([pscustomobject]@{ Title = 'Device Manager
 Ok 'what a browser cannot open is explained' ($shell -match 'Win \+ R and paste <code>devmgmt\.msc</code>')
 foreach ($tag in 'ul', 'li', 'details', 'pre', 'div', 'label', 'main') { Is "<$tag> is closed" ([regex]::Matches($html, "<$tag[ >]").Count) ([regex]::Matches($html, "</$tag>").Count) }
 Ok 'nothing left: says so' ((ConvertTo-StepsPage -Steps @() -Results @()) -match 'Nothing\. Have fun!')
+# Ticks: a step about a result of this run must not come ticked from last week's page, the guide's steps keep theirs.
+$two = foreach ($i in 1, 2) { if ($i -eq 2) { Start-Sleep -Seconds 1 }; $h = ConvertTo-StepsPage -Steps @([pscustomobject]@{ Title = "Battle.net didn't work"; Task = 'Battle.net' }, [pscustomobject]@{ Title = 'Step 12: Discord settings' }) -Results @(); , @([regex]::Matches($h, 'data-step="([^"]+)"') | ForEach-Object { $_.Groups[1].Value }) }
+Ok 'a failure of this run starts unticked' ($two[0][0] -ne $two[1][0] -and $two[0][0] -like 'Battle.net*'); Is 'a step of the guide keeps its tick' $two[0][1] $two[1][1]
+$old = Join-Path $script:Tmp 'old'; [void][IO.Directory]::CreateDirectory($old); function Get-ConsoleUserDesktop { return $old }; $env:PUBLIC = "$old\nobody"
+Is "... this PC's own Desktop is out of reach here" ([Environment]::GetFolderPath('Desktop')) ''   # (USERPROFILE is made up)
+Is 'nothing left, no page: none is made' (Save-StepsPage -Html $html -OnlyUpdate) ''
+Set-Content -LiteralPath (Join-Path $old $script:StepsFileName) -Value 'old'; Is 'nothing left, but an old page: it is brought up to date' (Get-Content -LiteralPath (Save-StepsPage -Html 'new' -OnlyUpdate) -Raw) 'new'
+# winget failed for Firefox, then its own installer worked: that is no warning any more
+Clear-Results; Set-Content -LiteralPath $log -Encoding UTF8 -Value @('[10:00:00] ==> Waiting for your choices in the setup window...', '[10:05:00] [x] Firefox - Failed (winget said no)', '[10:06:00] [+] Firefox - OK (installer finished)', '[10:07:00] [!] something else')
+Add-Result -Task 'Firefox' -Status Failed 6>$null; Clear-TaskResult -Task 'Firefox'; Add-Result -Task 'Firefox' -Status OK 6>$null
+$rep = Get-SupportReport -Hw $hw -Results $script:Results -Version '1' -Elapsed ([timespan]::FromMinutes(1)) -LogFile $log
+Ok 'a first try that failed is not in the report' ($rep -notmatch 'winget said no' -and $rep -match '- something else')
 $p = Save-StepsPage -Html $html -Folder $script:Tmp
 Ok 'saved as UTF-8' ((Split-Path $p -Leaf) -eq 'FoxOS - what is left.html' -and ([IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)) -eq $html)
 

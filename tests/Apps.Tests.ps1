@@ -62,7 +62,23 @@ Is '... and is about the tab where its box is' "$($script:Results[1].Tab)|$($scr
 $env:LOCALAPPDATA = Join-Path $script:Tmp 'local'
 foreach ($m in 1..7) { [void][IO.Directory]::CreateDirectory("$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m$m-1") }
 Is 'counts the modules, not their folder' @(Get-DiscordModules).Count 7
-$sw.Restart(); Is 'ready as soon as no new one comes' (Wait-DiscordModules -Seconds 30 6>$null) $true; Ok "... after a few seconds ($([int]$sw.Elapsed.TotalSeconds) s)" ($sw.Elapsed.TotalSeconds -lt 8)
+# Discord's updater log, as it was on 2026-12-27: 6 modules first, then Discord starts and asks for the others.
+$env:APPDATA = Join-Path $script:Tmp 'roaming'; $log = "$env:APPDATA\discord\logs\Discord_updater_rCURRENT.log"; [void][IO.Directory]::CreateDirectory((Split-Path $log))
+$update = '[2026-12-27 21:19:16.96 +04:00] INFO [updater_client]: Updater received command 0: UpdateToLatest { options: Some(UpdateOptions { skip_host_delta: false }) }'
+$ask = { param($M) "[2026-12-27 21:19:20.49 +04:00] INFO [updater_client]: Updater received command 8: InstallModule { name: ""discord_$M"", options: Some(UpdateOptions { skip_host_delta: false }) }" }
+$got = { param($M) "[2026-12-27 21:19:20.69 +04:00] INFO [updater_client::install]: Install of module discord_$M finished successfully." }
+function Get-Process { return 'it is running' }
+function Start-Process { throw 'nothing may be started in a test' }
+function Wait-For { param([string[]]$Lines, [int]$Seconds = 5) if ($Lines) { Set-Content -LiteralPath $log -Value $Lines -Encoding UTF8 } else { Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue }; $sw.Restart(); $r = Wait-DiscordModules -Seconds $Seconds -Calm 2 -CalmBlind 3 6>$null; return "$r after $([int][math]::Floor($sw.Elapsed.TotalSeconds)) s" }
+Is 'everything it asked for is there' (Wait-For @($update, (& $ask 'zstd'), (& $ask 'media'), (& $got 'zstd'), (& $got 'media'))) 'True after 2 s'
+Is 'between the two steps: only the updater is done' (Wait-For @($update)) 'False after 5 s'
+Is 'one part is still missing' (Wait-For @($update, (& $ask 'zstd'), (& $ask 'media'), (& $got 'zstd'))) 'False after 5 s'
+Is 'what an earlier start had asked for does not count' (Wait-For @($update, (& $ask 'zstd'), (& $got 'zstd'), $update)) 'False after 5 s'
+Is 'no log: nothing new for longer' (Wait-For @()) 'True after 3 s'
+Is 'another kind of log: the same' (Wait-For @('Discord updater 9.0 says hello')) 'True after 3 s'
+Remove-Item -LiteralPath "$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m1-1", "$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m2-1", "$env:LOCALAPPDATA\Discord\app-1.0.9\modules\discord_m3-1"
+Is 'hardly any part there' (Wait-For @($update, (& $ask 'zstd'), (& $got 'zstd'))) 'False after 5 s'
+Remove-Item function:Get-Process, function:Start-Process
 
 # ---------------- the Discord script: not on a Discord that is still downloading, and only the page its own installer has opened
 $set = [pscustomobject]@{ AppTweaks = [pscustomobject]@{ DiscordDebloat = 'discord.bat' } }
@@ -91,7 +107,9 @@ function Browser { param($Id, $Local, [bool]$Installs, $Code = 0) Clear-Results;
 Is 'winget fails, the installer from the Desktop works: only that counts' (Browser 'exit1603' 'C:\Firefox Installer.exe' $true) 'True OK Firefox: installer finished []'
 Is 'winget says OK without a browser, then the same' (Browser 'exit0' 'C:\Firefox Installer.exe' $true) 'True OK Firefox: installer finished []'
 Is 'its installer was closed' (Browser 'exit1603' 'C:\Firefox Installer.exe' $false) 'False Failed Firefox: its installer was closed before it was done []'
-Is 'winget says OK, but there is no browser' (Browser 'exit0' $null $false) "False Manual Firefox: winget is done, but Firefox isn't among the installed apps - look for an installer window that is still open [Finish installing Firefox, Install Firefox]"
+Is 'winget says OK, but there is no browser: one step' (Browser 'exit0' $null $false) "False Manual Firefox: winget is done, but Firefox isn't among the installed apps - look for an installer window that is still open [Finish installing Firefox]"
+Is 'winget fails' (Browser 'exit1603' $null $false) 'False Failed Firefox: Text from winget itself (winget 0x00000643) []'
+Is '... its website is there for the checklist' $script:Results[0].Url 'https://x/firefox'
 Remove-Item function:Start-Sleep
 
 # ---------------- exit codes in words

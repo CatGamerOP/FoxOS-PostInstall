@@ -29,7 +29,7 @@ $good = New-Object Collections.Generic.List[string]; $gone = New-Object Collecti
 function Note { param([string]$What, [string]$State, [string]$Why = '') $line = if ($Why) { "$What - $Why" } else { $What }; switch ($State) { 'ok' { $good.Add($line) } 'gone' { $gone.Add($line) } default { $unclear.Add($line) } } }
 # Runs a piece of the app that asks a source, up to three times. When it still throws: unclear if the source couldn't be reached or is
 # busy, else gone (it answered, but without what the app needs).
-$noAnswer = 'timed? ?out|unable to connect|could not be (resolved|established)|connection (was|that)|underlying connection|trust relationship|\((401|403|407|429|5\d\d)\)|did not answer|no answer|neither service answered|busy|limit is used up'
+$noAnswer = 'timed? ?out|unable to connect|could not be (resolved|established)|connection (was|that)|underlying connection|trust relationship|actively refused|connection attempt failed|request was (aborted|canceled)|protocol violation|SSL|\((401|403|407|429|5\d\d)\)|did not answer|no answer|neither service answered|busy|limit is used up'
 function Try-Source {
     param([string]$What, [scriptblock]$Body)
     foreach ($pause in 0, 5, 15) {
@@ -146,7 +146,8 @@ $store[[string]$settings.Nvidia.ControlPanelStoreId] = 'NVIDIA Control Panel'; $
 $ask = @{}; foreach ($id in $store.Keys) { $ask[$id] = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/${id}?market=US" }
 $answers = Get-Answers -Urls @($ask.Values) -Read
 foreach ($id in $store.Keys) {
-    $a = $answers[$ask[$id]]; $there = $a.State -eq 'ok' -and ($a.Text | ConvertFrom-Json).Data.PackageIdentifier -eq $id
+    $a = $answers[$ask[$id]]; $there = $false
+    if ($a.State -eq 'ok') { try { $there = (ConvertFrom-Json $a.Text).Data.PackageIdentifier -eq $id } catch { $a.State = 'unclear'; $a.Why = 'an answer that is not JSON' } }
     Note "$($store[$id]) (Microsoft Store: $id)" $(if ($there) { 'ok' } elseif ($a.State -eq 'ok') { 'gone' } else { $a.State }) $(if (-not $there) { if ($a.State -eq 'ok') { 'no longer in the Store' } else { $a.Why } })
 }
 
@@ -181,7 +182,7 @@ Try-Source "this app's own update" {
 foreach ($c in @('GTX 1080', '1B80'), @('RTX 4070', '2786'), @('GTX 760', '1187')) {
     Try-Source "NVIDIA's driver for a $($c[0])" {
         $d = Get-NvidiaCardDriver -PnpId "PCI\VEN_10DE&DEV_$($c[1])&SUBSYS_00001043"
-        if (-not $d) { $h = (Get-Answers -Urls 'https://gfwsl.geforce.com/')['https://gfwsl.geforce.com/']; throw $(if ($h.State -eq 'unclear') { "no answer ($($h.Why))" } else { 'NVIDIA answers, but not in a way the app understands' }) }
+        if (-not $d) { throw $(if ([string](Get-Content -LiteralPath $script:LogFile -Tail 1) -match "NVIDIA didn't say which driver fits this card: (.+)$") { $Matches[1] } else { 'NVIDIA answers, but not in a way the app understands' }) }
         if ([bool]$d.Ended -ne ($c[0] -like 'GTX*')) { throw "unexpected: $($d.Version) is called '$($d.Name)'" }
         $files[$d.Url] = "NVIDIA driver $($d.Version)"; "$($d.Version) $($d.Name)"
     }
@@ -212,7 +213,8 @@ foreach ($u in $links.Keys) { $a = $answers[$u]; if ($a.State -eq 'refused') { $
 $invites = [ordered]@{}; foreach ($u in @($settings.SupportUrl) + @($settings.Credits.Links | ForEach-Object Url)) { if ($u -match 'discord\.gg/(\w+)') { $invites["https://discord.com/api/v10/invites/$($Matches[1])"] = [string]$u } }
 $answers = Get-Answers -Urls @($invites.Keys) -Read
 foreach ($u in $invites.Keys) {
-    $a = $answers[$u]; $until = if ($a.State -eq 'ok') { [string]($a.Text | ConvertFrom-Json).expires_at }
+    $a = $answers[$u]; $until = ''
+    if ($a.State -eq 'ok') { try { $until = [string](ConvertFrom-Json $a.Text).expires_at } catch { $a.State = 'unclear'; $a.Why = 'an answer that is not JSON' } }
     if ($until) { Note "Discord invite $($invites[$u])" 'gone' "it stops working on $until - make one that never expires" } else { Note "Discord invite $($invites[$u])" $a.State $a.Why }
 }
 

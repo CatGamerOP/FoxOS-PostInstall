@@ -9,7 +9,7 @@ function Get-ResultSteps {
     param([Parameter(Mandatory)][AllowEmptyCollection()]$Results, $ManualSteps = @(), [string]$SupportUrl, [string]$HelpUrl)
     foreach ($r in $Results) {
         if ($r.Status -notin 'Failed', 'Manual' -or @($ManualSteps | Where-Object { $_.Task -and $_.Task -eq $r.Task }).Count) { continue }
-        if ($r.Status -eq 'Manual') { [pscustomobject]@{ Title = "$($r.Task): $($r.Detail)"; Url = $r.Url; Note = ''; Details = '' }; continue }
+        if ($r.Status -eq 'Manual') { [pscustomobject]@{ Title = "$($r.Task): $($r.Detail)"; Url = $r.Url; Note = ''; Details = ''; Task = $r.Task }; continue }
         $isDriver = $r.Task -like 'Driver: *'
         $url = if ($r.Url) { [string]$r.Url } elseif ($isDriver) { $SupportUrl } else { '' }
         # What to tick, as the setup window calls it.
@@ -21,7 +21,7 @@ function Get-ResultSteps {
             if ($url) { "$(if ($r.Detail -like "*.inf files don't list*") { 'Look for one here' } else { "If it doesn't work again, get it by hand" }): $url" }
             "If you're stuck, click 'Copy report' and send it in the FoxOS Discord: $HelpUrl")
         $n = 0; $how = @("What went wrong: $($r.Detail)", '') + @($do | ForEach-Object { $n++; "$n. $_" })
-        [pscustomobject]@{ Title = "$($r.Task) didn't work"; Url = $url; Note = $r.Detail; Details = ($how -join "`n") }
+        [pscustomobject]@{ Title = "$($r.Task) didn't work"; Url = $url; Note = $r.Detail; Details = ($how -join "`n"); Task = $r.Task }
     }
 }
 
@@ -51,7 +51,7 @@ function Get-SupportReport {
     }
     $lines.Add("$(@($Results | Where-Object Status -eq 'OK').Count) steps OK, $(@($Results | Where-Object Status -eq 'Skipped').Count) skipped")
     # Warnings from the log that aren't in the list above. Devices without a driver only from after the drivers were installed.
-    $seen = @($Results | ForEach-Object { "$($_.Task) - $($_.Status)" })
+    $seen = @($Results | ForEach-Object { "$($_.Task) - $($_.Status)" }) + @($script:Cleared | ForEach-Object { "$_ - " })
     $warn = @()
     if ($LogFile -and (Test-Path -LiteralPath $LogFile)) {
         $log = @(Get-Content -LiteralPath $LogFile -Encoding UTF8)
@@ -103,10 +103,14 @@ code{background:#2c2c31;border-radius:4px;padding:1px 6px;overflow-wrap:anywhere
     [void]$b.Append("<h1>What is left to do</h1><div class=""dim"">FoxOS Post-Install $(ConvertTo-HtmlText $Version), $(Get-Date -Format 'yyyy-MM-dd HH:mm'). Tick off what you have done: the ticks stay when you close this page.</div>`n")
     [void]$b.Append("<h2>Your steps</h2>`n<ul>`n")
     $n = 0
+    $run = Get-Date -Format 'yyyyMMddHHmmss'
     foreach ($s in $Steps) {
         $n++
         $bad = $s.Title -like "*didn't work"
-        [void]$b.Append("<li><label$(if ($bad) { ' class="bad"' })><input type=""checkbox"" data-step=""$(ConvertTo-HtmlText $s.Title)"">$(ConvertTo-HtmlText $s.Title)</label>")
+        # Ticks are kept under this name. A step about a result of this run (-Task) counts for this run only: a page from last week may
+        # have one of the same name that is ticked off already.
+        $id = $s.Title + $(if ($s.Task) { " @$run" })
+        [void]$b.Append("<li><label$(if ($bad) { ' class="bad"' })><input type=""checkbox"" data-step=""$(ConvertTo-HtmlText $id)"">$(ConvertTo-HtmlText $s.Title)</label>")
         if ($s.Note) { [void]$b.Append(" <span class=""dim"">($(ConvertTo-HtmlText $s.Note))</span>") }
         $url = [string]$s.Url
         if ($url -match '^(https?://|ms-)') { [void]$b.Append("<div><a class=""go"" href=""$(ConvertTo-HtmlText $url)"" target=""_blank"" rel=""noopener"">Open</a></div>") }
@@ -150,14 +154,16 @@ code{background:#2c2c31;border-radius:4px;padding:1px 6px;overflow-wrap:anywhere
     return $b.ToString()
 }
 
-# Writes the page to the Desktop of whoever is signed in. Returns its path, '' when that didn't work.
+# Writes the page to the Desktop of whoever is signed in. Returns its path, '' when that didn't work. -OnlyUpdate: only when there
+# is one from an earlier run (nothing is left now, but the old page would still say so).
 function Save-StepsPage {
-    param([Parameter(Mandatory)][string]$Html, [string]$Folder)
+    param([Parameter(Mandatory)][string]$Html, [string]$Folder, [switch]$OnlyUpdate)
     if ($script:IsDryRun) { Write-Log "would save the checklist on the Desktop as ""$script:StepsFileName""" 'Dry'; return '' }
     foreach ($dir in @($Folder, (Get-ConsoleUserDesktop), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:PUBLIC 'Desktop'))) {
         if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { continue }
         try {
             $path = Join-Path $dir $script:StepsFileName
+            if ($OnlyUpdate -and -not (Test-Path -LiteralPath $path)) { continue }
             [IO.File]::WriteAllText($path, $Html, (New-Object Text.UTF8Encoding($true)))
             return $path
         } catch { Write-Log "Couldn't save the checklist in ${dir}: $($_.Exception.Message)" 'Warn' }

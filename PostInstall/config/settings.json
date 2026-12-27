@@ -27,6 +27,7 @@
       "LocalFilter": "ChromeSetup*.exe",
       "LocalArgs": "/silent /install",
       "WingetId": "Google.Chrome",
+      "Url": "https://www.google.com/chrome/",
       "DetectPaths": [
         "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
         "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe",
@@ -44,6 +45,7 @@
       "LocalFilter": "BraveBrowserSetup*.exe",
       "LocalArgs": "/silent /install",
       "WingetId": "Brave.Brave",
+      "Url": "https://brave.com/download/",
       "DetectPaths": [
         "%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
         "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
@@ -58,6 +60,7 @@
       "LocalFilter": "Firefox Installer*.exe",
       "PreferWinget": true,
       "WingetId": "Mozilla.Firefox",
+      "Url": "https://www.firefox.com/en-US/download/all/",
       "DetectPaths": [ "%ProgramFiles%\\Mozilla Firefox\\firefox.exe" ],
       "TweakScripts": [
         "2. Tweaking\\Tweaks\\Network\\Browsers Tweaks\\Firefox\\Disable Firefox Telemetry.reg",

@@ -30,10 +30,11 @@ $server = [powershell]::Create()
                             else { $r.StatusCode = 206; $r.Headers['Content-Range'] = "bytes $from-$($Data.Length - 1)/$($Data.Length)"; $b = New-Object byte[] ($Data.Length - $from); [Array]::Copy($Data, $from, $b, 0, $b.Length) }
                         }
                     }
+                    '/busy.zip' { $r.StatusCode = 503; $b = New-Object byte[] 0 }
                     '/moved.zip' { $r.Redirect('/file.zip'); $b = New-Object byte[] 0 }
                     default { $r.StatusCode = 404; $b = New-Object byte[] 0 }
                 }
-                $r.ContentLength64 = $b.Length; $r.OutputStream.Write($b, 0, $b.Length); $r.Close()
+                $r.ContentLength64 = $b.Length; if ($q.HttpMethod -ne 'HEAD') { $r.OutputStream.Write($b, 0, $b.Length) }; $r.Close()
             } catch { try { $r.Abort() } catch {} }
         }
     }).AddArgument($listener).AddArgument($data).AddArgument($seen)
@@ -57,6 +58,9 @@ try {
     [IO.File]::WriteAllBytes("$W\d.zip.part", (New-Object byte[] 4000000)); $r = Fetch '/file.zip' "$W\d.zip"
     Ok 'a leftover that does not fit is thrown away' ($r -like 'threw: *' -and -not (Test-Path -LiteralPath "$W\d.zip.part") -and (Fetch '/file.zip' "$W\d.zip") -and (Same "$W\d.zip"))
     $r = Fetch '/page' "$W\e.zip"; Ok 'a web page instead of a file' ($r -like 'threw: *web page*' -and -not (Test-Path -LiteralPath "$W\e.zip"))
+    Is 'which of these files exist' ((Get-ExistingWebFiles -Urls "$site/nothing", "$site/file.zip", "$site/page", "$site/busy.zip") -join ' ') "$site/file.zip"
+    Is 'none of them' (@(Get-ExistingWebFiles -Urls "$site/nothing", "$site/page").Count) 0
+    Is 'a server that refuses is not one without the file' $(try { Get-ExistingWebFiles -Urls "$site/nothing", "$site/busy.zip" } catch { $_.Exception.Message }) 'localhost refuses to answer right now (503)'
     $r = Fetch '/nothing' "$W\f.zip"; Ok 'not there' ($r -like 'threw: *404*' -and -not (Test-Path -LiteralPath "$W\f.zip"))
 } catch { Ok "the download code broke off: $_" $false } finally { $listener.Stop(); $listener.Close(); $server.Dispose() }
 

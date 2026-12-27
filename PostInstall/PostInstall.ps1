@@ -293,7 +293,10 @@ if ($sel.ShowChecklist) {
         if ($g.Key -eq 'nvidia-driver') {
             # Not when there is a step for it already, and not the FoxOS folder when nothing in it supports this card.
             if (@($script:Results | Where-Object { $_.Task -like 'NVIDIA driver*' -and $_.Status -in 'Failed', 'Manual' }).Count) { continue }
-            if ($nvUnfit -and -not $nvDrivers.Count) { $url = $settings.Nvidia.DriverPageUrl; $title = "Install the NVIDIA driver $(if ($nvOfficial) { "$($nvOfficial.Version) " })from nvidia.com (the FoxOS drivers don't support this card)" }
+            if (-not $nvDrivers.Count -and ($nvUnfit -or ($nvListFailed -and $nvOfficial.Ended))) {
+                $url = $settings.Nvidia.DriverPageUrl
+                $title = "Install the NVIDIA driver $(if ($nvOfficial) { "$($nvOfficial.Version) " })from nvidia.com$(if ($nvUnfit) { " (the FoxOS drivers don't support this card)" })"
+            }
         }
         $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $title"; Url = $url; Note = ''; Details = (@($g.Details) -join "`n") })
     }
@@ -303,11 +306,8 @@ if ($sel.ShowChecklist) {
 # The same list as a page on the Desktop: it is still there after a restart, and holds the report for support.
 $appVersion = (Get-AppVersion -AppDir $here).ToString(3)
 $report = Get-SupportReport -Hw $hw -Results $script:Results -Version $appVersion -Elapsed $elapsed -LogFile $script:LogFile
-$stepsFile = ''
-if ($checklist.Count) {
-    $stepsFile = Save-StepsPage -Html (ConvertTo-StepsPage -Steps $checklist -Results $script:Results -Report $report -Version $appVersion -HelpUrl $settings.SupportUrl -LogFile $script:LogFile)
-    if ($stepsFile) { Write-Log "Everything that is left is saved on the Desktop: $stepsFile" 'Ok' }
-}
+$stepsFile = Save-StepsPage -OnlyUpdate:($checklist.Count -eq 0) -Html (ConvertTo-StepsPage -Steps $checklist -Results $script:Results -Report $report -Version $appVersion -HelpUrl $settings.SupportUrl -LogFile $script:LogFile)
+if ($stepsFile) { Write-Log "Everything that is left is saved on the Desktop: $stepsFile" 'Ok' }
 
 $action = 'Close'
 if ($SnapshotDir -or -not $SelectionFile) {

@@ -646,7 +646,8 @@ function Show-PostInstallGui {
         $gpuFlow.Controls.Add($cbAmdPage)
     }
     if (-not $Hw.HasNvidia -and -not $Hw.HasAmdGpu) {
-        $gpuFlow.Controls.Add((New-Label -Text 'No NVIDIA or AMD graphics card detected. A driver for Intel graphics is on the Drivers tab.' -Color (Get-UiColor 'Dim')))
+        $has = @($Catalog.Items | Where-Object Category -eq 'Graphics').Count
+        $gpuFlow.Controls.Add((New-Label -Text ('No NVIDIA or AMD graphics card detected - nothing to do here.' + $(if ($has) { ' The driver for your graphics is on the Drivers tab.' })) -Color (Get-UiColor 'Dim')))
     }
 
     # ---------------- Apps tab

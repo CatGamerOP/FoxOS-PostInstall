@@ -9,6 +9,7 @@
 
 $script:Results   = New-Object System.Collections.Generic.List[object]
 $script:Manual    = New-Object System.Collections.Generic.List[object]
+$script:Cleared   = New-Object System.Collections.Generic.List[string]   # see Clear-TaskResult
 $script:UA        = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
 $script:IsDryRun    = $false
 $script:LogFile   = $null
@@ -119,9 +120,10 @@ function Add-ManualStep {
     $script:Manual.Add([pscustomobject]@{ Title = $Title; Url = $Url; Note = $Note; Details = $Details; Task = $Task })
 }
 
-# Takes back what Add-Result and Add-ManualStep said about a task, because another way worked.
+# Takes back what Add-Result and Add-ManualStep said about a task, because another way worked. (In the log it stays.)
 function Clear-TaskResult {
     param([Parameter(Mandatory)][string]$Task)
+    $script:Cleared.Add($Task)
     foreach ($list in $script:Results, $script:Manual) {
         for ($i = $list.Count - 1; $i -ge 0; $i--) { if ($list[$i].Task -eq $Task) { $list.RemoveAt($i) } }
     }
@@ -183,6 +185,7 @@ function Get-ExistingWebFiles {
     $client = New-Object Net.Http.HttpClient
     $found = New-Object System.Collections.Generic.List[string]
     $answers = 0
+    $refused = 0
     $problem = 'no answer'
     try {
         $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
@@ -200,12 +203,14 @@ function Get-ExistingWebFiles {
                 }
                 $r = $tasks[$k].Result
                 $answers++
+                if ([int]$r.StatusCode -in 401, 403, 429 -or [int]$r.StatusCode -ge 500) { $refused = [int]$r.StatusCode }
                 if ($r.IsSuccessStatusCode -and [string]$r.Content.Headers.ContentType -notlike 'text/html*') { $found.Add($part[$k]) }
                 $r.Dispose()
             }
             if (-not $answers) { throw $problem }   # unreachable: don't wait for the rest too
         }
     } finally { $client.Dispose() }
+    if (-not $found.Count -and $refused) { throw "$(([uri]$Urls[0]).Host) refuses to answer right now ($refused)" }
     return $found.ToArray()
 }
 

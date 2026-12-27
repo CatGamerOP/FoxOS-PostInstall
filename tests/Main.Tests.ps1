@@ -52,7 +52,7 @@ foreach ($n in 'Start-Process', 'Stop-Process', 'Set-TimeZone', 'Set-Service', '
     Set-Item -LiteralPath "function:$n" -Value ([scriptblock]::Create("`$global:Trace.Add('FORBIDDEN $n ' + (`$args -join ' '))"))
 }
 function Test-IsAdmin { return $true }
-function Test-Internet { return $true }
+function Test-Internet { return -not $global:Offline }
 function Get-WebText { param($Url) throw "a test asked for $Url" }
 function Get-WebJson { param($Url) if ($Url -notlike '*/rustdesk/*') { throw "a test asked for $Url" }; return [pscustomobject]@{ tag_name = '1.5.5'; assets = @([pscustomobject]@{ name = 'rustdesk-1.5.5-x86_64.msi'; browser_download_url = 'https://x/rustdesk.msi' }) } }
 function Get-ExistingWebFiles { param($Urls) return @($Urls)[0] }
@@ -112,9 +112,10 @@ $global:Choices = [pscustomobject]@{ Drivers = @('https://x/audio.zip'); Drivers
     Nvidia = [pscustomobject]@{ DriverMethod = 'Official'; DriveFileId = ''; DriveFileName = ''; OfficialVersion = '582.78'; OfficialUrl = 'https://us.download.nvidia.com/x.exe'; ControlPanel = $true; Profile = $true; App = $false }; AmdDriverPage = $false
     Apps = @('Discord', 'Battle.net', 'Razer Synapse 4', 'Steam'); TimeZoneId = 'W. Europe Standard Time'; SyncClock = $true; Rgb = $true; DiscordDebloat = $true; DiscordOverlay = $false; SpotifyDebloat = $true; AfterburnerSettings = $true; ExitLagService = $true; NoAutostart = $true; StoreUpdates = $true; DisableIndexing = $true; ShowChecklist = $true; Reboot = $false }
 function Start-App {
-    param([string]$Kind, [hashtable]$With = @{})
+    param([string]$Kind, [hashtable]$With = @{}, [switch]$OldPage)
     $global:Trace = New-Object Collections.Generic.List[string]; $global:End = $null; $global:LeftOn = ''; $global:Autostart = @('mine')
     Get-ChildItem -LiteralPath $global:Desktop | Remove-Item -Force
+    if ($OldPage) { Set-Content -LiteralPath "$global:Desktop\FoxOS - what is left.html" -Value 'last week' }
     $all = @(& "$app\_$Kind.ps1" -NoUpdate @With *>&1)
     $script:Errors = @($all | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_ $($_.InvocationInfo.PositionMessage)" }) -join "`n"
     $script:Forbidden = @($global:Trace | Where-Object { $_ -like 'FORBIDDEN*' }) -join "`n"
@@ -148,7 +149,23 @@ Start-App 'customer'; $t = & $titles
 Ok "driver left out on purpose: the step names NVIDIA's site" (@($t -like "Step 4: Install the NVIDIA driver 582.78 from nvidia.com*").Count -eq 1)
 $global:DriveFails = $true; Start-App 'customer'; Ok 'the Google Drive folder cannot be read: the window is told' ($global:Trace[0] -eq 'window: 0 FoxOS drivers, 0 unfit, failed True, own 582.78'); $global:DriveFails = $false
 
+# ---- without internet: nothing that needs it, and no errors
+$global:Offline = $true; $global:Choices.Nvidia.DriverMethod = 'Drive'; $global:NvidiaResult = 'Manual'
+Start-App 'customer'
+Is 'offline: no errors' $script:Errors ''
+Ok 'offline: neither winget nor the Store is asked' (-not @($global:Trace | Where-Object { $_ -match '^(winget|store|clock) ' }).Count)
+Ok 'offline: the window has nothing to offer for NVIDIA' ($global:Trace[0] -eq 'window: 0 FoxOS drivers, 0 unfit, failed False, own ')
+$global:Offline = $false
+# ---- a small second run with nothing left: an old page on the Desktop doesn't go on claiming otherwise
+$few = $global:Choices | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+$few.Drivers = @(); $few.Apps = @('7-Zip'); $few.Browsers = @(); $few.OpenSupportPage = $false; $few.ShowChecklist = $false; $few.Nvidia.DriverMethod = 'Skip'; $few.Nvidia.ControlPanel = $false; $few.Nvidia.Profile = $false
+$all = $global:Choices; $global:Choices = $few
+Start-App 'customer'; Is 'nothing left: no page is made' "steps $($global:End.Steps.Count), page '$($global:End.File)', on the Desktop $(@(Get-ChildItem -LiteralPath $global:Desktop).Count)" "steps 0, page '', on the Desktop 0"
+Start-App 'customer' -OldPage; Ok 'nothing left: an old page is brought up to date' ((Get-Content -LiteralPath "$W\Desktop\FoxOS - what is left.html" -Raw) -match 'Nothing\. Have fun!')
+$global:Choices = $all
+
 # ---------------- a dry run with everything ticked: the real steps, and none of them may touch the PC
+$drive = $env:SystemDrive; $env:SystemDrive = "$W\drive"   # should the indexing step ever forget that this is a dry run
 $apps = @(Get-Content -LiteralPath "$app\config\apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json); $set = Get-Content -LiteralPath "$app\config\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $global:Choices.Apps = @($apps | ForEach-Object { $_ } | ForEach-Object Name); $global:Choices.Browsers = @($set.Browsers | ForEach-Object Key)
 foreach ($method in 'Official', 'Drive', 'NVCleanstall') {
@@ -163,6 +180,8 @@ $log = Get-Content -LiteralPath (Get-ChildItem -LiteralPath "$W\data\FoxOS-PostI
 $result = @($log | Where-Object { $_ -match '^\[[\d:]+\] .{4}(OK|Skipped|Failed|Manual)  +\S' })
 Ok "dry run: a result for every app and browser ($($result.Count))" ($result.Count -ge $global:Choices.Apps.Count + $global:Choices.Browsers.Count)
 Is 'dry run: nothing failed' (@($result | Where-Object { $_ -match '\] .{4}Failed' -and $_ -notmatch 'profile import' }) -join "`n") ''   # the profile lies in the FoxOS folders, which aren't here
+
+$env:SystemDrive = $drive
 
 # ---------------- Install.ps1 for an image: all files, and a shortcut that starts the app as administrator
 $image = "$W\image (1)"; [void][IO.Directory]::CreateDirectory($image)
