@@ -76,7 +76,13 @@ foreach ($p in $packages) {
 }
 Ok "there are driver packages to look at ($(@($packages).Count), $n devices)" ($n -gt 300)
 # Left out: two HP rack parts and a tape drive in Windows' own scsidev.inf and tape.inf, whose SCSI IDs hold a ; or a space.
-Is "devices of their own package that are refused (of $n)" (@($refused | Where-Object { $_ -notmatch ': SCSI\\.*[\s;]' } | Select-Object -First 10) -join "`n") ''
+$wrong = @($refused | Where-Object { $_ -notmatch ': SCSI\\.*[\s;]' } | Select-Object -First 10)
+Is "devices of their own package that are refused (of $n)" ($wrong -join "`n") ''
+# The lines about them, to see what the app doesn't understand.
+foreach ($w in $wrong | Select-Object -First 3) {
+    $dir, $id = $w -split ': ', 2; $part = [regex]::Match($id, '(DEV|PID)_[0-9A-Fa-f]{4}').Value; if (-not $part) { $part = $id.Split('\')[1] }
+    ($packages | Where-Object { $_.Dir.Name -eq $dir }).Text -split '\r?\n' | Where-Object { $_.Contains($part) } | Select-Object -First 6 | ForEach-Object { Write-Output "     $id in the .inf: $($_.Trim())" }
+}
 Is "devices of other packages that are accepted (of $others)" (@($accepted | Select-Object -First 10) -join "`n") ''
 Write-Output "   ($(@($packages).Count) packages, $n devices of their own, $others of others)"
 Complete-Tests
