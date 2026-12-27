@@ -10,6 +10,7 @@
 $script:Results   = New-Object System.Collections.Generic.List[object]
 $script:Manual    = New-Object System.Collections.Generic.List[object]
 $script:Cleared   = New-Object System.Collections.Generic.List[string]   # see Clear-TaskResult
+$script:NotThereYet = New-Object System.Collections.Generic.List[object]   # see Update-LateApps
 $script:UA        = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
 $script:IsDryRun    = $false
 $script:LogFile   = $null
@@ -625,6 +626,7 @@ function Install-WingetPackage {
     $code = $p.ExitCode
 
     if ($code -eq 0 -and $App -and -not (Confirm-AppInstalled -App $App)) {
+        $script:NotThereYet.Add($App)
         $why = if ($App.Clicks) { 'its installer is open now and needs your clicks' } else { "winget is done, but $Name isn't among the installed apps - look for an installer window that is still open" }
         Add-Result -Task $Name -Status Manual -Detail $why -Url $url
         Add-ManualStep -Title "Finish installing $Name" -Task $Name -Url $url -Note $(if ($App.Clicks) { 'click through its installer; if you closed it, get it here' } else { $why })

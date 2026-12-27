@@ -262,6 +262,7 @@ if (($sel.StoreUpdates -and $online) -or $sel.DisableIndexing) {
 
 # ---------------------------------------------------------------- summary
 
+Update-LateApps
 $elapsed = $clock.Elapsed
 Write-Log ('Done in {0:00}:{1:00}' -f [math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds) 'Title'
 foreach ($r in $script:Results) {

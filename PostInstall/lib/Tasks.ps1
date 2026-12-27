@@ -92,7 +92,7 @@ function Install-Browser {
         Write-Log "The Browsers folder installer did not finish (exit code $code) - trying winget." 'Warn'
     }
     # (as an entry of apps.json, so that winget's OK is checked: the browser has to be there)
-    $app = [pscustomobject]@{ Name = $name; Url = [string]$Browser.Url; Detect = $Browser.DetectPaths }
+    $app = [pscustomobject]@{ Name = $name; Id = $wingetId; Url = [string]$Browser.Url; Detect = $Browser.DetectPaths }
     if ($wingetId -and (Install-WingetPackage -Id $wingetId -Name $name -App $app)) { return $true }
     if ($local -and $Browser.PreferWinget) {
         Write-Log 'Opening the installer from the Browsers folder - please click through it.' 'Warn'
@@ -730,7 +730,20 @@ function Confirm-AppInstalled {
         if ($i) { Start-Sleep -Seconds 2 }
         if (@(Get-InstalledApps -Apps @($App)).Count) { return $true }
     }
-    return $false
+    # Its maker may have given it another name; winget knows its packages by more than that.
+    return [bool]($App.Id -and $App.Source -ne 'msstore' -and (Test-WingetInstalled -Id $App.Id))
+}
+
+# Some installers go on in the background after they have told winget that they are done (iCUE), and others wait for clicks. Looks
+# again for the apps that weren't there right away, and corrects the result of those that are now.
+function Update-LateApps {
+    foreach ($a in $script:NotThereYet.ToArray()) {
+        if (-not (Confirm-AppInstalled -App $a -Tries 1)) { continue }
+        [void]$script:NotThereYet.Remove($a)
+        Clear-TaskResult -Task $a.Name
+        Add-Result -Task $a.Name -Status OK -Detail 'took a little longer'
+        if ($a.After) { Add-ManualStep -Title $a.After -Url $a.AfterUrl }
+    }
 }
 
 # Installs the picked apps one after the other. -Then: app name -> what to do right after it was installed.
@@ -767,6 +780,7 @@ function Install-SelectedApps {
         }
     }
     try { $Host.UI.RawUI.WindowTitle = $title } catch {}
+    Update-LateApps
 }
 
 # ---------------------------------------------------------------- OpenRGB + PawnIO

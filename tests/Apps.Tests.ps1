@@ -16,6 +16,7 @@ exit /b %id:~4%
 function Get-WingetPath { return $fake }
 $script:Have = @()   # apps that "are installed" after winget ran
 function Get-InstalledApps { param($Apps) return @($Apps | ForEach-Object Name | Where-Object { $script:Have -contains $_ }) }
+$script:RealConfirm = ${function:Confirm-AppInstalled}
 function Confirm-AppInstalled { param($App, $Tries) return $script:Have -contains $App.Name }
 function App { param($Name, $Id, [hashtable]$More = @{}) $h = [ordered]@{ Name = $Name; Id = $Id; Url = "https://example.com/$Name" }; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; return [pscustomobject]$h }
 function Install { param($App, [double]$Minutes = 1) Clear-Results; [void](Install-WingetPackage -Id $App.Id -Name $App.Name -App $App -Location ([string]$App.Location) -TimeoutMinutes $Minutes 6>$null); return "$(Get-ResultText) [$($script:Manual.Count) step]" }
@@ -35,6 +36,19 @@ Is 'an installer that never ends is stopped' $hang 'Failed Hang: stopped after 0
 Ok "... in time ($([int]$sw.Elapsed.TotalSeconds) s) and with everything it had started" ($sw.Elapsed.TotalSeconds -lt 15 -and -not @(Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object CommandLine -match '-n 40 127'))
 Remove-Item -LiteralPath (Join-Path $script:Tmp 'calls.txt'); [void](Install (App 'Folder' 'exit0' @{ Location = '%ProgramFiles(x86)%\Battle.net' }))
 Ok 'install folder with spaces reaches winget' ((Get-Content -LiteralPath (Join-Path $script:Tmp 'calls.txt') -Raw).Contains("--location ""${env:ProgramFiles(x86)}\Battle.net"""))
+
+# ---------------- an installer that goes on in the background (iCUE), and one that waits for clicks (Razer)
+$script:NotThereYet.Clear(); $script:Have = @()
+Clear-Results; foreach ($a in (App 'iCUE' 'exit0' @{ After = 'iCUE: log in' }), (App 'Razer' 'exit0' @{ Clicks = $true })) { [void](Install-WingetPackage -Id $a.Id -Name $a.Name -App $a 6>$null) }
+Is 'not there right away' "$(@($script:Results | ForEach-Object Status) -join ' ') [$(@($script:Manual | ForEach-Object Title) -join ', ')]" 'Manual Manual [Finish installing iCUE, Finish installing Razer]'
+$script:Have = @('iCUE'); Update-LateApps 6>$null
+Is 'there when looked at again: the result is corrected, its step makes room for the login' "$(@($script:Results | ForEach-Object { "$($_.Task) $($_.Status)" }) -join ', ') [$(@($script:Manual | ForEach-Object Title) -join ', ')]" 'Razer Manual, iCUE OK [Finish installing Razer, iCUE: log in]'
+Update-LateApps 6>$null; Is 'only once' $script:Results.Count 2
+$script:Have = @('iCUE', 'Razer'); Update-LateApps 6>$null; Is 'clicked through in the meantime' (Get-ResultText) 'OK Razer: took a little longer'
+$sure = ${function:Confirm-AppInstalled}; Set-Item function:Confirm-AppInstalled $script:RealConfirm
+function Test-WingetInstalled { param($Id) return $Id -eq 'Known.ToWinget' }; $script:Have = @()
+Ok 'another name than expected: winget still knows it' ((Confirm-AppInstalled -App (App 'Renamed' 'Known.ToWinget') -Tries 1) -and -not (Confirm-AppInstalled -App (App 'Gone' 'x') -Tries 1))
+Set-Item function:Confirm-AppInstalled $sure
 
 # ---------------- order, and what comes right after an app
 Clear-Results; Remove-Item -LiteralPath (Join-Path $script:Tmp 'calls.txt'); $script:Have = @('Discord', 'Steam'); $script:Then = 0
