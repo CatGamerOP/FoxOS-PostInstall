@@ -3,7 +3,7 @@
 Both run in Windows PowerShell 5.1 and need nothing installed. They change nothing on the PC: everything they write goes to
 a folder of their own in TEMP, and downloads, installers and GitHub's answers are made up in the tests.
 
-**Does the app still work the way it should?** All tests, several at once, about 25 seconds:
+**Does the app still work the way it should?** All tests, several at once, about 40 seconds:
 
 ```
 powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
@@ -14,12 +14,17 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | Test | What it checks |
 | --- | --- |
 | Config | no syntax errors, the app list and settings are complete, what older copies need for updating is there |
+| Trust | what may run as administrator: signatures, fingerprints, the work folder that only administrators can change |
 | Drivers, Catalog | which devices are looked up, which driver is newer, what is offered and ticked (made-up devices) |
-| DriverFit | a package that fits a device is never refused: small examples, then the packages Windows keeps on this PC (`-All` for every one) |
-| Nvidia | the right driver per card, and an honest result when its installer was closed |
-| Apps | results, time limit and order of the installs, browsers, scripts that ask something, Discord's modules |
-| Autostart | which programs are kept from starting with Windows, and which are left alone |
-| Main | the whole app from start to end with a made-up PC, a dry run that must not change anything, `Install.ps1` for an image, and that every function that is called exists |
+| DriverFit | a package that fits a device is never refused, and one that doesn't is: small examples, then the packages Windows keeps on this PC (`-All` for every one) and the drivers in use |
+| DriverInstall | packages that would change other devices too, which installer of a package is started, and the result for every device |
+| Nvidia | the right driver per card, only known FoxOS drivers, and an honest result when its installer was closed |
+| Apps | results, time limit and order of the installs, browsers, RustDesk from GitHub |
+| Scripts | the FoxOS scripts from the Desktop folders: they never wait, their result is what they have changed, Discord's modules |
+| Autostart | which programs are kept from starting with Windows, which are left alone, and undoing it |
+| Main | the whole app from start to end with a made-up PC, the restart, `Install.ps1` for an image, and that every function that is called exists |
+| Modes, Choices | a dry run and pictures that must not change anything, runs with saved choices, files that are refused |
+| Review | the script of the independent review of 1.4.0: its nine faults stay fixed |
 | Update | the self-update: folders, installed copies, files in use, two windows, broken releases, what is kept |
 | OldVersions | every version since 1.2.0 (from the git tags) updates itself to this one, also after an update that was cut off at any file |
 | Download | the real download code against a small web server on this PC: resuming, cut-off files, web pages instead of files |
@@ -33,7 +38,8 @@ powershell -ExecutionPolicy Bypass -File tests\Check-Sources.ps1
 ```
 
 `GONE` is an alarm: an address or package that isn't there any more, or a source that answers without what the app looks for (a
-renamed file, a changed page). So is a run in which most sources can't be reached. `unclear` isn't: a server that refuses or is
+renamed file, a changed page), or a new FoxOS NVIDIA driver on Google Drive that isn't on the list of known ones yet
+(`tools\Add NVIDIA driver.bat`). So is a run in which most sources can't be reached. `unclear` isn't: a server that refuses or is
 busy right now. Some websites always refuse scripts; they are named in one line. Add `-Verbose` to list what is fine.
 
 GitHub runs both every Monday, and the tests on every push (`.github\workflows\checks.yml`), and sends an e-mail when one

@@ -26,13 +26,17 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
 - runs the browser, Discord and Spotify tweaks, applies the guide's MSI Afterburner settings and disables the
   ExitLag service
 - keeps the apps it installed from starting with Windows, except mouse, keyboard and RGB software and others that have to run to
-  do their job. Each one can be turned on again in Task Manager > Startup apps (ExitLag and Samsung Magician: in their settings)
+  do their job. Each one can be turned on again in Task Manager > Startup apps (ExitLag and Samsung Magician: in their settings).
+  Other programs are left alone
 - updates the Microsoft Store apps and turns off content indexing on C:
 - ends with a checklist of what still needs you (logins, settings to change by hand, anything that failed and what to do
   about it). Each settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers
   (motherboard, monitor, Realtek audio), Microsoft Store and Notepad, Discord, Spotify, Steam, Epic Games, OBS, ExitLag, Chrome,
   Brave and Firefox. The same list is saved on the Desktop as **FoxOS - what is left**, so it is still there after a restart,
   with a short report to copy and send in the FoxOS Discord when something didn't work
+
+Installers are only started when it is certain who made them: by their digital signature or by the fingerprint their publisher
+gives for them. The app's own updates are checked the same way.
 
 No Discord customer role is needed: everything from the customer channels is in the script. The window is black by default.
 

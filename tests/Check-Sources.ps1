@@ -165,17 +165,24 @@ foreach ($u in $settings.PostInstallGuideUrl, $settings.AmdGpuDriverUrl, $settin
 foreach ($l in $settings.Credits.Links) { if ($l.Url -notmatch 'discord\.gg') { $links[[string]$l.Url] = "link to $($l.Name)" } }
 foreach ($a in $apps | Where-Object GitHub) {
     Try-Source "$($a.Name) (GitHub: $($a.GitHub))" {
-        $h = @{}; if ($env:GITHUB_TOKEN) { $h['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
-        $rel = Get-WebJson -Url "https://api.github.com/repos/$($a.GitHub)/releases/latest" -Headers $h
+        $rel = Get-GitHubRelease -Repo $a.GitHub
         $x = @($rel.assets | Where-Object { [string]$_.name -match $a.Asset }) | Select-Object -First 1
         if (-not $x) { throw "release $($rel.tag_name) has no file like $($a.Asset)" }
+        if (-not (Get-DigestSha256 $x.digest)) { throw "GitHub gives no SHA-256 for $($x.name): the app would refuse it" }
         $files[[string]$x.browser_download_url] = $a.Name; $rel.tag_name
     }
 }
 Try-Source "this app's own update" {
     $r = Get-LatestRelease -Config $settings.Update; $x = @($r.assets | Where-Object name -eq $settings.Update.Asset) | Select-Object -First 1
     if (-not $x) { throw "release $($r.tag_name) has no $($settings.Update.Asset): no copy can update itself" }
+    if (-not (Get-DigestSha256 $x.digest)) { throw 'GitHub gives no SHA-256 for it: no copy from 1.4.1 on would update itself' }
+    $script:Own = @{ Tag = $r.tag_name; Digest = $x.digest }
     $files[[string]$x.browser_download_url] = "this app's update package"; $r.tag_name
+}
+Try-Source "the same on GitHub's page, for when its API refuses" {
+    $x = @(Get-ReleasePageAssets -Repo $settings.Update.Repo -Tag $script:Own.Tag | Where-Object name -eq $settings.Update.Asset) | Select-Object -First 1
+    if (-not $x -or $x.digest -ne $script:Own.Digest) { throw "the page of $($script:Own.Tag) looks different than the app expects: it names '$($x.digest)'" }
+    $script:Own.Tag
 }
 
 # ---------------- driver sources
@@ -194,6 +201,12 @@ Try-Source 'NVIDIA drivers in the FoxOS Google Drive folder' {
     if ($a.Type -like 'text/html*' -and $a.Text -notmatch '<input type="hidden" name="id"') { throw "$($d[0].Name): $(if ($a.Text -match 'Too many users|quota') { 'its download limit is used up for now' } else { 'a page that the app does not know' })" }
     @($d | ForEach-Object Version) -join ', '
 }
+# The app only starts drivers whose SHA-256 is on its list: a new one in the folder that isn't, no customer gets.
+$known = @()
+Try-Source 'the list of FoxOS drivers on GitHub' { $script:known = @(Get-WebJson -Url $settings.Nvidia.KnownDriversUrl | ForEach-Object { $_ }); if (-not $script:known.Count) { throw 'it is empty' }; "$($script:known.Count) drivers" }
+$inFolder = @(try { Get-NvidiaDriveDrivers -FolderId $settings.Nvidia.DriveFolderId -Known $known } catch { })
+$missing = @($inFolder | Where-Object { -not $_.Sha256 }); $newest = $inFolder | Where-Object { -not $_.Studio } | Select-Object -First 1
+if ($known.Count) { foreach ($m in $missing) { Note "$($m.Name) in the FoxOS Google Drive folder" $(if ($m.Id -eq $newest.Id) { 'gone' } else { 'unclear' }) 'the app does not offer it: its SHA-256 is not on the list. Drag the file onto tools\Add NVIDIA driver.bat' } }
 Try-Source 'AMD chipset software (amd.com)' { $d = Get-AmdChipsetDriver; $a = (Get-Answers -Urls $d.Url -Headers $d.Headers)[$d.Url]; if ($a.State -ne 'ok' -or $a.Type -like 'text/html*') { throw "$($d.Url): $($a.Why)" }; $d.Version }
 Try-Source 'board drivers from asus.com' { $d = @(Get-AsusDrivers -Product 'ROG STRIX B650E-F GAMING WIFI'); if ($d.Count -lt 5) { throw "only $($d.Count) drivers" }; $files[$d[0].Url] = 'ASUS driver'; "$($d.Count) drivers" }
 Try-Source 'board drivers from asrock.com' { $d = @(Get-AsrockDrivers -Product 'B650M Pro RS' -CpuVendor 'AMD'); if ($d.Count -lt 3) { throw "only $($d.Count) drivers" }; $files[$d[0].Url] = 'ASRock driver'; "$($d.Count) drivers" }

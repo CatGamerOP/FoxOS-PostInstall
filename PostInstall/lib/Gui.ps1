@@ -732,7 +732,7 @@ function Show-PostInstallGui {
     $grpRgb, $inRgb = New-Group -Text 'RGB (guide step 9)' -Width ($wide - 20)
     $rgbBoth = [bool]($RgbInstalled -and $RgbInstalled.OpenRgb -and $RgbInstalled.PawnIo)
     $rgbSvcOn = [bool]($RgbInstalled -and $RgbInstalled.OpenRgbServiceOn)
-    $rgbText = 'Install OpenRGB (latest release from openrgb.org, without its background service) and PawnIO'
+    $rgbText = 'Install OpenRGB (without its background service) and PawnIO'
     $rgbTip = 'OpenRGB is installed without the Windows service that would run it in the background all the time; if that service exists, it is stopped and disabled. Open OpenRGB as administrator for RAM and motherboard RGB.'
     if ($rgbBoth -and $rgbSvcOn) {
         $rgbText += ' (both installed - turns off the OpenRGB service)'

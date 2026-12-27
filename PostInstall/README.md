@@ -30,9 +30,9 @@ Public Desktop or `C:\Users\Default\Desktop`.
 
 When the app starts and is online, it asks GitHub for the latest release (`Update` in `config\settings.json`: `Repo`,
 `Asset`, `Enabled`). GitHub's API allows 60 requests an hour per internet address; when it doesn't answer, the release
-page tells the version. If the release tag is newer than `version.txt`, the app:
-1. downloads `FoxOS-PostInstall.zip`, checks the SHA-256 that GitHub's API lists for it (when only the release page
-   answered, there is none), and unpacks it
+page tells the version and the SHA-256. If the release tag is newer than `version.txt`, the app:
+1. downloads `FoxOS-PostInstall.zip`, checks the SHA-256 that GitHub's API or the release page gives for it, and unpacks it.
+   Without a SHA-256, or when it doesn't fit, nothing is updated and this version runs
 2. backs up the files it replaces, copies the new ones over them and writes the tag into `version.txt`
 3. starts the new version in the same window.
 
@@ -64,6 +64,30 @@ For a new release:
 - `tests\Run-Tests.ps1` checks all of this with every version since 1.2.0, `tests\Check-Sources.ps1` whether every download is
   still there (see `tests\README.md` in the repository; the release zip doesn't hold them).
 
+## What it starts as administrator
+
+The app has all rights on the PC, and everything it starts gets them too. So a file is only started when it is certain whose
+it is. If it isn't, it is deleted (a download) or left alone (a file on the Desktop), and the result says why.
+
+- **Installers** need their maker's valid digital signature: the browser installers from `Browsers` (otherwise winget installs
+  the browser), NVIDIA's own driver, NVCleanstall, ExitLag, Medal, Spotify, RustDesk, and installers in driver packages (known
+  ones only from AMD, Intel or ASUS; others from any maker Windows trusts). Drivers without an installer are checked by Windows.
+- **winget** checks the SHA-256 of what it installs. winget itself, this app's updates and RustDesk come from GitHub and have
+  to have the SHA-256 that GitHub gives for them.
+- **The FoxOS NVIDIA drivers** have no signature, since parts are taken out. Only those whose SHA-256 is in
+  `config\nvidia-drivers.json` are offered. The app reads that list from GitHub each time, so a new driver doesn't need a new
+  version of the app: drag its .exe onto `tools\Add NVIDIA driver.bat` in the repository, before or after uploading it. Until then
+  it isn't offered (the GPU tab names it), and the weekly check sends an e-mail about it.
+- **The tweak scripts and NVIDIA Profile Inspector** in the FoxOS Desktop folders have no signature either. On FoxOS they run as
+  they are: it signs in with Windows' built-in Administrator account, where every program has all rights anyway. With any other
+  account a program without those rights could have changed them, so there only files whose SHA-256 is in
+  `config\desktop-files.json` run, from a copy in the work folder. After changing one in the image:
+  `tools\Update-KnownFiles.ps1 -Desktop "<image>\Users\Default\Desktop"`.
+- **The work folder** (`%ProgramData%\FoxOS-PostInstall`) can only be changed by administrators. A download from an earlier run is
+  used again only when it is still the same file.
+- **An installed copy** of the app lies in Program Files, where only administrators can change it. A copy in any other folder can
+  be changed by every program of the account, so on a PC that isn't FoxOS better install it.
+
 ## What it does
 
 1. Detects motherboard, CPU, GPU, network adapters and devices without drivers.
@@ -90,19 +114,24 @@ For a new release:
      Windows starts from them), sound that runs on Windows' driver, updates for mice, headsets and other peripherals (their
      maker's app looks after those) and for sound add-ons such as Realtek's or Dolby's (they belong to the installed sound
      driver). Up-to-date drivers are named on the Drivers tab and in the log.
+   - Windows gives a package to every device its .inf files list. So a package that would also change a working device from that
+     second list (a RAID driver that also covers the SSD Windows starts from) isn't ticked, and the row says what else it would change.
+     Parts of a package that are only for devices it wasn't picked for are left out.
    - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
-   - After installing, the script checks the driver each device uses now and reports what really happened: the new
-     version, "Skipped - nothing newer in the package" when the package held the driver already installed, or Failed
-     when Windows kept its own; then the checklist has the Device Manager steps.
+   - After installing, the script checks every device the package was picked for, which driver it uses now and whether it works, and
+     reports what really happened: the new version, "Skipped - nothing newer in the package" when the package held the driver
+     already installed, "only 1 of 2 devices have it", or Failed when Windows kept its own; then the checklist has the Device
+     Manager steps and the support page.
    - Then it scans for new devices and installs their drivers too, until no new ones turn up (checkbox on the Drivers tab,
      on by default). Example: Intel's ME driver adds two or three software devices ("Generic software component" in Device
-     Manager) that need drivers of their own. Whatever still has no driver at the end is listed in the checklist with its
-     hardware ID and the reason (no driver found, installing failed, catalog busy).
+     Manager) that need drivers of their own. A package that would also change a device that was there before is left to you. Whatever
+     still has no driver at the end is listed in the checklist with its hardware ID and the reason (no driver found, installing
+     failed, catalog busy).
 3. Shows a window with tabs (Drivers, Browser, GPU, Apps, System & Tweaks) to choose what to do. The window is black
    by default; set `"Theme": "Light"` in `config\settings.json` (or run with `-Theme Light`) for the light one.
    NVIDIA: the FoxOS stripped drivers are listed live from the public FoxOS Google Drive folder (`Nvidia.DriveFolderId`),
    newest Game Ready driver first. The chosen one is downloaded (resumes if the connection drops), then its installer
-   opens. It's ticked when there's no NVIDIA driver or the Drive has a newer one than installed. If Google refuses the
+   opens (see "What it starts as administrator"). It's ticked when there's no NVIDIA driver or the Drive has a newer one than installed. If Google refuses the
    download (its daily download limit for a popular file), the folder opens in the browser instead.
    Only drivers that support the card are listed: NVIDIA is asked for its newest driver for the card's device ID, like the
    NVIDIA App does. Cards whose support has ended (GTX 900 and 10: 582.x, GTX 600 and 700: 475.x) don't get anything newer than
@@ -131,8 +160,7 @@ For a new release:
    listing in the Microsoft Store; if that fails, the guru3d download page opens at the end.
    Remote Desktop: AnyDesk, RustDesk, Parsec and TeamViewer, none ticked by default. RustDesk isn't in winget, so its
    latest .msi comes from RustDesk's GitHub releases and is installed silently.
-   Spotify, ExitLag and Medal are installed silently with their makers' own installers, started only when they carry the
-   maker's valid digital signature. winget can't do it: it doesn't have ExitLag, its Medal version is from 2024 and no
+   Spotify, ExitLag and Medal are installed silently with their makers' own installers. winget can't do it: it doesn't have ExitLag, its Medal version is from 2024 and no
    longer online, and it refuses to install Spotify as administrator (0x8A150056), which FoxOS always is, since it signs in
    with the built-in Administrator account. ExitLag brings out a new version every few weeks and has no "latest" link, so
    the script asks its download server for the version numbers that can follow the one in `config\apps.json` and takes
@@ -148,16 +176,20 @@ For a new release:
    updater installs about six modules, then Discord starts and asks for as many more. Its updater log
    (`%APPDATA%\discord\logs`) shows when that is over, usually after 15 to 40 seconds; if it isn't after two minutes, the
    script runs at the end instead.
+   What a tweak script reports is the exit code of just any of its lines, so what counts is whether its work is done: the services,
+   settings and files it names, the parts of Discord, the languages of Spotify.
    Also on the System & Tweaks tab, ticked by default:
    - installed apps don't start with Windows: the autostart entries that came with the browsers and apps are switched off
      the way Task Manager does it, so Task Manager > Startup apps turns each one on again. Scheduled tasks that do nothing
-     but start a program at sign-in (ExitLag, Samsung Magician) are disabled too; those programs have a setting for it. Left
-     on: what the drivers bring along or lies in the Windows folder, services, updaters, and programs that have to run to do
-     their job (mouse, keyboard and RGB software, volume control, Process Lasso, Parsec; `AutostartKeep` in
-     `config\settings.json`).
+     but start a program at sign-in (ExitLag, Samsung Magician) are disabled too; those programs have a setting for it. An entry
+     counts as an app's when its program lies in the folder the app was installed to (or when `Autostart` in `config\apps.json`
+     names it). Everything else stays on, also when it appeared during the run, and the result names it. Left on as well: what
+     lies in the Windows folder, services, updaters, and programs that have to run to do their job (mouse, keyboard and RGB
+     software, volume control, Process Lasso, Parsec; `AutostartKeep` in `config\settings.json`). What was switched off is
+     written down in `Logs\autostart-changes.json` in the work folder; `PostInstall.ps1 -RestoreAutostart` switches all of it on again.
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
      itself is on the Apps tab). Afterburner is closed first if it's running.
-   - guide step 9: OpenRGB (latest release from openrgb.org, winget if that fails) and PawnIO. OpenRGB is installed
+   - guide step 9: OpenRGB and PawnIO, both with winget. OpenRGB is installed
      without its background Windows service (MSI property `INSTALLLEVEL=1`; OpenRGB 1.1 otherwise adds an "OpenRGB"
      service that starts with Windows), and if that service exists anyway it's stopped and set to Disabled. OpenRGB
      then runs only when it's opened - as administrator for RAM and motherboard RGB. Whichever app is already installed
@@ -173,13 +205,16 @@ For a new release:
    role. The same list is saved as `FoxOS - what is left.html` on the Desktop, with boxes to tick off and a short report for
    support: the PC's parts, what failed and the last warnings, without the name of the Windows account, short enough for one
    Discord message. **Copy report** in the finish window copies it too.
+   "Restart the PC automatically" asks for a minute first, doesn't close programs with unsaved work by force, and doesn't restart
+   while something may still be installing; then it is a step on the checklist.
 
 Driver packages: known installers run silently (AMD chipset `/S`, Intel `SetupChipset`/`SetupME`/`SetupSerialIO -s`, Intel Wi-Fi/BT `-q`);
 LAN/Wi-Fi/BT/audio/Serial IO packages with .inf files and everything from the Update Catalog go through `pnputil`, also when
 the .inf files are inside a self-extracting .exe (unpacked with tar.exe or 7-Zip, never run). Only the folders for this PC are used: no WinPE / WDS
 copies, no other processor's (32-bit, ARM64), and when the package has a folder per Windows version (WIN10, WIN11,
 Win11X64...) only this version's, plus folders without a version in their name.
-Anything else opens its installer for the user.
+Anything else opens its installer for the user; when a package has several and it isn't clear which one is meant, the checklist opens
+the folder instead.
 An AMD or Intel chipset installer that ends with an unknown exit code still counts as done when Programs and Features
 shows the new version (AMD Chipset Software's `/S` returned 2 after installing every driver).
 
@@ -219,13 +254,20 @@ processor, download, install with pnputil.
 
 ```
 PostInstall.ps1 -DryRun                     # detect, look up and show the window; install nothing
-PostInstall.ps1 -SelectionFile <json>       # skip the window, reuse Logs\last-selection.json from an earlier run
+PostInstall.ps1 -SelectionFile <json>       # skip the window, use Logs\last-selection.json from an earlier run
+PostInstall.ps1 -RestoreAutostart           # let every program start with Windows again that the app has kept from it
+PostInstall.ps1 -SnapshotDir <folder>       # only make pictures of the windows for this folder
 PostInstall.ps1 -DesktopRoot <folder>       # folder holding Browsers / 1. Drivers / 2. Tweaking
 PostInstall.ps1 -Theme Light                # light window instead of the black one
 PostInstall.ps1 -NoUpdate                   # don't check GitHub for a newer version
 Install.ps1 [-NoStart]                      # install to Program Files + Desktop shortcut, then open it
 Install.ps1 -ImageRoot <folder>             # the same into a FoxOS image folder (copied over C:\)
 ```
+
+A run with `-SelectionFile` does only what the file names (a small file like `{ "Apps": [ "Steam", "7-Zip" ] }` is fine) and scans
+for new devices only when `RescanDevices` is true in it. A file that isn't all right (not there, a wrong name, a text instead of true)
+is refused before anything happens. Exit code: 0 all done, 1 something failed or isn't there any more, 2 the file can't be used.
+A dry run changes nothing: it keeps its choices in `Logs\last-dry-run.json`, not in place of the last real ones.
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
 
@@ -243,10 +285,11 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
   0x8A15005F, today Battle.net), `Clicks` marks an installer that waits for the customer, and `Portable` adds a Start menu
   shortcut for a portable package (winget doesn't make one). An app that isn't in winget can use `GitHub` (`owner/repo`) and `Asset` (a regex for the file
   name) instead of `Id`: the latest release's matching file is installed - an .msi silently, an .exe only with
-  `InstallArgs`. Or `Download`, a direct link to the maker's installer: it's run with `InstallArgs` when its digital
-  signature is valid and the name in it matches `Signer` (a regex). A version in braces in the link
+  `InstallArgs`. Or `Download`, a direct link to the maker's installer: it's run with `InstallArgs`. Both need `Signer`, a regex
+  for the name in the installer's digital signature. A version in braces in the link
   (`SetupExitLag-{5.25.0}-x64.exe`) means that version or the newest one after it. `AsUser` runs the installer as the
-  signed-in user, for apps that install into the user's profile. An app with only a `Url` gets a * in the window: its
+  signed-in user, for apps that install into the user's profile. `Autostart` (a regex) names an autostart entry that belongs to the
+  app although its program lies somewhere else (Riot Client for VALORANT). An app with only a `Url` gets a * in the window: its
   download page is in the checklist at the end.
 - `config\settings.json` - window theme, self-update (`Update`), credits and links, where customers get help (`SupportUrl`),
   programs that may start with Windows (`AutostartKeep`, a regex), browsers (local installer filter, silent args, winget
