@@ -1,5 +1,5 @@
 [
-  { "Category": "Communication", "Name": "Discord", "Id": "Discord.Discord", "Url": "https://discord.com/download", "Default": true, "After": "Discord: log in and turn off the in-game overlay (User Settings > Game Overlay)" },
+  { "Category": "Communication", "Name": "Discord", "Id": "Discord.Discord", "Autostart": "\\\\SquirrelMachineInstalls\\\\Discord\\.exe", "Url": "https://discord.com/download", "Default": true, "After": "Discord: log in and turn off the in-game overlay (User Settings > Game Overlay)" },
   { "Category": "Communication", "Name": "Vesktop (lightweight Discord)", "Id": "Vencord.Vesktop", "Url": "https://github.com/Vencord/Vesktop/releases/latest" },
   { "Category": "Communication", "Name": "Telegram", "Id": "Telegram.TelegramDesktop", "Url": "https://desktop.telegram.org/", "Match": "^Telegram Desktop" },
   { "Category": "Communication", "Name": "TeamSpeak 3", "Id": "TeamSpeakSystems.TeamSpeakClient", "Url": "https://www.teamspeak.com/en/downloads/", "Match": "^TeamSpeak 3 Client" },

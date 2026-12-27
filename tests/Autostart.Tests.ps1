@@ -11,6 +11,8 @@ $notepad = "$env:windir\System32\notepad.exe"   # its product name, "Microsoft W
 Is 'name of a program' (Get-AutostartTitle ([pscustomobject]@{ Name = 'x'; Command = '"' + $notepad + '" /a' })) (Get-Item -LiteralPath $notepad).VersionInfo.FileDescription
 Is 'unknown program: the name of the entry' (Get-AutostartTitle ([pscustomobject]@{ Name = 'EADM'; Command = '"C:\nowhere\x.exe" -silent' })) 'EADM'
 Is 'spelled like its folder' (Get-AutostartTitle ([pscustomobject]@{ Name = 'exitlag'; Command = 'C:\nowhere\ExitLag\exitlag_autostart.exe --minimized' })) 'ExitLag'
+Add-Type -OutputAssembly (Join-Path $script:Tmp 'Named.exe') -OutputType WindowsApplication -TypeDefinition '[assembly: System.Reflection.AssemblyProduct("Discord - https://discord.com/")] public class P { public static void Main() { } }'
+Is 'a name with a web address' (Get-AutostartTitle ([pscustomobject]@{ Name = 'x'; Command = '"' + (Join-Path $script:Tmp 'Named.exe') + '" --checkInstall' })) 'Discord'
 # Discord starts through its updater, which calls itself "Update".
 Add-Type -OutputAssembly (Join-Path $script:Tmp 'Update.exe') -OutputType WindowsApplication -TypeDefinition '[assembly: System.Reflection.AssemblyProduct("Update")] [assembly: System.Reflection.AssemblyTitle("Update")] public class P { public static void Main() { } }'
 Is 'an updater: the name of the entry' (Get-AutostartTitle ([pscustomobject]@{ Name = 'Discord'; Command = '"' + (Join-Path $script:Tmp 'Update.exe') + '" --processStart Discord.exe' })) 'Discord'
@@ -65,7 +67,7 @@ Is 'one that is off already' (TurnOff @((Entry 'Steam' """$x86\Steam\steam.exe""
 Is 'mouse software stays on' (TurnOff @((Entry 'LGHUB' '"C:\Program Files\LGHUB\system_tray\lghub_system_tray.exe" --minimized'))) ' | Skipped Installed apps: start with Windows: none of them does; still on: LGHUB'
 Is 'a part of Windows or a driver is left alone' (TurnOff @((Entry 'SecurityHealth' '%windir%\system32\SecurityHealthSystray.exe'), (Entry 'RtkAudUService' '"C:\WINDOWS\System32\DriverStore\FileRepository\realtekservice.inf_amd64_1\RtkAudUService64.exe" -background'.Replace('C:\WINDOWS', $env:windir)))) ' | Skipped Installed apps: start with Windows: none of them does'
 $list = @(Read-JsonFile "$script:AppDir\config\apps.json" | ForEach-Object { $_ })
-foreach ($c in @('VALORANT (Riot Client)', 'RiotClient', '"C:\Riot Games\Riot Client\RiotClientServices.exe" --launch-background-mode'), @('CurseForge', 'Overwolf', '"C:\Program Files (x86)\Overwolf\OverwolfLauncher.exe" -overwolfsilent')) {
+foreach ($c in @('Discord', 'Discord Machine Installer', 'C:\ProgramData\SquirrelMachineInstalls\Discord.exe --checkInstall'), @('VALORANT (Riot Client)', 'RiotClient', '"C:\Riot Games\Riot Client\RiotClientServices.exe" --launch-background-mode'), @('CurseForge', 'Overwolf', '"C:\Program Files (x86)\Overwolf\OverwolfLauncher.exe" -overwolfsilent')) {
     Ok "$($c[0]) starts through $($c[1])" ((TurnOff @((Entry $c[1] $c[2])) @() @($list | Where-Object Name -eq $c[0])) -like "$($c[1])=3/12 | OK*")
 }
 
