@@ -227,7 +227,7 @@ function Test-CatalogDevice {
     $id = [string]@(Get-DeviceSearchIds $Device)[0]
     if (-not $id -or $id -match 'VEN_(10DE|1002)|VID_0955') { return $false }   # NVIDIA and AMD graphics cards with their sound: GPU tab
     # Not when Windows doesn't know what is connected (no graphics driver yet), nor when its maker's driver is of no use (the catalog has the same)
-    # or its color profile is there already.
+    # or it has a color profile already.
     if ($id -match '^MONITOR\\' -and (-not (Get-MonitorId $Device) -or $script:MonitorsFine[$Device.PnpId] -or $script:MonitorsDone[$Device.PnpId])) { return $false }
     if ($Device.State -ne 'Generic') { return $true }
     if ($Device.Category -eq 'Audio') { return $id -match '^HDAUDIO\\FUNC_01&VEN_(?!8086)' -or $id -match $script:BoardSoundRx }

@@ -72,11 +72,10 @@ function Get-WebJson { param($Url, $TimeoutSec) $script:Asked += $Url; $m = [reg
 function Get-MonitorInfo { param($PnpId) $i = $script:Infos[$PnpId]; return [pscustomobject]@{ Name = [string]@($i)[0]; Colors = $(if ($i) { $i[1] }) } }
 function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -All $script:HasProfile) }
 # Color profiles by their content: LG has fifteen that are called ULTRAGEAR.ICM. (In a folder of this test, not in that of Windows.)
-$script:ColorFolder = "$W\color"; foreach ($n in 'color', 'c1', 'c2') { [void][IO.Directory]::CreateDirectory("$W\$n") }; [IO.File]::WriteAllText("$W\c1\U.ICM", 'one'); [IO.File]::WriteAllText("$W\c2\U.ICM", 'two'); $h1 = (Get-FileHash "$W\c1\U.ICM").Hash; $h2 = (Get-FileHash "$W\c2\U.ICM").Hash
+$script:ColorFolder = "$W\color"; foreach ($n in 'color', 'c1', 'c2') { [void][IO.Directory]::CreateDirectory("$W\$n") }; [IO.File]::WriteAllText("$W\c1\U.ICM", 'one'); [IO.File]::WriteAllText("$W\c2\U.ICM", 'two')
 $t0 = "$(Test-ProfileNameTaken "$W\c1\U.ICM") $(Test-ProfileNameTaken "$W\c2\U.ICM")"; Copy-Item "$W\c1\U.ICM" "$W\color\u.icm"
 Is 'a name is taken when a profile with other content has it' "$t0, then $(Test-ProfileNameTaken "$W\c1\U.ICM") $(Test-ProfileNameTaken "$W\c2\U.ICM")" 'False False, then False True'
-$script:HasProfile = @('gone.icm', 'U.ICM', 'last.icm'); Is 'a monitor has a profile when the content is right, whichever of its profiles it is' "$(Test-MonitorHasProfile 'x' $h1.ToLowerInvariant()) $(Test-MonitorHasProfile 'x' $h2) $(Test-MonitorHasProfile 'x' '')" 'True False False'; $script:HasProfile = @(); Remove-Item "$W\color\u.icm"
-function Test-MonitorHasProfile { param($PnpId, $Sha256) return $script:HasProfile -contains $Sha256 }   # (the made-up ones have their name as SHA-256)
+Remove-Item "$W\color\u.icm"
 function Called { param($Device, [string]$Name, $Colors) $script:Infos[$Device.PnpId] = @($Name, $Colors); return $Device }
 function Look { param($Devs, [switch]$Again) $script:MonitorsDone.Clear(); if (-not $Again) { $script:MonitorLists = @{}; $script:MonitorListsDown = @{}; $script:Asked = @() }; return (@(Get-MonitorDriverItems -Devices $Devs -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title) [$($_.Source)] $($_.HardwareIds -join ' ')" }) -join ' | ') }
 $asus = Called (Mon 'AUS27FD') 'PG27AQDM' $wide; $sam = Called (Mon 'SAM1017') 'U28R55x' $srgb
@@ -88,7 +87,9 @@ Is '... which knows what is for which of them' ((@(Get-MonitorDriverItems -Devic
 Is '... and the list was read once' ($script:Asked -join ' ') 'https://lists/AUS.json'
 Is 'two makers' (Look @($asus, $sam)) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD | Samsung U28R55x (color profile only) [Samsung] MONITOR\SAM1017'
 $script:HasProfile = @('U28R55.icm'); Is 'only its color profile can be used, and it is there: not offered again' (Look $sam) ''; $script:HasProfile = @()
-$script:HasProfile = @('PG27AQDM.icm'); Is 'on Windows'' own driver, but its color profile is there: nothing left to gain, also not in the Update Catalog' "$(Look $asus)$(Test-CatalogDevice $asus)" 'False'; $script:HasProfile = @()
+$script:HasProfile = @('measured.icm'); Is 'on Windows'' own driver, but it has a color profile, whoever added it: left alone, also not looked for in the Update Catalog' "$(Look $asus)$(Test-CatalogDevice $asus)" 'False'
+$new = Mon 'DEL4001'; Is '... the same for one without a list (Dell, HP)' "$(Look $new)$(Test-CatalogDevice $new)" 'False'
+$vend = Mon 'AUS27FD' 'ASUS' '1.0.0.0'; Is '... but one with its maker''s driver can get a newer one from there' "$(Look $vend)$(Test-CatalogDevice $vend)" 'True'; $script:HasProfile = @()
 Ok '... otherwise the catalog is asked as well' (-not (Look $asus) -or (Test-CatalogDevice $asus))
 Is 'a monitor that has its driver' (Look (Mon 'AUS27FD' 'ASUS' '1.0.0.0')) ''
 Is 'not in the list; a maker without a list' "$(Look (Mon 'AUS0000'))$(Look (Mon 'BOE0001'))" ''
@@ -134,9 +135,10 @@ $script:Lists.AOC = @($script:Lists.AOC[0]); $script:MonitorLists = @{}; Is '...
 $script:HasProfile = @('24G2.icm'); Is '... and not offered again when it is there' (& $offer) ''; $script:HasProfile = @()
 # Two different monitors, and the .inf for one lists the ID of the other as well (LG's 27GP950 and its neighbor).
 $gsm = $script:Lists.GSM; $script:Lists.GSM = @((Pack '27GP950' @('GSM5BC0', 'GSM5BBF') 'https://lg/1' -Says 'LG ULTRAGEAR+' -Colors $wide), (Pack '27GP95R' 'GSM5BBF' 'https://lg/2' -Says 'LG ULTRAGEAR+' -Colors $nano)); $script:MonitorLists = @{}
-$pair = @((Called (Mon 'GSM5BC0') 'LG ULTRAGEAR+' $wide), (Called (Mon 'GSM5BBF') 'LG ULTRAGEAR+' $nano)); $see = { @(Get-MonitorDriverItems -Devices $pair -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title): $($_.Monitors.Keys)" } | Sort-Object) -join ' | ' }
+$pair = @((Called (Mon 'GSM5BC0') 'LG ULTRAGEAR+' $wide), (Called (Mon 'GSM5BBF') 'LG ULTRAGEAR+' $nano)); $see = { $script:MonitorsDone.Clear(); @(Get-MonitorDriverItems -Devices $pair -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title): $($_.Monitors.Keys)" } | Sort-Object) -join ' | ' }
 Is 'the driver for one monitor is also for the other, which has its own: only the color profile for the first' (& $see) 'LG ULTRAGEAR+ (color profile only): DISPLAY\GSM5BC0\1 | LG ULTRAGEAR+ + color profile: DISPLAY\GSM5BBF\1'
-$script:HasProfile = @('27GP950.icm'); Is '... and not offered again when it is there' (& $see) 'LG ULTRAGEAR+ + color profile: DISPLAY\GSM5BBF\1'; $script:HasProfile = @(); $script:Lists.GSM = $gsm; $script:MonitorLists = @{}
+Ok '... and the Update Catalog isn''t asked for that one, its driver would go to both too' (-not (Test-CatalogDevice $pair[0]) -and (Test-CatalogDevice $pair[1]))
+$script:HasProfile = @('27GP950.icm'); Is '... and nothing is offered again when they are there' (& $see) ''; $script:HasProfile = @(); $script:Lists.GSM = $gsm; $script:MonitorLists = @{}
 $script:Lists.AOC = @((Pack '24G2' 'AOC2402' 'https://aoc/1' -Says '24G2W1G4' -Profile '' -Sha '' -Colors @())); $script:MonitorLists = @{}; $script:MonitorsCovered.Clear()
 Is '... and only has a driver, no color profile: left out, and nobody is sent to look for it' "$(& $offer) $($script:MonitorsCovered.Keys)" 'DISPLAY\AOC2402\1'
 $cat = New-DriverItem -Title 'ASUS monitor' -Version '1.0.0.5' -Date ([datetime]'2025-01-01') -Url 'https://x/y.cab' -Source 'catalog' -Category 'Monitor'; $cat.HardwareIds = @('MONITOR\AUS27FD')
@@ -247,8 +249,11 @@ Is 'the file for this monitor is gone: nothing, the others are for other models'
 $known = Pack 'PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip' $false -Sha $sha.AUS27FD
 Is 'the list says already that Windows refuses it: not even tried' (Install $true 0 $known) "OK Driver: ASUS PG27AQDM (color profile only) 1.0.0.0: $m`: color profile AUS27FD.icm (Windows doesn't accept its driver, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 $stranger = $two[2]; $script:Infos[$stranger.PnpId] = @('VG249Q', $wide)
-Is 'another model with the same ID is connected: only the color profile, Windows would give the driver to both' (Install $true -Devs @($asus, $stranger)) "OK $($t.Replace(' + color profile', ' (color profile only)'))`: $m`: color profile AUS27FD.icm (Windows would give its driver to another model as well ($m), so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
+Is 'another model with the same ID is connected: only the color profile, Windows would give the driver to both' (Install $true -Devs @($asus, $stranger)) "OK $($t.Replace(' + color profile', ' (color profile only)'))`: $m`: color profile AUS27FD.icm (Windows would give its driver to another monitor as well ($m), so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 Is 'the same model is connected twice, one has its driver: the other gets it too' (Install $true -Devs @($asus, $third)) "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app:"
+function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -All @(if ($PnpId -eq $third.PnpId) { 'measured.icm' } else { $script:HasProfile })) }
+$third.State = 'Generic'; Is 'the same model twice, one has a color profile that somebody has measured: Windows would replace it with the driver' (Install $true -Devs @($asus, $third)) "OK $($t.Replace(' + color profile', ' (color profile only)'))`: $m`: color profile AUS27FD.icm (Windows would give its driver to another monitor as well ($m), so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"; $third.State = 'Vendor'
+function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -All $script:HasProfile) }
 $script:Refuses = '*'; Is 'Windows refuses the color profile' (Install $false) "Failed $t`: $unsigned. $m`: Windows didn't take it`npnputil: `nset by the app:"; $script:Refuses = ''
 # Two monitors in one package: each gets its own file, and the result speaks of both.
 $both = @($asus, (Called $two[1] 'PG27AQDP' $wide)); $rows = @($row, $row2)

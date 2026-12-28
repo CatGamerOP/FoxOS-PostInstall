@@ -288,7 +288,8 @@ photo programs go by; games mostly don't.
   (under a name of its own if need be), and only when it is the very file the list names. Installers in a package are never started.
 - **Nothing to install**: the drivers of ASUS' newest monitors only have the sRGB profile Windows uses anyway, and bring that program along.
   They are left out, and the window says so.
-- **A color profile you have picked yourself** in Windows' color management stays, and the result says so.
+- **A color profile you have picked yourself** in Windows' color management stays, and the result says so. A monitor on Windows' own driver
+  that has one for everybody already (from calibration software, say) is left alone.
 - **HDR**: some newer packages have a color profile only for HDR and "Automatically manage color for apps". The result says so too.
 - **A new PC without a graphics driver** doesn't know yet which monitor is connected. After the NVIDIA driver the script looks again.
   (With AMD's driver, which you install yourself at the end: start the app once more.)

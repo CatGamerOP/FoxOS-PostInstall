@@ -511,9 +511,9 @@ function Install-DriverItem {
                         $colorOnly = [string]($use | ForEach-Object { Get-MonitorInfProblem $_.Path } | Where-Object { $_ } | Select-Object -First 1)
                         if ($Item.Monitors) {
                             if (-not $colorOnly -and -not @($Item.Monitors.Values | Where-Object Driver).Count) { $colorOnly = "Windows doesn't accept its driver" }   # (looked at when the list was made)
-                            # Windows gives a driver to every monitor with its ID, also to one that is another model.
+                            # Windows gives a driver to every monitor with its ID, also to one that is another model or has a color profile already.
                             $twin = $devices | Where-Object { $d = $_; $d.Category -eq 'Monitor' -and @($use | Where-Object { (Test-InfDrives -Inf $_ -Device $d) -and "$($Item.Peers[$d.PnpId].Url) $($Item.Peers[$d.PnpId].Inf)" -ne "$($Item.Url) $(Split-Path $_.Path -Leaf)" }).Count } | Select-Object -First 1
-                            if (-not $colorOnly -and $twin) { $colorOnly = "Windows would give its driver to another model as well ($($twin.Name))" }
+                            if (-not $colorOnly -and $twin) { $colorOnly = "Windows would give its driver to another monitor as well ($($twin.Name))" }
                         }
                         $taken = Get-ReplacedProfile -Infs $use -Targets $targets
                         if (-not $colorOnly -and $taken) { $colorOnly = "its driver would replace another color profile that is called $taken too" }

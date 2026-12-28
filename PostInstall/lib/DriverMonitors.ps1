@@ -179,7 +179,12 @@ function Get-MonitorDriverItems {
     foreach ($g in $all | Group-Object { Get-MonitorId $_ } | Where-Object Count -gt 1) {
         if (@($g.Group | ForEach-Object { (Get-MonitorInfo $_.PnpId).Name } | Select-Object -Unique).Count -gt 1) { foreach ($d in $g.Group) { $script:MonitorsDone[$d.PnpId] = $true } }
     }
-    foreach ($d in $all) {
+    # One that runs on Windows' own driver and has a color profile for everybody all the same is left alone. Either this app has added it, and
+    # trying again would end the same way, or somebody has measured the monitor, and a driver would put the maker's profile in its place. (So
+    # it counts as another model below, even when it is the same: Windows gives a driver to every monitor with the ID.)
+    $have = @($all | Where-Object { $_.State -ne 'Vendor' } | Where-Object { $c = Get-MonitorColorProfile $_.PnpId; $c.Names.Count -or $c.Hdr })
+    foreach ($d in $have) { $script:MonitorsDone[$d.PnpId] = $true; Write-Log "$($d.Name): it has a color profile already" 'Ok' }
+    foreach ($d in $all | Where-Object { $have -notcontains $_ }) {
         $id = Get-MonitorId $d; $script:MonitorsLooked[$d.PnpId] = $true
         $fit = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Ids -contains $id })
         if (-not $fit) { continue }
@@ -196,10 +201,9 @@ function Get-MonitorDriverItems {
         }
         # (Another model is connected that this .inf is for as well: Windows would give it this driver too, see Install-DriverItem.)
         $for = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Url -eq $p.Url -and $_.Inf -eq $p.Inf } | ForEach-Object Ids)
-        $only = -not $p.Driver -or @($all | Where-Object { $for -contains (Get-MonitorId $_) -and "$($picks[$_.PnpId].Url) $($picks[$_.PnpId].Inf)" -ne "$($p.Url) $($p.Inf)" }).Count -gt 0
-        if ($only -and -not $p.Profile) { $script:MonitorsCovered[$d.PnpId] = $true; $script:MonitorsDone[$d.PnpId] = $true; Write-Log "$($d.Name): its maker's driver is left out, Windows would give it to another model with the same ID as well"; continue }
-        # (Also when Windows still uses its own driver for it: then the profile was added alone, and trying again would end the same way.)
-        if ($p.Profile -and (Test-MonitorHasProfile $d.PnpId $p.ProfileSha256)) { $script:MonitorsDone[$d.PnpId] = $true; Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
+        $twin = @($all | Where-Object { $for -contains (Get-MonitorId $_) -and "$($picks[$_.PnpId].Url) $($picks[$_.PnpId].Inf)" -ne "$($p.Url) $($p.Inf)" }).Count -gt 0
+        $only = $twin -or -not $p.Driver; if ($twin) { $script:MonitorsDone[$d.PnpId] = $true }   # (the same driver in the Update Catalog would do the same)
+        if ($only -and -not $p.Profile) { $script:MonitorsCovered[$d.PnpId] = $true; Write-Log "$($d.Name): its maker's driver is left out, Windows would give it to another monitor as well"; continue }
         if (-not $items.Contains($p.Url)) {
             $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
             # What the monitor calls itself, with the maker once: "PHL 273V7" is a Philips 273V7, "LG HDR 4K" stays.
@@ -222,7 +226,8 @@ function Get-MonitorsWithoutDriver {
     foreach ($d in @($Devices | Where-Object { $_.Category -eq 'Monitor' -and $_.State -eq 'Generic' -and $script:MonitorsLooked[$_.PnpId] -and -not $script:MonitorsCovered[$_.PnpId] -and -not $script:MonitorsFine[$_.PnpId] })) {
         $id = Get-MonitorId $d
         $maker = if ($id -and -not $script:MonitorListsDown[$id.Substring(0, 3)]) { $Cfg.Makers.($id.Substring(0, 3)) }
-        if ($maker -and -not (Get-MonitorColorProfile $d.PnpId).Names.Count) { [pscustomobject]@{ Name = ($d.Name -replace ' \(monitor\)$'); Maker = $maker.Name; Url = $maker.Url } }
+        $c = Get-MonitorColorProfile $d.PnpId
+        if ($maker -and -not $c.Names.Count -and -not $c.Hdr) { [pscustomobject]@{ Name = ($d.Name -replace ' \(monitor\)$'); Maker = $maker.Name; Url = $maker.Url } }
     }
 }
 
@@ -295,20 +300,10 @@ function Get-ReplacedProfile {
         if (-not (Test-ProfileNameTaken $f)) { continue }
         if ($null -eq $uses) { $uses = Get-ProfileUses }
         $by = @($uses[$name.ToLowerInvariant()] | Where-Object { $_ })
-        # (The same monitor has another key for every port it was ever connected to: those go by its ID.)
+        # (The same monitor has another key for every port it was ever connected to: those with its maker's driver go by its ID.)
         if (-not $by.Count -or @($by | Where-Object { $own -notcontains $_.Key -and $own -notcontains $_.Id }).Count) { return $name }
     }
     return ''
-}
-
-# Does a monitor have this very color profile (for everybody)? What counts is the content, not the name.
-function Test-MonitorHasProfile {
-    param([Parameter(Mandatory)][string]$PnpId, [string]$Sha256)
-    foreach ($n in (Get-MonitorColorProfile $PnpId).Names) {
-        $f = Join-Path $script:ColorFolder $n
-        if ((Test-Path -LiteralPath $f) -and (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -eq $Sha256) { return $true }
-    }
-    return $false
 }
 
 # Adds a color profile to a monitor and makes it the one Windows uses for everybody, as a driver would. Throws when Windows refuses.
