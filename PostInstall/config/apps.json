@@ -5,6 +5,7 @@
   { "Category": "Communication", "Name": "TeamSpeak 3", "Id": "TeamSpeakSystems.TeamSpeakClient", "Url": "https://www.teamspeak.com/en/downloads/", "Match": "^TeamSpeak 3 Client" },
 
   { "Category": "Music & Media", "Name": "Spotify", "Download": "https://download.scdn.co/SpotifyFullSetupX64.exe", "InstallArgs": "/silent /skip-app-launch", "Signer": "^Spotify AB$", "AsUser": true, "Appx": "^SpotifyAB\\.SpotifyMusic$", "Url": "https://www.spotify.com/download/windows/", "After": "Spotify: log in" },
+  { "Category": "Music & Media", "Name": "Spotifast (lightweight Spotify, needs Premium)", "Id": "crmne.Spotifast", "Url": "https://spotifast.rocks/download/", "Note": "A small, fast player for your Spotify account, not made by Spotify. It only plays music with Spotify Premium.", "After": "Spotifast: sign in (once, about two minutes: it needs a Client ID from Spotify, its sign-in screen shows how)", "AfterUrl": "https://spotifast.rocks/getting-started/" },
   { "Category": "Music & Media", "Name": "ImageGlass (photo viewer)", "Id": "DuongDieuPhap.ImageGlass", "Appx": "^DuongDieuPhap\\.ImageGlass$", "Url": "https://imageglass.org/", "After": "Set ImageGlass as the default photo viewer", "AfterUrl": "ms-settings:defaultapps" },
   { "Category": "Music & Media", "Name": "VLC media player", "Id": "VideoLAN.VLC", "Url": "https://www.videolan.org/vlc/" },
   { "Category": "Music & Media", "Name": "Audacity", "Id": "Audacity.Audacity", "Url": "https://www.audacityteam.org/" },
