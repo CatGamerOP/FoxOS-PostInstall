@@ -39,7 +39,8 @@ foreach ($c in @('AUS2723', 'VG27A', 'ASUS VG27AQ', 205, $true), @('ACI22C3', 'A
     Is "$($c[0]) calls itself $($c[1]), the driver is for $($c[2])" "$(Get-ModelMatch (Get-ModelWords $c[1]) $c[2]) $(Test-ModelMatch $c[0] (Get-ModelWords $c[1]) $c[2])" "$($c[3]) $($c[4])" }
 $script:Lists.AOC = @((Pack 'AOC 24G2' 'AOC2402' 'https://www.aoc.com/api/asset/pi1?ext=zip')); $script:Lists.AOC[0].Says = @('AOC 24G2W1G4'); $aoc = Mon 'AOC2402'
 $script:Names[$aoc.PnpId] = '24G2W1G8'; Is 'sold under the same name, but another model' (Look $aoc) ''; $script:Names[$aoc.PnpId] = '24G2W1G4'; Is '... the right one' (Look $aoc) 'AOC 24G2W1G4 + color profile [AOC] MONITOR\AOC2402'
-Is 'names without a model' ((Get-ModelWords 'LG ULTRAGEAR', 'Odyssey G5', 'LG HDR 4K', 'HDMI', '') -join ' ') ''
+Is 'names without a model' ((Get-ModelWords 'LG ULTRAGEAR', 'Odyssey G5', 'LG HDR 4K', 'HDMI1', 'DisplayPort1 HDR', 'USB Type-C1', '') -join ' ') ''
+Is 'a connector next to one' ((Get-ModelWords 'Dell S2719DGF(HDMI1_HDMI1.4),Dell S2719DGF(DisplayPort1)') -join ' ') 'S2719DGF'
 $script:Lists.PHL = @((Pack 'Philips 273V7QSB / 273V7QDSB' 'PHLC156' 'https://gz-dlsw.tpv-tech.com/p.zip')); $phl = Mon 'PHLC156'; $script:Names[$phl.PnpId] = 'PHL 273V7'; Is 'the title: maker and the name of this monitor' (Look $phl) 'Philips 273V7 + color profile [Philips] MONITOR\PHLC156'
 $script:Lists.HTT = @((Pack 'Bad' 'HTT0001' 'http://not-safe/x.zip'), [pscustomobject]@{ Name = 'No address'; Ids = @('HTT0001') }); Is 'entries that are not right are left out' (Look (Mon 'HTT0001')) ''
 

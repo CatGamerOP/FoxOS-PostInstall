@@ -48,11 +48,11 @@ function Get-MonitorList {
     return $script:MonitorLists[$Maker]
 }
 
-# The words in a name that can be a model: with a digit, and not too short ("LG ULTRAGEAR" and "Odyssey G5" have none, "PHL 273V7" has one).
-# (Samsung's monitors call themselves C27G5xT or LC27G5xT.)
+# The words in a name that can be a model: with a digit, not too short and no connector ("LG ULTRAGEAR" and "Odyssey G5" have none, "PHL 273V7"
+# and "S2719DGF(HDMI1)" have one). (Samsung's monitors call themselves C27G5xT or LC27G5xT.)
 function Get-ModelWords {
     param([string[]]$Name)
-    return @([regex]::Matches("$Name".ToUpperInvariant(), '[A-Z0-9+]+(?:-[A-Z0-9+]+)*') | ForEach-Object { $_.Value -replace '^L(?=[SCFU]\d\d)' } | Where-Object { $_.Length -ge 4 -and $_ -match '\d' } | Select-Object -Unique)
+    return @([regex]::Matches("$Name".ToUpperInvariant(), '[A-Z0-9+]+(?:-[A-Z0-9+]+)*') | ForEach-Object { $_.Value -replace '^L(?=[SCFU]\d\d)' } | Where-Object { $_.Length -ge 4 -and $_ -match '\d' -and $_ -notmatch '^(HDMI|DISPLAYPORT|DP|DVI|VGA|USB|TYPE)' } | Select-Object -Unique)
 }
 
 # Makers that give one ID to several models: AOC2703 is thirty of them. With these the name has to fit, with the others it may only not

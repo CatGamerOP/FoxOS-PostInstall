@@ -329,7 +329,7 @@ function Select-CatalogEntry {
                 if (-not $x) { $res.Unread = $true; continue }
                 if ($x.Arch -and $x.Arch -notmatch $cpu) { $open = @(); break }   # the whole package is for another processor
                 $rank = Get-MatchRank -Device $Device -DriverIds $x.Ids
-                if ($screen -and -not (Test-ModelMatch $screen $model (@($x.Models) + $r.Title))) { continue }
+                if ($screen -and -not (Test-ModelMatch $screen $model $x.Models)) { continue }
                 if ($rank -ge 0 -and $rank -le $have) { $fits = [pscustomobject]@{ Row = $r; Detail = $x; Ids = @($x.Ids) }; break }
                 if ($rank -lt 0 -and $chip -and -not $fits -and @($x.Ids | Where-Object { $_ -eq $chip -or $_.StartsWith("$chip&") }).Count) {
                     $fits = [pscustomobject]@{ Row = $r; Detail = $x; Ids = @($x.Ids) + $chip }
