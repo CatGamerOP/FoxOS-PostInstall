@@ -13,6 +13,9 @@
 #   signature it refuses. And a few install a program along with it (ASUS' DisplayWidget Center, HP's app from the Store). Of all
 #   these only the color profile is used, with Windows' own functions for it.
 # - A color profile that somebody has picked for a screen by hand stays: Windows prefers it to the one that comes with a driver.
+# - Windows keeps all color profiles in one folder, and LG calls fifteen different ones ULTRAGEAR.ICM. A driver replaces the one that is there,
+#   whichever monitor uses it, and a profile that is added alone doesn't get there, without a word. So when its name is taken by another one,
+#   the driver stays out and the profile gets a name of its own.
 # - Without a graphics driver Windows doesn't know what is connected (MONITOR\DEFAULT_MONITOR), so monitors are looked at again after it.
 
 $script:MonitorLists = @{}        # maker (AUS) -> its packages, once read
@@ -21,6 +24,7 @@ $script:MonitorsFine = @{}        # device path -> what to say about a monitor w
 $script:MonitorsLooked = @{}      # device path -> $true: its maker's list was asked
 $script:MonitorsCovered = @{}     # device path -> $true: a driver was found for it, whatever became of that
 $script:MonitorMakers = $null     # Monitors.Makers in config\settings.json
+$script:ColorFolder = Join-Path $env:windir 'System32\spool\drivers\color'
 # Makers that give one ID to several models (AOC a quarter of its IDs, MSI every 16th, the others hardly any): there the name decides alone,
 # and it has to be the very same (AOC's 2790G5 is for games, its 2790 for the office).
 $script:SharedMonitorIds = 'AOC', 'MSI'
@@ -190,7 +194,7 @@ function Get-MonitorDriverItems {
         $only = -not $p.Driver -or @($all | Where-Object { $for -contains (Get-MonitorId $_) -and "$($picks[$_.PnpId].Url) $($picks[$_.PnpId].Inf)" -ne "$($p.Url) $($p.Inf)" }).Count -gt 0
         if ($only -and -not $p.Profile) { $script:MonitorsCovered[$d.PnpId] = $true; Write-Log "$($d.Name): its maker's driver is left out, Windows would give it to another model with the same ID as well"; continue }
         # (Also when Windows still uses its own driver for it: then the profile was added alone, and trying again would end the same way.)
-        if ($p.Profile -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
+        if ($p.Profile -and (Test-MonitorHasProfile $d.PnpId $p.ProfileSha256)) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
         if (-not $items.Contains($p.Url)) {
             $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
             # What the monitor calls itself, with the maker once: "PHL 273V7" is a Philips 273V7, "LG HDR 4K" stays.
@@ -246,6 +250,23 @@ function Select-ColorProfile {
     return [pscustomobject]@{ Names = $names; Name = $(if ($own.Count) { $own[-1] } elseif ($names.Count) { $names[-1] } else { '' }); ByHand = $own.Count -gt 0; Hdr = [string]($Hdr | Where-Object { $_ } | Select-Object -Last 1) }
 }
 
+# Is there another color profile with the name of this file already?
+function Test-ProfileNameTaken {
+    param([Parameter(Mandatory)][string]$File)
+    $there = Join-Path $script:ColorFolder (Split-Path $File -Leaf)
+    return (Test-Path -LiteralPath $there) -and (Get-FileHash -LiteralPath $there -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash
+}
+
+# Does a monitor have this very color profile (for everybody)? What counts is the content, not the name.
+function Test-MonitorHasProfile {
+    param([Parameter(Mandatory)][string]$PnpId, [string]$Sha256)
+    foreach ($n in (Get-MonitorColorProfile $PnpId).Names) {
+        $f = Join-Path $script:ColorFolder $n
+        if ((Test-Path -LiteralPath $f) -and (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -eq $Sha256) { return $true }
+    }
+    return $false
+}
+
 # Adds a color profile to a monitor and makes it the one Windows uses for everybody, as a driver would. Throws when Windows refuses.
 function Set-MonitorColorProfile {
     param([Parameter(Mandatory)][string]$PnpId, [Parameter(Mandatory)][string]$File)
@@ -258,6 +279,7 @@ function Set-MonitorColorProfile {
     }
     $driver = Get-DriverKey $PnpId
     if (-not $driver) { throw 'the monitor is gone' }
+    if (Test-ProfileNameTaken $File) { throw "another color profile is called $(Split-Path $File -Leaf)" }   # (Windows would say yes and use that one)
     $device = "\Registry\Machine\System\CurrentControlSet\Control\Class\$driver"; $name = Split-Path $File -Leaf
     # 0: for everybody, not only for this account. 0, 4: an ICC profile without a special purpose.
     foreach ($step in { [PostInstall.Color]::InstallColorProfileW([NullString]::Value, $File) }, { [PostInstall.Color]::WcsAssociateColorProfileWithDevice(0, $name, $device) }, { [PostInstall.Color]::WcsSetDefaultColorProfile(0, $device, 0, 4, 0, $name) }) {
@@ -319,6 +341,13 @@ function Get-InfColorProfile {
     return ''
 }
 
+# The color profiles an .inf brings along: the files next to it that it names.
+function Get-InfProfileFiles {
+    param([Parameter(Mandatory)][string]$Path)
+    $text = Get-Content -LiteralPath $Path -Raw
+    return @(Get-ChildItem -LiteralPath (Split-Path $Path -Parent) -File | Where-Object { $_.Extension -in '.icm', '.icc' -and $text.IndexOf($_.Name, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object FullName)
+}
+
 # Why Windows shouldn't install an .inf of a monitor's package ('' = it should): it would ask or refuse, or something else would come along.
 function Get-MonitorInfProblem {
     param([Parameter(Mandatory)][string]$Path)
@@ -355,6 +384,10 @@ function Install-MonitorProfile {
         $file = if ($file) { Join-Path (Split-Path $inf.Path -Parent) $file }
         if (-not $file -or -not (Test-Path -LiteralPath $file)) { $left += "$($t.Name): there is no color profile in the package"; continue }
         if ($Item.Source -ne 'catalog' -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Item.Monitors[$t.PnpId].ProfileSha256) { $left += "$($t.Name): the color profile isn't the one this app knows, the maker has changed the package"; continue }
+        if (Test-ProfileNameTaken $file) {   # "ULTRAGEAR 9CD3DC.ICM"
+            $own = Join-Path (Split-Path $file -Parent) ('{0} {1}{2}' -f [IO.Path]::GetFileNameWithoutExtension($file), (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.Substring(0, 6), [IO.Path]::GetExtension($file))
+            Copy-Item -LiteralPath $file -Destination $own -Force; $file = $own
+        }
         try { Set-MonitorColorProfile -PnpId $t.PnpId -File $file; $done += "$($t.Name): $(Get-MonitorColorText $t.PnpId)" } catch { $left += "$($t.Name): $($_.Exception.Message)" }
     }
     if ($left) { Add-Result -Task $Name -Status Failed -Detail "$Why. $(@($left + $hdr + $done) -join ', ')" }

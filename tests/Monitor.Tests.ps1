@@ -70,6 +70,12 @@ $script:Asked = @(); $script:Infos = @{}; $script:HasProfile = @(); $script:Down
 function Get-WebJson { param($Url, $TimeoutSec) $script:Asked += $Url; $m = [regex]::Match($Url, '/(\w+)\.json$').Groups[1].Value; if ($m -eq 'XXX' -and $script:Down) { throw 'made-up failure' }; if (-not $script:Lists[$m]) { throw 'The remote server returned an error: (404) Not Found.' }; return $script:Lists[$m] }
 function Get-MonitorInfo { param($PnpId) $i = $script:Infos[$PnpId]; return [pscustomobject]@{ Name = [string]@($i)[0]; Colors = $(if ($i) { $i[1] }) } }
 function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -All $script:HasProfile) }
+# Color profiles by their content: LG has fifteen that are called ULTRAGEAR.ICM. (In a folder of this test, not in that of Windows.)
+$script:ColorFolder = "$W\color"; foreach ($n in 'color', 'c1', 'c2') { [void][IO.Directory]::CreateDirectory("$W\$n") }; [IO.File]::WriteAllText("$W\c1\U.ICM", 'one'); [IO.File]::WriteAllText("$W\c2\U.ICM", 'two'); $h1 = (Get-FileHash "$W\c1\U.ICM").Hash; $h2 = (Get-FileHash "$W\c2\U.ICM").Hash
+$t0 = "$(Test-ProfileNameTaken "$W\c1\U.ICM") $(Test-ProfileNameTaken "$W\c2\U.ICM")"; Copy-Item "$W\c1\U.ICM" "$W\color\u.icm"
+Is 'a name is taken when a profile with other content has it' "$t0, then $(Test-ProfileNameTaken "$W\c1\U.ICM") $(Test-ProfileNameTaken "$W\c2\U.ICM")" 'False False, then False True'
+$script:HasProfile = @('gone.icm', 'U.ICM'); Is 'a monitor has a profile when the content is right' "$(Test-MonitorHasProfile 'x' $h1.ToLowerInvariant()) $(Test-MonitorHasProfile 'x' $h2) $(Test-MonitorHasProfile 'x' '')" 'True False False'; $script:HasProfile = @(); Remove-Item "$W\color\u.icm"
+function Test-MonitorHasProfile { param($PnpId, $Sha256) return $script:HasProfile -contains $Sha256 }   # (the made-up ones have their name as SHA-256)
 function Called { param($Device, [string]$Name, $Colors) $script:Infos[$Device.PnpId] = @($Name, $Colors); return $Device }
 function Look { param($Devs, [switch]$Again) if (-not $Again) { $script:MonitorLists = @{}; $script:MonitorListsDown = @{}; $script:Asked = @() }; return (@(Get-MonitorDriverItems -Devices $Devs -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title) [$($_.Source)] $($_.HardwareIds -join ' ')" }) -join ' | ') }
 $asus = Called (Mon 'AUS27FD') 'PG27AQDM' $wide; $sam = Called (Mon 'SAM1017') 'U28R55x' $srgb
@@ -207,6 +213,12 @@ $t = 'Driver: ASUS PG27AQDM + color profile 1.0.0.0'; $m = 'Generic PnP Monitor 
 Is 'signed by Microsoft: its driver, and of a package with many only the file for this monitor' (Install $true) "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app:"
 Is 'not signed by Microsoft: only the color profile, and Windows is not even asked' (Install $false) "OK $t`: $m`: color profile AUS27FD.icm ($unsigned, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 Is 'Windows refuses the driver: the color profile all the same' (Install $true -536870325) "OK $t`: $m`: color profile AUS27FD.icm (Windows refused its driver (pnputil exit code -536870325), so only the profile was added)`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
+$own = "AUS27FD $($sha.AUS27FD.Substring(0, 6).ToUpperInvariant()).icm"; [IO.File]::WriteAllText("$W\color\AUS27FD.icm", 'that of another monitor, or picked by hand')
+Is 'another color profile has its name: the driver would replace that one, so only the profile, with a name of its own' (Install $true) "OK $t`: $m`: color profile $own (its driver would replace another color profile that is called AUS27FD.icm too, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 $own"
+Is '... the same when only the profile can be added anyway' (Install $false) "OK $t`: $m`: color profile $own ($unsigned, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 $own"
+Is '... and that other one is still there' (Get-Content "$W\color\AUS27FD.icm") 'that of another monitor, or picked by hand'
+Copy-Item -LiteralPath "$d\AUS27FD.icm" -Destination "$W\color" -Force; Is '... it is the very same one: the driver as usual' ((Install $true) -split "`n")[0] "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm"; Remove-Item "$W\color\*"
+Is 'the profiles an .inf brings along: only those it names' ((Get-InfProfileFiles "$d\AUS27FD.inf" | ForEach-Object { Split-Path $_ -Leaf }) -join ' ') 'AUS27FD.icm'
 $new = Pack 'PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip' -Sha ('cd' * 32); $changed = "$m`: the color profile isn't the one this app knows, the maker has changed the package"
 Is 'the maker has changed the profile, and nobody vouches for it: nothing' (Install $false 0 $new) "Failed $t`: $unsigned. $changed`npnputil: `nset by the app:"
 Is '... with the page of the monitor''s maker in the checklist, not the board''s' $script:Results[$script:Results.Count - 1].Url 'https://asus/'

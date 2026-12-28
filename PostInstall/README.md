@@ -282,9 +282,10 @@ photo programs go by; games mostly don't.
   packages in the Update Catalog only the names are compared.)
 - **What is installed**: the .inf file for this monitor, when Microsoft has signed it and it is nothing but a driver. Windows would ask
   about one that only the maker has signed (many of Samsung's), it refuses one without a signature, a few bring a program along
-  (ASUS' DisplayWidget Center, HP's app), and when two connected monitors of different models have the same ID, Windows would give it to
-  both. Then only the color profile is added, with Windows' own functions, and only when it is the very file the list names. Installers in
-  a package are never started.
+  (ASUS' DisplayWidget Center, HP's app), when two connected monitors of different models have the same ID, Windows would give it to
+  both, and when another color profile with the same file name is there already, the driver would replace it: LG calls fifteen different
+  ones `ULTRAGEAR.ICM`, and Windows keeps all of them in one folder. Then only the color profile is added, with Windows' own functions
+  (under a name of its own if need be), and only when it is the very file the list names. Installers in a package are never started.
 - **Nothing to install**: the drivers of ASUS' newest monitors only have the sRGB profile Windows uses anyway, and bring that program along.
   They are left out, and the window says so.
 - **A color profile you have picked yourself** in Windows' color management stays, and the result says so.
