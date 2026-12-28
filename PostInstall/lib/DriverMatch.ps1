@@ -366,7 +366,8 @@ function Select-MatchingDrivers {
                 if ($index.ContainsKey($key)) {
                     foreach ($d in $index[$key]) {
                         if ($it.Monitors -and -not $it.Monitors[$d.PnpId]) { continue }   # another model with the same ID
-                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version })
+                        # (A monitor's package that is only good for its color profile comes after a driver from the catalog.)
+                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = $(if ($it.ColorOnly -contains $d.PnpId) { 1 } else { 2 }); Exact = $true; Ver = $it.Version })
                     }
                 }
             }

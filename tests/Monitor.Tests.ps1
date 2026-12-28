@@ -67,6 +67,7 @@ Is '... what its .inf says goes before what it is sold as, unless that is no mod
 $script:Lists = @{ AUS = @((Pack 'PG27AQDM' 'AUS27FD', 'AUS27FE' 'https://dlcdnets.asus.com/a.zip')); SAM = @((Pack 'U28R55' 'SAM1017' 'https://downloadcenter.samsung.com/u.exe' $false -Colors $srgb)); GSM = @($g83, $g850); AOC = @($aoc)
     PHL = @((Pack '273V7QSB', '273V7QDSB' 'PHLC156' 'https://gz-dlsw.tpv-tech.com/p.zip' -Colors $srgb)); HTT = @((Pack 'Bad' 'HTT0001' 'http://not-safe/x.zip'), [pscustomobject]@{ Models = @('No address'); Ids = @('HTT0001') }) }
 $script:Asked = @(); $script:Infos = @{}; $script:HasProfile = @(); $script:Down = $true
+Ok 'who uses which color profile can be read (here: on this PC)' ((Get-ProfileUses) -is [hashtable])
 function Get-WebJson { param($Url, $TimeoutSec) $script:Asked += $Url; $m = [regex]::Match($Url, '/(\w+)\.json$').Groups[1].Value; if ($m -eq 'XXX' -and $script:Down) { throw 'made-up failure' }; if (-not $script:Lists[$m]) { throw 'The remote server returned an error: (404) Not Found.' }; return $script:Lists[$m] }
 function Get-MonitorInfo { param($PnpId) $i = $script:Infos[$PnpId]; return [pscustomobject]@{ Name = [string]@($i)[0]; Colors = $(if ($i) { $i[1] }) } }
 function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -All $script:HasProfile) }
@@ -74,10 +75,10 @@ function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -Al
 $script:ColorFolder = "$W\color"; foreach ($n in 'color', 'c1', 'c2') { [void][IO.Directory]::CreateDirectory("$W\$n") }; [IO.File]::WriteAllText("$W\c1\U.ICM", 'one'); [IO.File]::WriteAllText("$W\c2\U.ICM", 'two'); $h1 = (Get-FileHash "$W\c1\U.ICM").Hash; $h2 = (Get-FileHash "$W\c2\U.ICM").Hash
 $t0 = "$(Test-ProfileNameTaken "$W\c1\U.ICM") $(Test-ProfileNameTaken "$W\c2\U.ICM")"; Copy-Item "$W\c1\U.ICM" "$W\color\u.icm"
 Is 'a name is taken when a profile with other content has it' "$t0, then $(Test-ProfileNameTaken "$W\c1\U.ICM") $(Test-ProfileNameTaken "$W\c2\U.ICM")" 'False False, then False True'
-$script:HasProfile = @('gone.icm', 'U.ICM'); Is 'a monitor has a profile when the content is right' "$(Test-MonitorHasProfile 'x' $h1.ToLowerInvariant()) $(Test-MonitorHasProfile 'x' $h2) $(Test-MonitorHasProfile 'x' '')" 'True False False'; $script:HasProfile = @(); Remove-Item "$W\color\u.icm"
+$script:HasProfile = @('gone.icm', 'U.ICM', 'last.icm'); Is 'a monitor has a profile when the content is right, whichever of its profiles it is' "$(Test-MonitorHasProfile 'x' $h1.ToLowerInvariant()) $(Test-MonitorHasProfile 'x' $h2) $(Test-MonitorHasProfile 'x' '')" 'True False False'; $script:HasProfile = @(); Remove-Item "$W\color\u.icm"
 function Test-MonitorHasProfile { param($PnpId, $Sha256) return $script:HasProfile -contains $Sha256 }   # (the made-up ones have their name as SHA-256)
 function Called { param($Device, [string]$Name, $Colors) $script:Infos[$Device.PnpId] = @($Name, $Colors); return $Device }
-function Look { param($Devs, [switch]$Again) if (-not $Again) { $script:MonitorLists = @{}; $script:MonitorListsDown = @{}; $script:Asked = @() }; return (@(Get-MonitorDriverItems -Devices $Devs -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title) [$($_.Source)] $($_.HardwareIds -join ' ')" }) -join ' | ') }
+function Look { param($Devs, [switch]$Again) $script:MonitorsDone.Clear(); if (-not $Again) { $script:MonitorLists = @{}; $script:MonitorListsDown = @{}; $script:Asked = @() }; return (@(Get-MonitorDriverItems -Devices $Devs -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title) [$($_.Source)] $($_.HardwareIds -join ' ')" }) -join ' | ') }
 $asus = Called (Mon 'AUS27FD') 'PG27AQDM' $wide; $sam = Called (Mon 'SAM1017') 'U28R55x' $srgb
 Is 'the package for a monitor' (Look $asus) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD'
 $two = @($asus, (Called (Mon 'AUS27FE') 'PG27AQDM' $wide), (Mon 'AUS27FD' -At '2')); $script:Infos[$two[2].PnpId] = @('PG27AQDM', $wide)
@@ -87,7 +88,8 @@ Is '... which knows what is for which of them' ((@(Get-MonitorDriverItems -Devic
 Is '... and the list was read once' ($script:Asked -join ' ') 'https://lists/AUS.json'
 Is 'two makers' (Look @($asus, $sam)) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD | Samsung U28R55x (color profile only) [Samsung] MONITOR\SAM1017'
 $script:HasProfile = @('U28R55.icm'); Is 'only its color profile can be used, and it is there: not offered again' (Look $sam) ''; $script:HasProfile = @()
-$script:HasProfile = @('PG27AQDM.icm'); Is 'on Windows'' own driver, but its color profile is there: nothing left to gain' (Look $asus) ''; $script:HasProfile = @()
+$script:HasProfile = @('PG27AQDM.icm'); Is 'on Windows'' own driver, but its color profile is there: nothing left to gain, also not in the Update Catalog' "$(Look $asus)$(Test-CatalogDevice $asus)" 'False'; $script:HasProfile = @()
+Ok '... otherwise the catalog is asked as well' (-not (Look $asus) -or (Test-CatalogDevice $asus))
 Is 'a monitor that has its driver' (Look (Mon 'AUS27FD' 'ASUS' '1.0.0.0')) ''
 Is 'not in the list; a maker without a list' "$(Look (Mon 'AUS0000'))$(Look (Mon 'BOE0001'))" ''
 Is 'nothing is asked without a monitor' "$(Look @($none))$($script:Asked)" ''
@@ -126,6 +128,7 @@ Is '... and remembered: nobody is told later that there was nothing' "$($script:
 $twins = @((Called (Mon 'AOC2402') '24G2W1G4' $srgb), (Mon 'AOC2402' -At '2')); $script:Infos[$twins[1].PnpId] = @('24B2W1', $srgb)
 $script:Lists.AOC = @((Pack '24G2' 'AOC2402' 'https://aoc/1' -Says '24G2W1G4' -Colors $srgb), (Pack '24B2' 'AOC2402' 'https://aoc/2' -Says '24B2W1' -Colors $srgb -Date '2025-01-01')); $script:MonitorLists = @{}
 $pc = [pscustomobject]@{ CpuVendor = 'Other'; HasNvidia = $true; HasAmdGpu = $false; Devices = $twins }; $offer = { @(Select-MatchingDrivers -Items @(Get-MonitorDriverItems -Devices $twins -Cfg $cfg 6>$null) -Hw $pc 6>$null | ForEach-Object { "$($_.Title): $(@($_.Targets | ForEach-Object PnpId) -join ' ')" } | Sort-Object) -join ' | ' }
+[void](& $offer); Ok 'one ID, two models: the Update Catalog only knows the ID, so it isn''t asked' (-not (Test-CatalogDevice $twins[0]) -and -not (Test-CatalogDevice $twins[1]))
 Is 'one ID, two models: to each its own color profile' (& $offer) 'AOC 24B2W1 (color profile only): DISPLAY\AOC2402\2 | AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
 $script:Lists.AOC = @($script:Lists.AOC[0]); $script:MonitorLists = @{}; Is '... only one of them is known: nothing for the other' (& $offer) 'AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
 $script:HasProfile = @('24G2.icm'); Is '... and not offered again when it is there' (& $offer) ''; $script:HasProfile = @()
@@ -137,6 +140,10 @@ $script:HasProfile = @('27GP950.icm'); Is '... and not offered again when it is 
 $script:Lists.AOC = @((Pack '24G2' 'AOC2402' 'https://aoc/1' -Says '24G2W1G4' -Profile '' -Sha '' -Colors @())); $script:MonitorLists = @{}; $script:MonitorsCovered.Clear()
 Is '... and only has a driver, no color profile: left out, and nobody is sent to look for it' "$(& $offer) $($script:MonitorsCovered.Keys)" 'DISPLAY\AOC2402\1'
 $cat = New-DriverItem -Title 'ASUS monitor' -Version '1.0.0.5' -Date ([datetime]'2025-01-01') -Url 'https://x/y.cab' -Source 'catalog' -Category 'Monitor'; $cat.HardwareIds = @('MONITOR\AUS27FD')
+$old = New-DriverItem -Title 'ASUS monitor' -Version '1.0.0.0' -Date ([datetime]'2015-01-01') -Url 'https://x/o.cab' -Source 'catalog' -Category 'Monitor'; $old.HardwareIds = @('MONITOR\AUS27FD')
+Is 'an older one in the catalog does not' (@(Select-MatchingDrivers -Items ($items + $old) -Hw $hw 6>$null | ForEach-Object Source) -join ' ') 'ASUS'
+$script:Lists.AUS[0].Driver = $false; $script:MonitorLists = @{}; $icmOnly = @(Get-MonitorDriverItems -Devices $hw.Devices -Cfg $cfg); $script:Lists.AUS[0].Driver = $true; $script:MonitorLists = @{}
+Is '... unless the maker''s is only good for its color profile: a driver goes before that' "$($icmOnly[0].Title): $(@(Select-MatchingDrivers -Items ($icmOnly + $old) -Hw $hw 6>$null | ForEach-Object Source) -join ' ')" 'ASUS PG27AQDM (color profile only): catalog'
 Is 'a newer one in the catalog wins' (@(Select-MatchingDrivers -Items ($items + $cat) -Hw $hw 6>$null | ForEach-Object Source) -join ' ') 'catalog'
 
 # ---------------- Samsung's archives (.egg at the end of an .exe)
@@ -200,6 +207,8 @@ function Get-DeviceInventory { param($Pnp) return $script:Here }
 function Get-DeviceDriver { param($PnpId) return [pscustomobject]@{ DriverVersion = $script:DriverNow; InfName = 'x.inf'; MatchingId = '*PNP09FF' } }
 function Get-DeviceProblem { param($PnpId) return 0 }
 function Start-Sleep { }
+$script:Uses = @{}; function Get-ProfileUses { return $script:Uses }
+function Get-DriverKey { param($PnpId) return "{class}\$($PnpId -replace '\D')" }
 function Get-MonitorInfProblem { param($Path) if (-not $script:Microsoft) { return "its driver isn't signed by Microsoft" }; return '' }
 function Invoke-Program { param($FilePath, $Arguments, [switch]$Hidden, $TimeoutMinutes) $script:Started += Split-Path $FilePath -Leaf; $script:Ran += $Arguments -replace [regex]::Escape($script:WorkRoot), '~'; if (-not $script:PnpExit) { $script:DriverNow = '1.0.0.0'; $script:HasProfile = @('AUS27FD.icm') }; return $script:PnpExit }
 function Set-MonitorColorProfile { param($PnpId, $File) if ($PnpId -like $script:Refuses) { throw "Windows didn't take it" }; if (Test-Path "$W\color\in") { Copy-Item -LiteralPath $File -Destination "$W\color" }; $script:Set += "$PnpId $(Split-Path $File -Leaf)"; $script:HasProfile = @(Split-Path $File -Leaf) }
@@ -216,6 +225,12 @@ Is 'Windows refuses the driver: the color profile all the same' (Install $true -
 $own = "AUS27FD $($sha.AUS27FD.Substring(0, 6).ToUpperInvariant()).icm"; [IO.File]::WriteAllText("$W\color\AUS27FD.icm", 'that of another monitor, or picked by hand')
 Is 'another color profile has its name: the driver would replace that one, so only the profile, with a name of its own' (Install $true) "OK $t`: $m`: color profile $own (its driver would replace another color profile that is called AUS27FD.icm too, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 $own"
 Is '... the same when only the profile can be added anyway' (Install $false) "OK $t`: $m`: color profile $own ($unsigned, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 $own"
+$use = { param([object[]]$By) $script:Uses = @{ 'aus27fd.icm' = @($By | ForEach-Object { [pscustomobject]@{ Key = $_[0]; Id = $_[1] } }) }; $r = Install $true; $script:Uses = @{}; return $(if ($r -match 'pnputil: /add-driver') { 'driver' } else { 'only the profile' }) }
+$mine = @((Get-DriverKey $asus.PnpId), '*PNP09FF'); $port = @('{class}\9', 'MONITOR\AUS27FD'); $foreign = @('{class}\8', 'MONITOR\GSM5B7F'); $hand = @('by hand', '')
+Is 'its own older profile may be replaced by a newer driver, also when it was connected to another port; another monitor''s or one picked by hand not' "$(& $use @(, $mine)), $(& $use @($mine, $port)), $(& $use @($mine, $foreign)), $(& $use @($mine, $hand))" 'driver, driver, only the profile, only the profile'
+$x = "$W\icc"; foreach ($n in 'one', 'two') { [void][IO.Directory]::CreateDirectory("$x\$n"); [IO.File]::WriteAllText("$x\$n\a.inf", "ICMProfile,0,`"$n.ICC`""); [IO.File]::WriteAllText("$x\$n\$n.icc", $n); [IO.File]::WriteAllText("$x\$n\other.icc", 'not named') }
+$two2 = @([pscustomobject]@{ Path = "$x\one\a.inf" }, [pscustomobject]@{ Path = "$x\two\a.inf" }); $r0 = Get-ReplacedProfile -Infs $two2 -Targets @($asus); [IO.File]::WriteAllText("$W\color\two.icc", 'older')
+Is 'every file of a package counts, also .icc and in its second .inf' "'$r0' '$(Get-ReplacedProfile -Infs $two2 -Targets @($asus))'" "'' 'two.icc'"; Remove-Item "$W\color\two.icc"
 Is '... and that other one is still there' (Get-Content "$W\color\AUS27FD.icm") 'that of another monitor, or picked by hand'
 Copy-Item -LiteralPath "$d\AUS27FD.icm" -Destination "$W\color" -Force; Is '... it is the very same one: the driver as usual' ((Install $true) -split "`n")[0] "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm"; Remove-Item "$W\color\*"
 # Three files of one name in one package (BenQ RL2240H, Philips 24B1D5600): the list's version and date tell which one is meant.

@@ -23,6 +23,7 @@ $script:MonitorListsDown = @{}    # maker -> why its list couldn't be read
 $script:MonitorsFine = @{}        # device path -> what to say about a monitor whose maker has a driver that is of no use
 $script:MonitorsLooked = @{}      # device path -> $true: its maker's list was asked
 $script:MonitorsCovered = @{}     # device path -> $true: a driver was found for it, whatever became of that
+$script:MonitorsDone = @{}        # device path -> $true: not to be looked for in the Update Catalog
 $script:MonitorMakers = $null     # Monitors.Makers in config\settings.json
 $script:ColorFolder = Join-Path $env:windir 'System32\spool\drivers\color'
 # Makers that give one ID to several models (AOC a quarter of its IDs, MSI every 16th, the others hardly any): there the name decides alone,
@@ -174,6 +175,10 @@ function Get-MonitorDriverItems {
     param($Devices, [Parameter(Mandatory)]$Cfg)
     $items = [ordered]@{}; $script:MonitorMakers = $Cfg.Makers; $picks = @{}; $names = @{}
     $all = @($Devices | Where-Object { $_.Category -eq 'Monitor' -and (Get-MonitorId $_) })
+    # Two models with one ID: the Update Catalog knows only the ID, and Windows would give its driver to both.
+    foreach ($g in $all | Group-Object { Get-MonitorId $_ } | Where-Object Count -gt 1) {
+        if (@($g.Group | ForEach-Object { (Get-MonitorInfo $_.PnpId).Name } | Select-Object -Unique).Count -gt 1) { foreach ($d in $g.Group) { $script:MonitorsDone[$d.PnpId] = $true } }
+    }
     foreach ($d in $all) {
         $id = Get-MonitorId $d; $script:MonitorsLooked[$d.PnpId] = $true
         $fit = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Ids -contains $id })
@@ -192,19 +197,20 @@ function Get-MonitorDriverItems {
         # (Another model is connected that this .inf is for as well: Windows would give it this driver too, see Install-DriverItem.)
         $for = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Url -eq $p.Url -and $_.Inf -eq $p.Inf } | ForEach-Object Ids)
         $only = -not $p.Driver -or @($all | Where-Object { $for -contains (Get-MonitorId $_) -and "$($picks[$_.PnpId].Url) $($picks[$_.PnpId].Inf)" -ne "$($p.Url) $($p.Inf)" }).Count -gt 0
-        if ($only -and -not $p.Profile) { $script:MonitorsCovered[$d.PnpId] = $true; Write-Log "$($d.Name): its maker's driver is left out, Windows would give it to another model with the same ID as well"; continue }
+        if ($only -and -not $p.Profile) { $script:MonitorsCovered[$d.PnpId] = $true; $script:MonitorsDone[$d.PnpId] = $true; Write-Log "$($d.Name): its maker's driver is left out, Windows would give it to another model with the same ID as well"; continue }
         # (Also when Windows still uses its own driver for it: then the profile was added alone, and trying again would end the same way.)
-        if ($p.Profile -and (Test-MonitorHasProfile $d.PnpId $p.ProfileSha256)) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
+        if ($p.Profile -and (Test-MonitorHasProfile $d.PnpId $p.ProfileSha256)) { $script:MonitorsDone[$d.PnpId] = $true; Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
         if (-not $items.Contains($p.Url)) {
             $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
             # What the monitor calls itself, with the maker once: "PHL 273V7" is a Philips 273V7, "LG HDR 4K" stays.
             $model = $names[$d.PnpId] -replace "^($maker|$($id.Substring(0, 3)))\s+"; if (-not $model) { $model = 'monitor' }
             $it = New-DriverItem -Title "$maker $model$(if ($only) { ' (color profile only)' } elseif ($p.Profile) { ' + color profile' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source $maker -Category 'Monitor'
-            $it | Add-Member -NotePropertyMembers @{ Monitors = @{}; Peers = $picks }
+            $it | Add-Member -NotePropertyMembers @{ Monitors = @{}; Peers = $picks; ColorOnly = @() }
             $items[$p.Url] = $it
         }
         $items[$p.Url].HardwareIds = @(@($items[$p.Url].HardwareIds) + "MONITOR\$id" | Select-Object -Unique)
         $items[$p.Url].Monitors[$d.PnpId] = $p
+        if ($only) { $items[$p.Url].ColorOnly += $d.PnpId }
     }
     return @($items.Values)
 }
@@ -250,14 +256,49 @@ function Select-ColorProfile {
     return [pscustomobject]@{ Names = $names; Name = $(if ($own.Count) { $own[-1] } elseif ($names.Count) { $names[-1] } else { '' }); ByHand = $own.Count -gt 0; Hdr = [string]($Hdr | Where-Object { $_ } | Select-Object -Last 1) }
 }
 
-# Is there another color profile with the name of this file already? -Also: others that will be there.
+# Is there another color profile with the name of this file already? (In -Folder, by default that of Windows.)
 function Test-ProfileNameTaken {
-    param([Parameter(Mandatory)][string]$File, [string[]]$Also = @())
-    $name = Split-Path $File -Leaf; $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash
-    foreach ($f in @(Join-Path $script:ColorFolder $name) + @($Also | Where-Object { $_ -and (Split-Path $_ -Leaf) -eq $name })) {
-        if ((Test-Path -LiteralPath $f) -and (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $hash) { return $true }
+    param([Parameter(Mandatory)][string]$File, [string]$Folder = $script:ColorFolder)
+    $there = Join-Path $Folder (Split-Path $File -Leaf)
+    return (Test-Path -LiteralPath $there) -and (Get-FileHash -LiteralPath $there -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash
+}
+
+# Who uses which color profile: file name (lower case) -> a Key and an Id for each monitor that has it for everybody, also for those that aren't
+# connected now (its driver key, and the ID its driver was picked by), and the Key 'by hand' when a signed-in user has picked it.
+function Get-ProfileUses {
+    $uses = @{}; $class = '{4d36e96e-e325-11ce-bfc1-08002be10318}'
+    $places = @(, @([Microsoft.Win32.Registry]::LocalMachine, "SYSTEM\CurrentControlSet\Control\Class\$class", ''))
+    foreach ($sid in [Microsoft.Win32.Registry]::Users.GetSubKeyNames() | Where-Object { $_ -match '^S-1-[\d-]+$' }) { $places += , @([Microsoft.Win32.Registry]::Users, "$sid\Software\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display\$class", 'by hand') }
+    foreach ($p in $places) {
+        $top = $p[0].OpenSubKey($p[1]); if (-not $top) { continue }
+        foreach ($n in $top.GetSubKeyNames() | Where-Object { $_ -match '^\d{4}$' }) {
+            $k = $top.OpenSubKey($n); if (-not $k) { continue }
+            foreach ($f in @($k.GetValue('ICMProfile')) + @($k.GetValue('ICMProfileAC')) | Where-Object { $_ }) {
+                $f = (Split-Path $f -Leaf).ToLowerInvariant()
+                $uses[$f] = @($uses[$f] | Where-Object { $_ }) + [pscustomobject]@{ Key = $(if ($p[2]) { $p[2] } else { "$class\$n" }); Id = $(if (-not $p[2]) { ([string]$k.GetValue('MatchingDeviceId')).ToUpperInvariant() }) }
+            }
+            $k.Close()
+        }
+        $top.Close()
     }
-    return $false
+    return $uses
+}
+
+# The name of a color profile that must stay and that these drivers (-Infs) for -Targets would replace, '' if none: that of another monitor, one
+# that was picked by hand, one nobody uses now. (Its own older one may be replaced: that is what a newer driver is for.)
+function Get-ReplacedProfile {
+    param($Infs, $Targets)
+    $files = @($Infs | ForEach-Object { Get-InfProfileFiles $_.Path }); $own = @($Targets | ForEach-Object { Get-DriverKey $_.PnpId; $_.Ids } | Where-Object { $_ }); $uses = $null
+    foreach ($f in $files) {
+        $name = Split-Path $f -Leaf
+        if (@($files | Where-Object { Test-ProfileNameTaken $f (Split-Path $_ -Parent) }).Count) { return $name }   # two of that name in this package
+        if (-not (Test-ProfileNameTaken $f)) { continue }
+        if ($null -eq $uses) { $uses = Get-ProfileUses }
+        $by = @($uses[$name.ToLowerInvariant()] | Where-Object { $_ })
+        # (The same monitor has another key for every port it was ever connected to: those go by its ID.)
+        if (-not $by.Count -or @($by | Where-Object { $own -notcontains $_.Key -and $own -notcontains $_.Id }).Count) { return $name }
+    }
+    return ''
 }
 
 # Does a monitor have this very color profile (for everybody)? What counts is the content, not the name.
