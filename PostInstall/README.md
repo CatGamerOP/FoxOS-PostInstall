@@ -275,8 +275,9 @@ photo programs go by; games mostly don't.
   that. So the packages on the makers' websites were read once: `monitors\AUS.json` in the repository says which address is for which
   ID. The app reads the lists from GitHub, so they can grow without a new version, and downloads the package from the maker. If the
   Microsoft Update Catalog has a newer one, that is taken.
-- **Which model**: some makers give one ID to several models. So the name the monitor gives itself (its EDID) has to fit as well: no driver
-  at all is better than another model's colors.
+- **Which model**: one ID can be several models (`AOC2703` is thirty of them), and no color profile at all is better than another model's.
+  So the name the monitor gives itself has to fit as well. Many only say "LG ULTRAGEAR": then the red, green and blue the monitor says it
+  has are compared with those of the color profile, or there is only one profile for its ID. For AOC and MSI only the name counts.
 - **What is installed**: the .inf file for this monitor, when Microsoft has signed it and it is nothing but a driver. Windows would ask
   about one that only the maker has signed (many of Samsung's), it refuses one without a signature, and a few bring a program along
   (ASUS' DisplayWidget Center, HP's app). Of those only the color profile is added, with Windows' own functions, and only when it is the
@@ -285,11 +286,12 @@ photo programs go by; games mostly don't.
 - **HDR**: some newer packages have a color profile only for HDR and "Automatically manage color for apps". The result says so too.
 - **A new PC without a graphics driver** doesn't know yet which monitor is connected. After the NVIDIA driver the script looks again.
   (With AMD's driver, which you install yourself at the end: start the app once more.)
-- Nothing found? The window names the monitor, and step 5 of the checklist has its maker's support page. Gigabyte's and Acer's websites
-  refuse programs, so for their monitors there is only what the Update Catalog has.
+- Nothing found? The window and the checklist at the end name the monitor and its maker's support page. The websites of Gigabyte, Acer, Dell
+  and iiyama refuse programs, so for their monitors there is hardly more than what the Update Catalog has.
 - **Making the lists**: `tools\Update-MonitorList.ps1` in the repository reads the makers' support pages, looks once into every package it
-  doesn't know yet and writes the lists. Look at the changes, run the tests, push them. For a maker whose website refuses programs, put the
-  address of a package (from the monitor's page in your browser) into `tools\monitor-addresses.txt` first.
+  doesn't know yet and writes the lists. Look at the changes, run the tests, push them. What it has read stays in `tools\cache`; `-Fresh`
+  reads all of it again. For a maker whose website refuses programs, put the address of a package (from the monitor's page in your browser)
+  into `tools\monitor-addresses.txt` first.
 
 ## Options
 
@@ -315,8 +317,9 @@ that device's path in `DriversAlsoChange`: the window saves it when you have tic
 Without it that driver isn't installed.
 **Only drivers:** with "Only install drivers" ticked (top right in the window, or `-DriversOnly`), a run does what is ticked on the
 Drivers tab, the scan for new devices and the graphics driver picked on the GPU tab. Everything else is off, also the NVIDIA Control
-Panel, the FoxOS profile and the NVIDIA App. With `-SelectionFile`, only what the file says about drivers counts. Which choices are
-about drivers is written down in `lib\Choices.ps1`; a new choice is off in this mode until it is named there.
+Panel, the FoxOS profile and the NVIDIA App. What is left is a page of its own on the Desktop, `FoxOS - what is left (drivers).html`: that
+of an earlier whole run stays. With `-SelectionFile`, only what the file says about drivers counts (`"DriversOnly": true` in the file does
+the same). Which choices are about drivers is written down in `lib\Choices.ps1`; a new choice is off in this mode until it is named there.
 A dry run changes nothing: it keeps its choices in `Logs\last-dry-run.json`, not in place of the last real ones.
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.

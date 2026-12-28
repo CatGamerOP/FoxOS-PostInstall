@@ -33,7 +33,7 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
 - updates the Microsoft Store apps and turns off content indexing on C:
 - ends with a checklist of what still needs you (logins, settings to change by hand, anything that failed and what to do
   about it). Each settings step has a **How** button that lists the exact settings: NVIDIA Control Panel / NVIDIA App, drivers
-  (motherboard, monitor, Realtek audio), Microsoft Store and Notepad, Discord, Spotify, Steam, Epic Games, OBS, ExitLag, Chrome,
+  (motherboard, Realtek audio), Microsoft Store and Notepad, Discord, Spotify, Steam, Epic Games, OBS, ExitLag, Chrome,
   Brave and Firefox. The same list is saved on the Desktop as **FoxOS - what is left**, so it is still there after a restart,
   with a short report to copy and send in the FoxOS Discord when something didn't work
 
