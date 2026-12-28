@@ -57,7 +57,6 @@
   { "Category": "Utilities", "Name": "Ventoy", "Id": "Ventoy.Ventoy", "Url": "https://www.ventoy.net/en/download.html" },
   { "Category": "Utilities", "Name": "Bulk Crap Uninstaller", "Id": "Klocman.BulkCrapUninstaller", "Url": "https://www.bcuninstaller.com/", "Match": "^(BCUninstaller|Bulk Crap Uninstaller)" },
   { "Category": "Utilities", "Name": "Revo Uninstaller", "Id": "RevoUninstaller.RevoUninstaller", "Url": "https://www.revouninstaller.com/products/revo-uninstaller-free/" },
-  { "Category": "Utilities", "Name": "Process Lasso", "Id": "BitSum.ProcessLasso", "Url": "https://bitsum.com/" },
   { "Category": "Utilities", "Name": "System Informer", "Id": "WinsiderSS.SystemInformer", "Url": "https://system-informer.com/downloads" },
   { "Category": "Utilities", "Name": "Visual Studio Code", "Id": "Microsoft.VisualStudioCode", "Url": "https://code.visualstudio.com/download", "Match": "^Microsoft Visual Studio Code" },
 

@@ -198,7 +198,7 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
      counts as an app's when its program lies in the folder the app was installed to, when it has exactly the app's name, or when
      `Autostart` in `config\apps.json` names it. Everything else stays on, also when it appeared during the run, and the result
      names it. Left on as well: what lies in the Windows folder, services, updaters, and programs that have to run to do their
-     job (mouse, keyboard and RGB software, volume control, Process Lasso, Parsec; `AutostartKeep` in `config\settings.json`).
+     job (mouse, keyboard and RGB software, volume control, Parsec; `AutostartKeep` in `config\settings.json`).
      What was switched off is written down in `Logs\autostart-changes.json` in the work folder;
      `PostInstall.ps1 -RestoreAutostart` switches all of it on again.
    - guide step 8: MSI Afterburner settings from the guide, written to `Profiles\MSIAfterburner.cfg` (the 4.6.7 beta
