@@ -30,7 +30,7 @@ function Get-ConsoleUserDesktop { return $global:Desktop }
 Set-Content -LiteralPath "$app\steps.ps1" -Encoding ASCII -Value @'
 function Step { param($What) $global:Trace.Add("$What [$script:Tab]") }
 function Initialize-Gui { param($Theme) }
-function Show-PostInstallGui { param($Hw, $Catalog, $Apps, $Settings, $DetectedTimeZone, $Online, $NvidiaDrivers, $NvidiaUnfit, $NvidiaUnknown, [switch]$NvidiaListFailed, $NvidiaOfficial, $InstalledApps, $RgbInstalled, $SnapshotDir) $global:Trace.Add("window: $(@($NvidiaDrivers).Count) FoxOS drivers, $NvidiaUnfit unfit, $(@($NvidiaUnknown).Count) unknown, failed $NvidiaListFailed, own $($NvidiaOfficial.Version)"); return $global:Choices }
+function Show-PostInstallGui { param($Hw, $Catalog, $Apps, $Settings, $DetectedTimeZone, $Online, $NvidiaDrivers, $NvidiaUnfit, $NvidiaUnknown, [switch]$NvidiaListFailed, $NvidiaOfficial, $InstalledApps, $RgbInstalled, [switch]$DriversOnly, $SnapshotDir) $global:Trace.Add("window$(if ($DriversOnly) { ' for drivers only' }): $(@($NvidiaDrivers).Count) FoxOS drivers, $NvidiaUnfit unfit, $(@($NvidiaUnknown).Count) unknown, failed $NvidiaListFailed, own $($NvidiaOfficial.Version)"); return $global:Choices }
 function Show-WaitWindow { param($Title, $Text, $Ok, $Skip, $Minutes, [switch]$OkWhenOver, $Countdown) $global:Trace.Add("asked: $Title, by itself $OkWhenOver"); return $global:RestartNow }
 function Get-OpenInstallers { return $global:StillOpen }
 function Show-FinishWindow { param($Results, $ManualSteps, $RebootNeeded, $Title, $LogFile, $Credits, $Report, $StepsFile, $SnapshotDir) $global:End = @{ Results = $Results; Steps = $ManualSteps; Report = $Report; File = $StepsFile }; return 'Close' }
@@ -45,7 +45,7 @@ function Install-Browser { param($Browser, $Hw) Step "browser $($Browser.Key)"; 
 function Install-DriverItem { param($Item, [switch]$Silent) Step "driver $($Item.Title)"; $global:Autostart += 'driver'; Add-Result -Task "Driver: $($Item.Title)" -Status Failed -Detail 'made up' }
 function Install-NewDeviceDrivers { param($Hw, $Known, [switch]$Silent) Step 'new devices' }
 function Add-MissingDeviceStep { param($Declined, $SupportUrl) }
-function Invoke-NvidiaSetup { param($Options, $Settings, $Hw, $Official) Step "nvidia $($Options.DriverMethod)"; Add-Result -Task 'NVIDIA driver 582.78 (from nvidia.com)' -Status $global:NvidiaResult -Detail 'made up' }
+function Invoke-NvidiaSetup { param($Options, $Settings, $Hw, $Official) $global:NvidiaOptions = $Options; Step "nvidia $($Options.DriverMethod)"; Add-Result -Task 'NVIDIA driver 582.78 (from nvidia.com)' -Status $global:NvidiaResult -Detail 'made up' }
 function Test-NvidiaDriver { return $global:NvidiaResult -eq 'OK' }
 function Install-WingetPackage { param($Id, $Name, $Source, $Scope, $Location, $App) Step "app $Name"; $global:Autostart += "app $Name"; $s = $(if ($Name -like 'Battle*') { 'Failed' } else { 'OK' }); Add-Result -Task $Name -Status $s -Detail 'made up'; return $s -eq 'OK' }
 function Get-BrowserWindow { param($Title) return @() }

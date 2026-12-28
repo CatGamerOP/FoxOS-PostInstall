@@ -100,6 +100,17 @@ Start-App 'customer'; Is 'nothing left: no page is made' "steps $($global:End.St
 Start-App 'customer' -OldPage; Ok 'nothing left: an old page is brought up to date' ((Get-Content -LiteralPath "$W\Desktop\FoxOS - what is left.html" -Raw) -match 'Nothing\. Have fun!')
 $global:Choices = $all
 
+# ---------------- only the drivers: with everything ticked in saved choices, nothing else happens
+$global:Choices.Nvidia.DriverMethod = 'Official'; $global:Choices.Reboot = $true; $global:NvidiaResult = 'OK'
+$global:Choices | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$W\all.json" -Encoding UTF8
+Start-App 'customer' @{ SelectionFile = "$W\all.json"; DriversOnly = $true }; $global:Choices.Reboot = $false
+Is 'only drivers: these steps and no others' ($script:Errors + ($global:Trace -join "`n")) (@('work folder, only when new False', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]') -join "`n")
+Ok 'only drivers: no Control Panel, profile or NVIDIA App' (-not ($global:NvidiaOptions.ControlPanel -or $global:NvidiaOptions.Profile -or $global:NvidiaOptions.App))
+Ok 'only drivers: and it says so' ($script:Said -match 'Using saved choices from .+ - only the drivers')
+Start-App 'customer' @{ DriversOnly = $true }; Ok 'only drivers: the window opens like that' ($global:Trace -like 'window for drivers only:*')
+$again = Get-Content -LiteralPath "$app\_customer.ps1" -Raw
+Ok 'only drivers: said again after an update and to the start as administrator' ([regex]::Matches($again, "if \(\`$DriversOnly\) \{ \`$(argList|fwd) \+= '-DriversOnly' \}").Count -eq 2)
+
 # ---------------- Install.ps1 for an image: all files, and a shortcut that starts the app as administrator
 $image = "$W\image (1)"; [void][IO.Directory]::CreateDirectory($image)
 $out = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script:AppDir\Install.ps1" -ImageRoot $image 2>&1); $code = $LASTEXITCODE

@@ -24,6 +24,10 @@
     names is done, and a file that isn't all right is refused before anything happens. Exit code: 0 when everything worked, 1 when
     something failed, couldn't be found or isn't finished (the checklist says what), 2 when the file can't be used.
 
+.PARAMETER DriversOnly
+    Only install drivers: the window opens with "Only install drivers" ticked, and of saved choices (-SelectionFile) only those about
+    drivers count.
+
 .PARAMETER DesktopRoot
     Folder holding Browsers, 1. Drivers and 2. Tweaking. Found automatically when omitted.
 
@@ -45,6 +49,7 @@ param(
     [switch]$DryRun,
     [switch]$NoUpdate,
     [string]$SelectionFile,
+    [switch]$DriversOnly,
     [string]$DesktopRoot,
     [ValidateSet('', 'Dark', 'Light')][string]$Theme = '',
     [switch]$RestoreAutostart,
@@ -81,6 +86,7 @@ if ($needAdmin -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'ST
     if ($DryRun) { $argList += '-DryRun' }
     if ($NoUpdate) { $argList += '-NoUpdate' }
     if ($SelectionFile) { $argList += @('-SelectionFile', (& $quote $SelectionFile)) }
+    if ($DriversOnly) { $argList += '-DriversOnly' }
     if ($DesktopRoot) { $argList += @('-DesktopRoot', (& $quote $DesktopRoot)) }
     if ($Theme) { $argList += @('-Theme', $Theme) }
     if ($RestoreAutostart) { $argList += '-RestoreAutostart' }
@@ -137,6 +143,7 @@ if ($online -and -not $NoUpdate -and -not $preview -and $settings.Update.Enabled
         $fwd = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', (Join-Path $here 'PostInstall.ps1'), '-NoUpdate')
         if ($DryRun) { $fwd += '-DryRun' }
         if ($SelectionFile) { $fwd += @('-SelectionFile', $SelectionFile) }
+        if ($DriversOnly) { $fwd += '-DriversOnly' }
         if ($DesktopRoot) { $fwd += @('-DesktopRoot', $DesktopRoot) }
         if ($Theme) { $fwd += @('-Theme', $Theme) }
         & (Join-Path $PSHOME 'powershell.exe') @fwd
@@ -179,8 +186,8 @@ if ($online) {
 
 Initialize-Gui -Theme $(if ($Theme) { $Theme } else { $settings.Theme })
 if ($SelectionFile) {
-    $sel = $saved
-    Write-Log "Using saved choices from $SelectionFile"
+    $sel = if ($DriversOnly) { Select-DriverChoices -Choices $saved } else { $saved }
+    Write-Log "Using saved choices from $SelectionFile$(if ($DriversOnly) { ' - only the drivers' })"
     foreach ($u in @(Get-UnmatchedChoices -Choices $sel -Apps $apps -Browsers $settings.Browsers -Catalog $catalog -Hw $hw -Online $online -Installed (Get-InstalledPackages))) { Add-Result -Task $u.Task -Status $u.Status -Detail $u.Detail }
 } else {
     $installedApps = @(Get-InstalledApps -Apps $apps)
@@ -191,7 +198,7 @@ if ($SelectionFile) {
         else { Write-Log 'OpenRGB and PawnIO are already installed - step 9 left unticked' }
     }
     Write-Log 'Waiting for your choices in the setup window...' 'Step'
-    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -NvidiaUnfit $nvUnfit -NvidiaUnknown $nvUnknown -NvidiaListFailed:$nvListFailed -NvidiaOfficial $nvOfficial -InstalledApps $installedApps -RgbInstalled $rgbInstalled -SnapshotDir $SnapshotDir
+    $sel = Show-PostInstallGui -Hw $hw -Catalog $catalog -Apps $apps -Settings $settings -DetectedTimeZone $detectedTz -Online $online -NvidiaDrivers $nvDrivers -NvidiaUnfit $nvUnfit -NvidiaUnknown $nvUnknown -NvidiaListFailed:$nvListFailed -NvidiaOfficial $nvOfficial -InstalledApps $installedApps -RgbInstalled $rgbInstalled -DriversOnly:$DriversOnly -SnapshotDir $SnapshotDir
     if ($preview) {
         Show-SampleFinishWindow -Settings $settings -LogFile $script:LogFile -SnapshotDir $SnapshotDir
         Write-Log "The pictures are in $SnapshotDir" 'Ok'
@@ -212,10 +219,10 @@ function Invoke-Section {
 # ---------------------------------------------------------------- run
 
 $clock = [Diagnostics.Stopwatch]::StartNew()   # not Get-Date: setting the time zone and the clock makes that jump by hours
-Remove-StalePortableShortcut -Apps $apps
 # What starts with Windows now. Entries that come with the browsers and apps are turned off at the end, those of drivers aren't.
 $autostartBefore = @(if ($sel.NoAutostart) { Get-AutostartEntries | ForEach-Object Id })
 $selectedApps = @($apps | Where-Object { $sel.Apps -contains $_.Name })
+if ($selectedApps.Count) { Remove-StalePortableShortcut -Apps $apps }
 $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contains $_.Key })
 $chosenDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url })
 $selectedDrivers = @($chosenDrivers | Where-Object { -not (Get-UnapprovedChanges -Item $_ -Choices $sel) } |

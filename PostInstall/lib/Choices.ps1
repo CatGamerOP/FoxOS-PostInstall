@@ -53,6 +53,17 @@ function Read-SavedChoices {
     return $c
 }
 
+# "Only install drivers" in the window, and -DriversOnly: the same choices without everything else. It names what stays, so a choice that is
+# added one day is off here until somebody decides that it's about drivers.
+$script:DriverChoices = 'Drivers', 'DriversAlsoChange', 'DriversSilent', 'RescanDevices', 'OpenSupportPage', 'AmdDriverPage'
+$script:NvidiaDriverChoices = 'DriverMethod', 'DriveFileId', 'DriveFileName', 'OfficialVersion', 'OfficialUrl'
+function Select-DriverChoices {
+    param([Parameter(Mandatory)]$Choices)
+    $keep = [pscustomobject]@{ Nvidia = ($Choices.Nvidia | Select-Object $script:NvidiaDriverChoices) }
+    foreach ($n in $script:DriverChoices) { $keep | Add-Member -NotePropertyName $n -NotePropertyValue $Choices.$n }
+    return (ConvertTo-Choices -Raw $keep -Kinds $script:ChoiceKinds)   # what isn't named is off
+}
+
 # Devices somebody has to agree to before a driver package is installed: working ones that it would change besides those it is for, and working
 # disk controllers and graphics cards it is for itself. (The same package can be for another device by now than when it was chosen.)
 function Get-DevicesToApprove {

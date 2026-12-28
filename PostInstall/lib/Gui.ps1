@@ -435,6 +435,7 @@ function Show-PostInstallGui {
         $NvidiaOfficial = $null,  # Get-NvidiaCardDriver: NVIDIA's own newest driver for this card
         [string[]]$InstalledApps = @(),   # Get-InstalledApps: shown as installed and left unticked
         $RgbInstalled = $null,  # Get-RgbToolsInstalled: step 9 is left unticked when OpenRGB and PawnIO both are (and OpenRGB's service is off)
+        [switch]$DriversOnly,   # "Only install drivers" is ticked when the window opens
         [string]$SnapshotDir    # save a picture of every tab and close without a choice, instead of waiting for the user
     )
     $wide = 940   # usable content width in unscaled pixels
@@ -487,8 +488,12 @@ function Show-PostInstallGui {
     $start.Anchor = 'Right,Top'
     $cancel.Anchor = 'Right,Top'
     $footer.Controls.AddRange(@($start, $cancel))
-    $note = if ($script:IsDryRun) { 'DRY RUN: nothing will be downloaded or installed.' } elseif (-not $Online) { 'No internet connection: only offline steps will work.' } else { 'Nothing is installed until you press Start. Progress is in the black window' + $(if ($Hw.HasNvidia) { ', and the NVIDIA installer needs your clicks.' } else { '.' }) }
-    $noteLbl = New-Label -Text $note -Color $(if ($script:IsDryRun -or -not $Online) { Get-UiColor 'Bad' } else { Get-UiColor 'Dim' })
+    $noteText = {
+        param([bool]$Only)
+        if ($script:IsDryRun) { 'DRY RUN: nothing will be downloaded or installed.' } elseif (-not $Online) { 'No internet connection: only offline steps will work.' }
+        else { "$(if ($Only) { 'Only drivers: nothing else is installed or changed.' } else { 'Nothing is installed until you press Start.' }) Progress is in the black window$(if ($Hw.HasNvidia) { ', and the NVIDIA installer needs your clicks' })." }
+    }
+    $noteLbl = New-Label -Text (& $noteText $false) -Color $(if ($script:IsDryRun -or -not $Online) { Get-UiColor 'Bad' } else { Get-UiColor 'Dim' })
     $noteLbl.Location = New-Object Drawing.Point((S 12), (S 16))
     $footer.Controls.Add($noteLbl)
     $placeButtons = {
@@ -644,7 +649,10 @@ function Show-PostInstallGui {
         $nv.Profile = New-CheckBox -Text 'Import the "FoxOS Main" profile with NVIDIA Profile Inspector (the 3D settings of guide step 4.1)' -Checked $true
         $nv.App = New-CheckBox -Text 'Install the NVIDIA App (only if you clip/record with it - it adds background load)' -Checked $false
         $in2.Controls.AddRange(@($nv.Cp, $nv.Profile, $nv.App))
-        $gpuFlow.Controls.Add($grp2)
+        $nv.After = $grp2
+        $nv.LeftOut = New-Label -Text 'Only drivers: the NVIDIA Control Panel, the FoxOS profile and the NVIDIA App are left out. Untick "Only install drivers" at the top to get them too.' -Color (Get-UiColor 'Dim') -MaxWidth (S ($wide - 20))
+        $nv.LeftOut.Visible = $false
+        $gpuFlow.Controls.AddRange(@($grp2, $nv.LeftOut))
     }
     if ($Hw.HasAmdGpu) {
         $cbAmdPage = New-CheckBox -Text 'Open the AMD Adrenalin driver download page at the end' -Checked (-not ($Hw.Gpus | Where-Object { $_.Vendor -eq 'AMD' -and $_.HasVendorDriver }))
@@ -784,12 +792,20 @@ function Show-PostInstallGui {
 
     # ---------------- tab bar (instead of a TabControl, whose tab strip can't be colored)
     $pageList = @(@('Drivers', $drvPage), @('Browser', $brPage), @('GPU', $gpuPage), @('Apps', $appPage), @('System & Tweaks', $sysPage))
-    $tabBar = New-Object Windows.Forms.FlowLayoutPanel
+    $tabBar = New-Object Windows.Forms.Panel
     $tabBar.Dock = 'Top'
     $tabBar.Height = S 36
-    $tabBar.WrapContents = $false
     $tabBar.BackColor = Get-UiColor 'Header'
-    $tabBar.Padding = New-Object Windows.Forms.Padding((S 10), (S 2), 0, 0)
+    $tabRow = New-Object Windows.Forms.FlowLayoutPanel
+    $tabRow.Dock = 'Fill'
+    $tabRow.WrapContents = $false
+    $tabRow.Padding = New-Object Windows.Forms.Padding((S 10), (S 2), 0, 0)
+    $cbOnly = New-CheckBox -Text 'Only install drivers'
+    $cbOnly.Dock = 'Right'
+    $cbOnly.ForeColor = Get-UiColor 'HeaderFore'
+    $cbOnly.Padding = New-Object Windows.Forms.Padding(0, (S 3), (S 14), 0)
+    $tip.SetToolTip($cbOnly, "Installs what is ticked on the Drivers tab and the driver picked on the GPU tab.`r`nNo apps, browsers, tweaks or settings: nothing else on this PC is changed.")
+    $tabBar.Controls.AddRange(@($tabRow, $cbOnly))
     $pageHost = New-Object Windows.Forms.Panel
     $pageHost.Dock = 'Fill'
     $tabButtons = New-Object System.Collections.Generic.List[object]
@@ -819,12 +835,24 @@ function Show-PostInstallGui {
         $b.Tag = $i
         $b.Add_Click({ & $selectPage ([int]$this.Tag) })
         $tabButtons.Add($b)
-        $tabBar.Controls.Add($b)
+        $tabRow.Controls.Add($b)
         $page = $pageList[$i][1]
         $page.Dock = 'Fill'
         $pageHost.Controls.Add($page)
     }
     & $selectPage 0
+    # "Only install drivers" puts everything else away; Start leaves it out (Select-DriverChoices).
+    $driverPages = 'Drivers', 'GPU'
+    $setMode = {
+        $only = $cbOnly.Checked
+        for ($i = 0; $i -lt $pageList.Count; $i++) { if ($driverPages -notcontains $pageList[$i][0]) { $tabButtons[$i].Visible = -not $only } }
+        if ($nv.After) { $nv.After.Visible = -not $only; $nv.LeftOut.Visible = $only }
+        $start.Text = if ($only) { 'Install drivers' } else { 'Start' }
+        $noteLbl.Text = & $noteText $only
+        if ($only -and $driverPages -notcontains $pageList[$state.Page][0]) { & $selectPage 0 }
+    }
+    $cbOnly.Add_CheckedChanged($setMode)
+    $cbOnly.Checked = [bool]$DriversOnly
 
     # Docking runs from the last added control: header on top, then the tab bar, the footer, and the page area.
     $form.Controls.Add($pageHost)
@@ -838,9 +866,13 @@ function Show-PostInstallGui {
         $form.Activate()
         if ($SnapshotDir) {
             $form.TopMost = $true
-            for ($i = 0; $i -lt $pageList.Count; $i++) {
-                & $selectPage $i
-                Save-UiSnapshot -Form $form -Path (Join-Path $SnapshotDir ('tab{0}.png' -f $i))
+            foreach ($only in $false, $true) {
+                $cbOnly.Checked = $only
+                for ($i = 0; $i -lt $pageList.Count; $i++) {
+                    if ($only -and $driverPages -notcontains $pageList[$i][0]) { continue }
+                    & $selectPage $i
+                    Save-UiSnapshot -Form $form -Path (Join-Path $SnapshotDir ('{0}{1}.png' -f $(if ($only) { 'only-drivers' } else { 'tab' }), $i))
+                }
             }
             $cancel.PerformClick()
         }
@@ -887,6 +919,7 @@ function Show-PostInstallGui {
             ShowChecklist   = $cbGuide.Checked
             Reboot          = $cbReboot.Checked
         }
+        if ($cbOnly.Checked) { $state.Result = Select-DriverChoices -Choices $state.Result; Write-Log 'Only the drivers: nothing else is installed or changed.' }
         $form.DialogResult = 'OK'
         $form.Close()
     })

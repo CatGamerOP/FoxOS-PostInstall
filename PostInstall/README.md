@@ -268,6 +268,7 @@ processor, download, install with pnputil.
 
 ```
 PostInstall.ps1 -DryRun                     # detect, look up and show the window; install nothing
+PostInstall.ps1 -DriversOnly                # opens with "Only install drivers" ticked, see below
 PostInstall.ps1 -SelectionFile <json>       # skip the window, use Logs\last-selection.json from an earlier run
 PostInstall.ps1 -RestoreAutostart           # let every program start with Windows again that the app has kept from it
 PostInstall.ps1 -SnapshotDir <folder>       # only make pictures of the windows for this folder
@@ -285,6 +286,10 @@ checklist says what), 2 the file can't be used.
 A driver that would also change another device that works, or that is for a working disk controller or graphics card itself, needs
 that device's path in `DriversAlsoChange`: the window saves it when you have ticked such a driver and said yes to its question.
 Without it that driver isn't installed.
+**Only drivers:** with "Only install drivers" ticked (top right in the window, or `-DriversOnly`), a run does what is ticked on the
+Drivers tab, the scan for new devices and the graphics driver picked on the GPU tab. Everything else is off, also the NVIDIA Control
+Panel, the FoxOS profile and the NVIDIA App. With `-SelectionFile`, only what the file says about drivers counts. Which choices are
+about drivers is written down in `lib\Choices.ps1`; a new choice is off in this mode until it is named there.
 A dry run changes nothing: it keeps its choices in `Logs\last-dry-run.json`, not in place of the last real ones.
 
 Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.

@@ -53,4 +53,18 @@ Is '... they agree to all of it' (Unmatched '{ "Drivers": [ "https://x/raid.cab"
 Is 'an NVIDIA driver without such a card' (Unmatched '{ "Nvidia": { "DriverMethod": "Drive" } }') 'Skipped NVIDIA driver: this PC has no NVIDIA graphics card'
 Is '... with one' (Unmatched '{ "Nvidia": { "DriverMethod": "Drive" } }' $true) ''
 
+# ---------------- "Only install drivers": every choice about drivers stays, everything else is off
+$all = [ordered]@{}   # every choice there is, with something in it
+foreach ($k in $script:ChoiceKinds.Keys) {
+    $fill = { param($Kind, $Name) switch ($Kind) { 'list' { , @("a $Name") } 'switch' { $true } default { "a $Name" } } }
+    if ($script:ChoiceKinds[$k] -is [string]) { $all[$k] = & $fill $script:ChoiceKinds[$k] $k } else { $in = [ordered]@{}; foreach ($n in $script:ChoiceKinds[$k].Keys) { $in[$n] = & $fill $script:ChoiceKinds[$k][$n] $n }; $all[$k] = [pscustomobject]$in }
+}
+$only = Select-DriverChoices -Choices ([pscustomobject]$all)
+$on = @(foreach ($p in $only.PSObject.Properties) { if ($p.Name -eq 'Nvidia') { $p.Value.PSObject.Properties | Where-Object { $_.Value } | ForEach-Object { "Nvidia.$($_.Name)=$($_.Value)" } } elseif (@($p.Value | Where-Object { $_ }).Count) { "$($p.Name)=$($p.Value)" } })
+Is 'only drivers: what is left' (($on | Sort-Object) -join "`n") (@('AmdDriverPage=True', 'Drivers=a Drivers', 'DriversAlsoChange=a DriversAlsoChange', 'DriversSilent=True', 'Nvidia.DriveFileId=a DriveFileId', 'Nvidia.DriveFileName=a DriveFileName', 'Nvidia.DriverMethod=a DriverMethod', 'Nvidia.OfficialUrl=a OfficialUrl', 'Nvidia.OfficialVersion=a OfficialVersion', 'OpenSupportPage=True', 'RescanDevices=True') -join "`n")
+Is 'only drivers: it still has every choice, so nothing is asked for that is missing' ((@($only.PSObject.Properties.Name) + @($only.Nvidia.PSObject.Properties.Name)) -join ' ') ((@($script:ChoiceKinds.Keys) + @($script:ChoiceKinds.Nvidia.Keys)) -join ' ')
+Ok 'only drivers: a list of one is still a list' ($only.Drivers -is [array] -and $only.Apps -is [array] -and $only.Apps.Count -eq 0)
+$none = Select-DriverChoices -Choices ([pscustomobject]@{ Drivers = @(); Nvidia = [pscustomobject]@{ DriverMethod = 'Skip' }; Apps = @('Steam') })
+Ok 'only drivers, and none is ticked' ($none.Drivers.Count -eq 0 -and $none.Apps.Count -eq 0 -and $none.Nvidia.DriverMethod -eq 'Skip')
+
 Complete-Tests

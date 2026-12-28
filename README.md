@@ -53,6 +53,8 @@ No Discord customer role is needed: everything from the customer channels is in 
    on, use the shortcut; the extracted folder can be deleted.
    (Or, without installing: double-click **Start Post-Install.bat** in the folder.)
 4. Tick what you want in the window and press **Start**. A log is kept in `C:\ProgramData\FoxOS-PostInstall\Logs`.
+   Want the drivers and nothing else? Tick **Only install drivers** at the top right: the rest of the window goes away, and no
+   apps, tweaks or settings are touched.
 
 Whenever it starts with an internet connection, the app updates itself to the latest release here. Two kinds of older
 copies can't do that and need this download once more: versions before 1.2.0, and copies before 1.3.1 that are not
