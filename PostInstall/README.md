@@ -277,11 +277,15 @@ photo programs go by; games mostly don't.
   Microsoft Update Catalog has a newer one, that is taken.
 - **Which model**: one ID can be several models (`AOC2703` is thirty of them), and no color profile at all is better than another model's.
   So the name the monitor gives itself has to fit as well. Many only say "LG ULTRAGEAR": then the red, green and blue the monitor says it
-  has are compared with those of the color profile, or there is only one profile for its ID. For AOC and MSI only the name counts.
+  has are compared with those of the color profile, or there is only one profile for its ID. For AOC and MSI only the name counts. A
+  profile that says quite other colors than the monitor itself isn't used either, even when it is the maker's for this very model.
 - **What is installed**: the .inf file for this monitor, when Microsoft has signed it and it is nothing but a driver. Windows would ask
-  about one that only the maker has signed (many of Samsung's), it refuses one without a signature, and a few bring a program along
-  (ASUS' DisplayWidget Center, HP's app). Of those only the color profile is added, with Windows' own functions, and only when it is the
-  very file the list names. Installers in a package are never started.
+  about one that only the maker has signed (many of Samsung's), it refuses one without a signature, a few bring a program along
+  (ASUS' DisplayWidget Center, HP's app), and when two connected monitors of different models have the same ID, Windows would give it to
+  both. Then only the color profile is added, with Windows' own functions, and only when it is the very file the list names. Installers in
+  a package are never started.
+- **Nothing to install**: the drivers of ASUS' newest monitors only have the sRGB profile Windows uses anyway, and bring that program along.
+  They are left out, and the window says so.
 - **A color profile you have picked yourself** in Windows' color management stays, and the result says so.
 - **HDR**: some newer packages have a color profile only for HDR and "Automatically manage color for apps". The result says so too.
 - **A new PC without a graphics driver** doesn't know yet which monitor is connected. After the NVIDIA driver the script looks again.
