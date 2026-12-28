@@ -15,6 +15,7 @@ $script:ChoiceKinds = [ordered]@{
     DiscordDebloat = 'switch'; DiscordOverlay = 'switch'; SpotifyDebloat = 'switch'; AfterburnerSettings = 'switch'
     ExitLagService = 'switch'; NoAutostart = 'switch'; StoreUpdates = 'switch'; DisableIndexing = 'switch'
     ShowChecklist = 'switch'; Reboot = 'switch'
+    DriversOnly = 'switch'   # nothing but the choices about drivers counts, see Select-DriverChoices
 }
 $script:NvidiaMethods = 'Skip', 'Drive', 'Guide', 'Official', 'NVCleanstall'   # Guide: what Drive was called in the first version
 
@@ -59,7 +60,7 @@ $script:DriverChoices = 'Drivers', 'DriversAlsoChange', 'DriversSilent', 'Rescan
 $script:NvidiaDriverChoices = 'DriverMethod', 'DriveFileId', 'DriveFileName', 'OfficialVersion', 'OfficialUrl'
 function Select-DriverChoices {
     param([Parameter(Mandatory)]$Choices)
-    $keep = [pscustomobject]@{ Nvidia = ($Choices.Nvidia | Select-Object $script:NvidiaDriverChoices) }
+    $keep = [pscustomobject]@{ DriversOnly = $true; Nvidia = ($Choices.Nvidia | Select-Object $script:NvidiaDriverChoices) }
     foreach ($n in $script:DriverChoices) { $keep | Add-Member -NotePropertyName $n -NotePropertyValue $Choices.$n }
     return (ConvertTo-Choices -Raw $keep -Kinds $script:ChoiceKinds)   # what isn't named is off
 }

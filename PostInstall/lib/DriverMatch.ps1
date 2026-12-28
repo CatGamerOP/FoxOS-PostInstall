@@ -167,7 +167,7 @@ function Test-UnaskedChange {
 function Get-DriverCatalog {
     param([Parameter(Mandatory)]$Hw, [Parameter(Mandatory)]$Monitors, [switch]$Offline)   # -Monitors: Monitors in config\settings.json
     $items = New-Object System.Collections.Generic.List[object]
-    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @(); Monitors = @(); NotNeeded = @{} }   # NotNeeded: address of a package -> why this PC doesn't need it; Monitors: those nothing was found for
+    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @(); Monitors = @(); MonitorListDown = $false; NotNeeded = @{} }   # NotNeeded: address of a package -> why this PC doesn't need it; Monitors: those nothing was found for
     $listed = 0
 
     if (-not $Offline -and $Hw.CpuVendor -eq 'AMD') {
@@ -223,6 +223,7 @@ function Get-DriverCatalog {
     $matched = @(Select-MatchingDrivers -Items $items -Hw $Hw -Status $status)
     if (-not $Offline) {
         $status.Monitors = @(Get-MonitorsWithoutDriver -Devices $Hw.Devices -Covered @($matched | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId }) -Cfg $Monitors)
+        $status.MonitorListDown = $script:MonitorListsDown.Count -gt 0
         if ($status.Monitors) { Write-Log "No driver found for: $(@($status.Monitors | ForEach-Object { "$($_.Name) (monitor by $($_.Maker))" }) -join ', ')" }
     }
     if ($look -and $look.UpToDate) {
@@ -231,7 +232,7 @@ function Get-DriverCatalog {
         $status.UpToDate = @($status.UpToDate) + $names
     }
     if ($status.Ok) {
-        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog' -and -not $_.Monitor })
+        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog' -and -not $_.Monitors })
         $byChip = @($fromSite | Where-Object Match -eq 'chip maker').Count
         $status.Message = "{0} drivers on the {1} site for {2}; {3} of them fit this PC and are the newest{4}." -f $listed, $Hw.BoardVendor, $Hw.BoardProduct, $fromSite.Count,
             $(if ($byChip) { " ($byChip matched by chip maker: the package lists no hardware IDs or couldn't be read)" } else { '' })
@@ -271,7 +272,7 @@ function Get-DeviceStateText {
 
 function Test-ScannablePackage {
     param($Item)
-    if ($Item.Source -eq 'Desktop' -or $Item.Monitor -or $Item.Category -in 'Chipset', 'ME', 'Graphics') { return $false }   # (Monitor: from a list that says what is in it)
+    if ($Item.Source -eq 'Desktop' -or $Item.Monitors -or $Item.Category -in 'Chipset', 'ME', 'Graphics') { return $false }   # (Monitors: from a list that says what is in it)
     try { return ([uri]$Item.Url).AbsolutePath -match '\.zip$' } catch { return $false }
 }
 

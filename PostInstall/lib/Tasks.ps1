@@ -738,7 +738,7 @@ function Add-PortableShortcut {
 }
 
 # Uninstalling a portable app (Settings > Apps or winget) deletes its folder but not the shortcut made above.
-# Each run that installs apps removes such a shortcut once its exe is gone - only ours: one that points into that package's folder.
+# Each run removes such a shortcut once its exe is gone - only ours: one that points into that package's folder.
 function Remove-StalePortableShortcut {
     param([Parameter(Mandatory)]$Apps)
     foreach ($a in @($Apps | Where-Object { $_.Portable -and $_.Id })) {

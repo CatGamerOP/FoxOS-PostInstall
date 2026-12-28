@@ -37,7 +37,7 @@ function Get-OpenInstallers { return $global:StillOpen }
 function Show-FinishWindow { param($Results, $ManualSteps, $RebootNeeded, $Title, $LogFile, $Credits, $Report, $StepsFile, $SnapshotDir) $global:End = @{ Results = $Results; Steps = $ManualSteps; Report = $Report; File = $StepsFile }; return 'Close' }
 function Get-InstalledApps { param($Apps) return @() }
 function Get-RgbToolsInstalled { return [pscustomobject]@{ OpenRgb = $false; PawnIo = $false; OpenRgbServiceOn = $false } }
-function Remove-StalePortableShortcut { param($Apps) }
+function Remove-StalePortableShortcut { param($Apps) $global:Shortcuts++ }
 function Initialize-Winget { Step 'winget'; return $true }
 function Get-AutostartEntries { return @($global:Autostart | ForEach-Object { [pscustomobject]@{ Id = $_ } }) }
 function Set-SystemTimeZone { param($Id) Step "time zone $Id"; Add-Result -Task 'Time zone' -Status OK }
@@ -46,7 +46,7 @@ function Install-Browser { param($Browser, $Hw) Step "browser $($Browser.Key)"; 
 function Install-DriverItem { param($Item, [switch]$Silent) Step "driver $($Item.Title)"; $global:Autostart += 'driver'; Add-Result -Task "Driver: $($Item.Title)" -Status Failed -Detail 'made up' }
 function Install-NewDeviceDrivers { param($Hw, $Known, $Monitors, $Category, [switch]$Silent) Step "new devices$(if ($Category) { " ($Category, not $($Known -join ' '))" })" }
 function Get-DeviceInventory { param($Pnp) return [pscustomobject]@{ PnpId = 'DISPLAY\DEFAULT_MONITOR\1' } }
-function Get-MonitorsWithoutDriver { param($Devices, $Covered, $Cfg) return $global:BareMonitors }
+function Get-MonitorsWithoutDriver { param($Devices, $Covered, $Cfg) if ($global:BareMonitors) { return $global:BareMonitors } }
 function Add-MissingDeviceStep { param($Declined, $SupportUrl) }
 function Invoke-NvidiaSetup { param($Options, $Settings, $Hw, $Official) $global:NvidiaOptions = $Options; Step "nvidia $($Options.DriverMethod)"; Add-Result -Task 'NVIDIA driver 582.78 (from nvidia.com)' -Status $global:NvidiaResult -Detail 'made up' }
 function Test-NvidiaDriver { return $global:NvidiaResult -eq 'OK' }
@@ -79,7 +79,7 @@ $global:Choices = [pscustomobject]@{ Drivers = @('https://x/audio.zip'); Drivers
     Apps = @('Discord', 'Battle.net', 'Razer Synapse 4', 'Steam'); TimeZoneId = 'W. Europe Standard Time'; SyncClock = $true; Rgb = $true; DiscordDebloat = $true; DiscordOverlay = $false; SpotifyDebloat = $true; AfterburnerSettings = $true; ExitLagService = $true; NoAutostart = $true; StoreUpdates = $true; DisableIndexing = $true; ShowChecklist = $true; Reboot = $false }
 function Start-App {
     param([string]$Kind, [hashtable]$With = @{}, [switch]$OldPage)
-    $global:Trace = New-Object Collections.Generic.List[string]; $global:End = $null; $global:LeftOn = ''; $global:Autostart = @('mine')
+    $global:Trace = New-Object Collections.Generic.List[string]; $global:End = $null; $global:Shortcuts = 0; $global:LeftOn = ''; $global:Autostart = @('mine')
     Get-ChildItem -LiteralPath $global:Desktop | Remove-Item -Force
     if ($OldPage) { Set-Content -LiteralPath "$global:Desktop\FoxOS - what is left.html" -Value 'last week' }
     $all = @(& "$app\_$Kind.ps1" -NoUpdate @With *>&1); $script:Exit = $LASTEXITCODE; $script:Said = ($all | Out-String -Width 4096)   # (as wide as it takes: GitHub's console has 80 columns)

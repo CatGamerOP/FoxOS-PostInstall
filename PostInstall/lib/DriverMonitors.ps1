@@ -5,13 +5,21 @@
 # - Microsoft's Update Catalog has hardly any gaming monitor, and no maker's website can be asked for the ID a monitor has in Windows
 #   (AUS27FD). So the packages on those websites were read once, and lists say which one is for which monitor: monitors/AUS.json in
 #   this project on GitHub, made by tools\Update-MonitorList.ps1. The files themselves always come from the maker.
+# - The ID alone doesn't say which model it is: AOC2703 is thirty of them, and a color profile for another model is worse than none. So the
+#   name the monitor gives itself has to fit too. Many only say "LG ULTRAGEAR". But they also say which red, green and blue they have, and
+#   so does a color profile. Measured with 1,100 real monitors: with their own profile most agree to 0.01, with any other 4 of 100.
 # - Windows installs a package without a word when Microsoft has signed it. When only the maker has, it asks, and one without a
 #   signature it refuses. And a few install a program along with it (ASUS' DisplayWidget Center, HP's app from the Store). Of all
 #   these only the color profile is used, with Windows' own functions for it.
 # - A color profile that somebody has picked for a screen by hand stays: Windows prefers it to the one that comes with a driver.
 # - Without a graphics driver Windows doesn't know what is connected (MONITOR\DEFAULT_MONITOR), so monitors are looked at again after it.
 
-$script:MonitorLists = @{}   # maker (AUS) -> its packages, once read
+$script:MonitorLists = @{}        # maker (AUS) -> its packages, once read
+$script:MonitorListsDown = @{}    # maker -> why its list couldn't be read
+# Makers that give one ID to several models (AOC a quarter of its IDs, MSI every 16th, the others hardly any): there the name decides alone.
+$script:SharedMonitorIds = 'AOC', 'MSI'
+
+# ---------------------------------------------------------------- which monitor is it
 
 # The ID of a monitor without "MONITOR\": three letters for its maker and four digits. '' when Windows doesn't know what is connected.
 function Get-MonitorId {
@@ -20,77 +28,131 @@ function Get-MonitorId {
     return ''
 }
 
-# What a monitor calls itself ("PG27AQDM"), from its EDID, which Windows keeps with the device. '' when it doesn't say.
-function Get-MonitorName {
+# What a monitor says about itself in its EDID, which Windows keeps with the device: Name ("PG27AQDM", '' when it gives none) and Colors, its
+# red, green and blue as x and y of the CIE 1931 diagram ($null when they make no sense).
+function Get-MonitorInfo {
     param([Parameter(Mandatory)][string]$PnpId)
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Enum\$PnpId\Device Parameters")
-    if (-not $key) { return '' }
-    try { return (Get-EdidName -Edid $key.GetValue('EDID')) } finally { $key.Close() }
+    if (-not $key) { return (ConvertFrom-Edid $null) }
+    try { return (ConvertFrom-Edid $key.GetValue('EDID')) } finally { $key.Close() }
 }
-function Get-EdidName {
+function ConvertFrom-Edid {
     param($Edid)
-    if ($Edid -isnot [byte[]] -or $Edid.Length -lt 128) { return '' }
+    $r = [pscustomobject]@{ Name = ''; Colors = $null }
+    if ($Edid -isnot [byte[]] -or $Edid.Length -lt 128) { return $r }
     foreach ($o in 54, 72, 90, 108) {   # four descriptors; 0xFC is the name
-        if ($Edid[$o] -eq 0 -and $Edid[$o + 1] -eq 0 -and $Edid[$o + 3] -eq 0xFC) { return ([Text.Encoding]::ASCII.GetString($Edid, $o + 5, 13) -split "[`n`0]")[0].Trim() }
+        if ($Edid[$o] -eq 0 -and $Edid[$o + 1] -eq 0 -and $Edid[$o + 3] -eq 0xFC) { $r.Name = ([Text.Encoding]::ASCII.GetString($Edid, $o + 5, 13) -split "[`n`0]")[0].Trim(); break }
     }
-    return ''
-}
-
-# The packages of one maker, from the list in this project on GitHub (-Url with {0} for the maker). Without an answer: none.
-function Get-MonitorList {
-    param([Parameter(Mandatory)][string]$Maker, [Parameter(Mandatory)][string]$Url)
-    if (-not $script:MonitorLists.ContainsKey($Maker)) {
-        $list = @()
-        try { $list = @(Get-WebJson -Url ($Url -f $Maker) -TimeoutSec 15 | ForEach-Object { $_ } | Where-Object { $_.Url -match '^https://' -and $_.Name -and $_.Ids }) }
-        catch { if ("$($_.Exception.Message)" -notmatch '\(404\)') { Write-Log "Couldn't read the list of monitor drivers for $Maker on GitHub: $($_.Exception.Message)" 'Warn' } }   # 404: no list for this maker
-        $script:MonitorLists[$Maker] = $list
-    }
-    return $script:MonitorLists[$Maker]
+    # Numbers of 10 bits: the upper 8 have a byte of their own, the lower 2 share one.
+    $c = foreach ($n in @(27, 25, 6), @(28, 25, 4), @(29, 25, 2), @(30, 25, 0), @(31, 26, 6), @(32, 26, 4)) { (([int]$Edid[$n[0]] -shl 2) + (([int]$Edid[$n[1]] -shr $n[2]) -band 3)) / 1024 }
+    if ($c[0] -gt 0.4 -and $c[3] -gt 0.4 -and $c[4] -gt 0.05) { $r.Colors = $c }
+    return $r
 }
 
 # The words in a name that can be a model: with a digit, not too short and no connector ("LG ULTRAGEAR" and "Odyssey G5" have none, "PHL 273V7"
-# and "S2719DGF(HDMI1)" have one). (Samsung's monitors call themselves C27G5xT or LC27G5xT.)
+# and "S2719DGF(HDMI1)" have one). Samsung writes LC27G7xT for its C27G70T, C27G75T...: the small x can be anything (? here).
 function Get-ModelWords {
-    param([string[]]$Name)
-    return @([regex]::Matches("$Name".ToUpperInvariant(), '[A-Z0-9+]+(?:-[A-Z0-9+]+)*') | ForEach-Object { $_.Value -replace '^L(?=[SCFU]\d\d)' } | Where-Object { $_.Length -ge 4 -and $_ -match '\d' -and $_ -notmatch '^(HDMI|DISPLAYPORT|DP|DVI|VGA|USB|TYPE)' } | Select-Object -Unique)
+    param([string[]]$Name, [string]$Id)
+    $text = "$Name"; if ($Id -like 'SAM*') { $text = $text -creplace 'x', '?' }
+    return @([regex]::Matches($text.ToUpperInvariant(), '[A-Z0-9+?]+(?:-[A-Z0-9+?]+)*') | ForEach-Object { $_.Value -replace '^L(?=[SCFU][\d?]{2})' } |
+            Where-Object { $_.Length -ge 4 -and $_ -match '\d' -and $_ -notmatch '^(HDMI|DISPLAYPORT|DP|DVI|VGA|USB|TYPE)' } | Select-Object -Unique)
 }
 
-# Makers that give one ID to several models: AOC2703 is thirty of them. With these the name has to fit, with the others it may only not
-# contradict.
-$script:SharedMonitorIds = 'AOC', 'MSI'
-
-# How well the model a monitor says it is (-Words) goes with the names of a driver: 300 the same; 200 and more: one is the beginning of the
+# How well the model a monitor says it is (-Words) goes with those of a driver (-Of): 300 the same; 200 and more: one is the beginning of the
 # other ("VG27A" and "VG27AQ"); below, the number of characters they have in common from the start.
 function Get-ModelMatch {
-    param([string[]]$Words, [string[]]$Names)
+    param([string[]]$Words, [string[]]$Of)
     $best = 0
-    foreach ($w in $Words) { foreach ($p in Get-ModelWords $Names) {
-            if ($w -eq $p) { return 300 }
-            $n = 0; while ($n -lt $w.Length -and $n -lt $p.Length -and $w[$n] -eq $p[$n]) { $n++ }
+    foreach ($w in $Words) { foreach ($p in $Of) {
+            $n = 0; while ($n -lt $w.Length -and $n -lt $p.Length -and ($w[$n] -eq $p[$n] -or $w[$n] -eq '?' -or $p[$n] -eq '?')) { $n++ }
+            if ($n -eq $w.Length -and $n -eq $p.Length) { return 300 }
             if ($n -eq $w.Length -or $n -eq $p.Length) { $n += 200 }
             if ($n -gt $best) { $best = $n }
         } }
     return $best
 }
 
-# Is a driver with these names for this monitor (-Id: AUS27FD), and not for another model with the same ID? A wrong color profile is worse than none.
-function Test-ModelMatch {
-    param([Parameter(Mandatory)][string]$Id, [string[]]$Words, [string[]]$Names)
+# Can a driver of the Update Catalog for devices with these names (-Names) be for this monitor? Its colors aren't known before it is unpacked.
+function Test-CatalogModel {
+    param([Parameter(Mandatory)][string]$Id, [string]$Name, [string[]]$Names)
+    $words = @(Get-ModelWords $Name $Id); $of = @(Get-ModelWords $Names $Id)
+    if (-not $words -or -not $of) { return $script:SharedMonitorIds -notcontains $Id.Substring(0, 3) }   # one of them only has a family name: then the ID decides
+    return (Get-ModelMatch $words $of) -ge 200
+}
+
+# How far the colors of a monitor (6 numbers) are from those of a color profile: the largest distance of red, green and blue, 9 when one of
+# them isn't known. (A profile holds them for the white of paper. Makers convert them in two ways, so the list has both: 12 numbers.)
+function Get-ColorDistance {
+    param($Monitor, $Package)
+    $best = 9.0
+    if (@($Monitor).Count -ne 6 -or @($Package).Count -ne 12) { return $best }
+    foreach ($set in 0, 6) {
+        $far = 0.0
+        foreach ($c in 0, 2, 4) { $far = [math]::Max($far, [math]::Sqrt([math]::Pow($Monitor[$c] - $Package[$set + $c], 2) + [math]::Pow($Monitor[$c + 1] - $Package[$set + $c + 1], 2))) }
+        $best = [math]::Min($best, $far)
+    }
+    return $best
+}
+
+# ---------------------------------------------------------------- the lists
+
+# The packages of one maker, from the list in this project on GitHub (-Url with {0} for the maker). Without an answer: none, and the next
+# call asks again.
+function Get-MonitorList {
+    param([Parameter(Mandatory)][string]$Maker, [Parameter(Mandatory)][string]$Url)
+    if ($script:MonitorLists.ContainsKey($Maker)) { return $script:MonitorLists[$Maker] }
+    $script:MonitorListsDown.Remove($Maker)
+    try {
+        $list = @(Get-WebJson -Url ($Url -f $Maker) -TimeoutSec 15 | ForEach-Object { $_ })
+        if (-not $list -or -not $list[0].Url) { throw "GitHub's answer isn't a list" }
+        $list = @($list | Where-Object { $_.Url -match '^https://' -and $_.Ids -and $_.Inf })
+    } catch {
+        if ("$($_.Exception.Message)" -notmatch '\(404\)') {   # 404: there is no list for this maker
+            $script:MonitorListsDown[$Maker] = $_.Exception.Message
+            Write-Log "Couldn't read the list of monitor drivers for $Maker on GitHub: $($_.Exception.Message)" 'Warn'
+            return @()
+        }
+        $list = @()
+    }
+    $script:MonitorLists[$Maker] = $list
+    return $list
+}
+
+# Of the packages with a monitor's ID (-Fit) the one that is for its model, $null when that isn't certain: the name fits, or the colors do and
+# no name says otherwise, or there is only one color profile for this ID, the monitor doesn't say its model and its colors aren't quite others
+# (LG has one for the 34WK95C, with P3, that also comes with the 34WN80C, with sRGB). -Info: Get-MonitorInfo.
+function Select-MonitorPackage {
+    param([Parameter(Mandatory)]$Fit, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)]$Info)
     $shared = $script:SharedMonitorIds -contains $Id.Substring(0, 3)
-    if (-not $Words -or -not (Get-ModelWords $Names)) { return -not $shared }   # one of them only has a family name ("LG ULTRAGEAR"): then the ID decides
-    return (Get-ModelMatch $Words $Names) -ge $(if ($shared) { 200 } else { 4 })
+    $words = @(Get-ModelWords $Info.Name $Id)
+    $rows = @(foreach ($p in $Fit) {
+            # Says: what its .inf calls the monitors, mostly just like they call themselves. Models: what they are sold as. (AOC sells the
+            # 24G2W1G4 and the 24G2W1G8 as "24G2", so there only the first counts.)
+            $of = @(Get-ModelWords $p.Says $Id); if (-not $shared -or -not $of) { $of += @(Get-ModelWords $p.Models $Id) }
+            $far = Get-ColorDistance $Info.Colors $p.Colors
+            [pscustomobject]@{ Package = $p; Match = Get-ModelMatch $words $of; Named = $of.Count -gt 0; Fits = $far -lt 0.01; Wrong = $far -ge 0.05 -and $far -lt 9 }
+        })
+    $take = @($rows | Where-Object { $_.Match -ge 200 })
+    if (-not $take -and -not $shared) {
+        $take = @($rows | Where-Object { $_.Fits -and (-not $words -or -not $_.Named -or $_.Match -ge 4) })
+        if (-not $take -and -not @($rows | Where-Object { $_.Wrong -or ($words -and $_.Named) }).Count -and @($rows | ForEach-Object { [string]$_.Package.ProfileSha256 } | Select-Object -Unique).Count -eq 1) { $take = $rows }
+    }
+    $pick = $take | Sort-Object @{ e = { $_.Match }; Descending = $true }, @{ e = { $_.Fits }; Descending = $true }, @{ e = { [bool]$_.Package.Driver }; Descending = $true }, @{ e = { [string]$_.Package.Date }; Descending = $true } | Select-Object -First 1
+    if (-not $pick) { return $null }
+    return [pscustomobject]@{ Package = $pick.Package; ByName = $pick.Match -ge 200 }
 }
 
 # What to call a downloaded package: not every address ends in a file name. (Another address, another name, so that an older one isn't
 # taken for it. Samsung's are programs that unpack themselves, some of BenQ's are .7z or .rar.)
 function Get-MonitorFileName {
-    param([Parameter(Mandatory)]$Package)
+    param([Parameter(Mandatory)][string]$Url)
     $sha = [Security.Cryptography.SHA256]::Create()
-    try { $tag = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$Package.Url)), 0, 4) -replace '-' } finally { $sha.Dispose() }
-    return "monitor-$(@($Package.Ids)[0])-$tag.$(if (([uri]$Package.Url).AbsolutePath -match '\.(exe|7z|rar)$') { $Matches[1].ToLowerInvariant() } else { 'zip' })"
+    try { $tag = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Url)), 0, 6) -replace '-' } finally { $sha.Dispose() }
+    return "monitor-$tag.$(if (([uri]$Url).AbsolutePath -match '\.(exe|7z|rar)$') { $Matches[1].ToLowerInvariant() } else { 'zip' })"
 }
 
 # The packages from the makers' websites for the monitors in -Devices that run on Windows' own driver. -Cfg: Monitors in config\settings.json.
+# Each item has Monitors: device path -> its entry in the list.
 function Get-MonitorDriverItems {
     param($Devices, [Parameter(Mandatory)]$Cfg)
     $items = [ordered]@{}
@@ -99,33 +161,30 @@ function Get-MonitorDriverItems {
         if (-not $id) { continue }
         $fit = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Ids -contains $id })
         if (-not $fit) { continue }
-        # The one that is called like this monitor, then one with a driver, then the newest.
-        $name = Get-MonitorName $d.PnpId; $words = @(Get-ModelWords $name)
-        # (Says: what its .inf calls the monitors, mostly just like they call themselves. Name: what it is sold as. AOC sells the 24G2W1G4 and the 24G2W1G8 as "24G2".)
-        $names = { param($Package) if ($script:SharedMonitorIds -contains $id.Substring(0, 3) -and (Get-ModelWords $Package.Says)) { @($Package.Says) } else { @($Package.Name) + @($Package.Says) } }
-        $p = $fit | Where-Object { Test-ModelMatch $id $words (& $names $_) } | Sort-Object @{ e = { Get-ModelMatch $words (& $names $_) }; Descending = $true }, @{ e = { [bool]$_.Driver }; Descending = $true }, @{ e = { [string]$_.Date }; Descending = $true } | Select-Object -First 1
-        if (-not $p) { Write-Log "The drivers in the list for $id are for other models ($(@($fit | Select-Object -First 3 | ForEach-Object Name) -join ', ')), this monitor is '$name'."; continue }
-        if (-not $p.Driver -and $p.Profile -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) {
-            Write-Log "$($p.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue
+        $info = Get-MonitorInfo $d.PnpId; $pick = Select-MonitorPackage -Fit $fit -Id $id -Info $info
+        if (-not $pick) { Write-Log "The list has drivers for $id, but not surely for this monitor ('$($info.Name)'): $(@($fit | ForEach-Object { @($_.Models)[0] } | Select-Object -Unique -First 5) -join ', ')"; continue }
+        $p = $pick.Package; $maker = [string]$Cfg.Makers.($id.Substring(0, 3)).Name
+        if (-not $p.Driver -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
+        if (-not $items.Contains($p.Url)) {
+            $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
+            $model = if ($pick.ByName) { $info.Name -replace '^\p{L}+\s+(?=\S*\d)' } else { @($p.Models | Select-Object -First 3) -join ' / ' }   # "PHL 273V7": Philips 273V7
+            $it = New-DriverItem -Title "$maker $model$(if (-not $p.Driver) { ' (color profile only)' } elseif ($p.Profile) { ' + color profile' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source $maker -Category 'Monitor'
+            $it | Add-Member -NotePropertyName Monitors -NotePropertyValue @{}
+            $items[$p.Url] = $it
         }
-        if ($items.Contains($p.Url)) { $items[$p.Url].HardwareIds += "MONITOR\$id"; continue }
-        $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
-        $title = if ($words) { "$(($p.Name -split ' ')[0]) $($name -replace '^\p{L}+\s+(?=\S*\d)')" } else { $p.Name }   # "PHL 273V7": Philips 273V7
-        $it = New-DriverItem -Title "$title$(if ($p.Driver) { if ($p.Profile) { ' + color profile' } } else { ' (color profile only)' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source ($p.Name -split ' ')[0] -Category 'Monitor'
-        $it.HardwareIds = @("MONITOR\$id")
-        $it | Add-Member -NotePropertyName Monitor -NotePropertyValue $p
-        $items[$p.Url] = $it
+        $items[$p.Url].HardwareIds = @(@($items[$p.Url].HardwareIds) + "MONITOR\$id" | Select-Object -Unique)
+        $items[$p.Url].Monitors[$d.PnpId] = $p
     }
     return @($items.Values)
 }
 
 # The monitors that run on Windows' own driver and have no color profile, and the support page of their maker (-Cfg): Name, Maker, Url.
-# -Covered: PnpIds of those a driver was found for. (The panel of a laptop has no such page.)
+# -Covered: PnpIds of those a driver was found for. (The panel of a laptop has no such page.) Not those whose list couldn't be read.
 function Get-MonitorsWithoutDriver {
     param($Devices, [string[]]$Covered = @(), [Parameter(Mandatory)]$Cfg)
     foreach ($d in @($Devices | Where-Object { $_.Category -eq 'Monitor' -and $_.State -eq 'Generic' -and $Covered -notcontains $_.PnpId })) {
         $id = Get-MonitorId $d
-        $maker = if ($id) { $Cfg.Makers.($id.Substring(0, 3)) }
+        $maker = if ($id -and -not $script:MonitorListsDown[$id.Substring(0, 3)]) { $Cfg.Makers.($id.Substring(0, 3)) }
         if ($maker -and -not (Get-MonitorColorProfile $d.PnpId).Names.Count) { [pscustomobject]@{ Name = ($d.Name -replace ' \(monitor\)$'); Maker = $maker.Name; Url = $maker.Url } }
     }
 }
@@ -244,19 +303,31 @@ function Get-MonitorInfProblem {
     return ''
 }
 
+# The .inf files of a monitor's package that are for the item's monitors, and for no other model: a package can hold those of many, even several
+# for one ID. The list names the right one. (From the Update Catalog there is only one.)
+function Select-MonitorInfs {
+    param([Parameter(Mandatory)]$Item, $Infs, $Target)
+    foreach ($i in $Infs) {
+        foreach ($t in $(if ($Target) { $Target } else { @($Item.Targets) })) {
+            $p = if ($Item.Monitors) { $Item.Monitors[$t.PnpId] }
+            if ((Test-InfDrives -Inf $i -Device $t) -and (-not $p -or $p.Inf -eq (Split-Path $i.Path -Leaf))) { $i; break }
+        }
+    }
+}
+
 # Only the color profile of a monitor's package. The .inf isn't installed then, so Windows doesn't check the profile either: it has to be the
 # very file that is in this project's list, unless the package comes from Microsoft. Adds the result. -Why: what is wrong with the .inf.
 function Install-MonitorProfile {
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Infs, [string]$Why)
-    $done = @(foreach ($t in @($Item.Targets)) {
-            $inf = $Infs | Where-Object { Test-InfDrives -Inf $_ -Device $t } | Select-Object -First 1
-            $file = if ($inf) { Get-InfColorProfile -Path $inf.Path -HardwareId "MONITOR\$(Get-MonitorId $t)" }
-            $file = if ($file) { Join-Path (Split-Path $inf.Path -Parent) $file }
-            if (-not $file -or -not (Test-Path -LiteralPath $file)) { continue }
-            if ($Item.Source -ne 'catalog' -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Item.Monitor.ProfileSha256) { throw "$Why, and its color profile isn't the one this app knows: the maker has changed the package" }
-            Set-MonitorColorProfile -PnpId $t.PnpId -File $file
-            "$($t.Name): $(Get-MonitorColorText $t.PnpId)"
-        })
-    if ($done) { Add-Result -Task $Name -Status OK -Detail "$($done -join ', ') ($Why, so only the profile was added)" }
-    else { Add-Result -Task $Name -Status Failed -Detail "$Why, and it has no color profile" }
+    $done = @(); $left = @()
+    foreach ($t in @($Item.Targets | Sort-Object Name)) {
+        $inf = Select-MonitorInfs -Item $Item -Infs $Infs -Target $t | Select-Object -First 1
+        $file = if ($inf) { Get-InfColorProfile -Path $inf.Path -HardwareId "MONITOR\$(Get-MonitorId $t)" }
+        $file = if ($file) { Join-Path (Split-Path $inf.Path -Parent) $file }
+        if (-not $file -or -not (Test-Path -LiteralPath $file)) { $left += "$($t.Name): there is no color profile in the package"; continue }
+        if ($Item.Source -ne 'catalog' -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Item.Monitors[$t.PnpId].ProfileSha256) { $left += "$($t.Name): the color profile isn't the one this app knows, the maker has changed the package"; continue }
+        try { Set-MonitorColorProfile -PnpId $t.PnpId -File $file; $done += "$($t.Name): $(Get-MonitorColorText $t.PnpId)" } catch { $left += "$($t.Name): $($_.Exception.Message)" }
+    }
+    if ($left) { Add-Result -Task $Name -Status Failed -Detail "$Why. $(@($left + $done) -join ', ')" }
+    else { Add-Result -Task $Name -Status OK -Detail "$($done -join ', ') ($Why, so only the profile was added)" }
 }

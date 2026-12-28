@@ -308,7 +308,7 @@ function Select-CatalogEntry {
     # taken for the chip, and checked against the .inf files before installing.
     $chip = if ($Device.Category -eq 'WLAN' -and $Device.Vendor -eq 'Intel') { @(Get-DeviceSearchIds $Device)[0] } else { '' }
     $screen = if ($Device.Category -eq 'Monitor') { Get-MonitorId $Device } else { '' }   # another model can have the same ID
-    $model = if ($screen) { @(Get-ModelWords (Get-MonitorName $Device.PnpId)) }
+    $name = if ($screen) { (Get-MonitorInfo $Device.PnpId).Name }
 
     # Details pages are slow (over a second), so they are read side by side: first one entry of the two newest packages (often
     # x64 and ARM), then the open entries in order, 16 at a time.
@@ -329,7 +329,7 @@ function Select-CatalogEntry {
                 if (-not $x) { $res.Unread = $true; continue }
                 if ($x.Arch -and $x.Arch -notmatch $cpu) { $open = @(); break }   # the whole package is for another processor
                 $rank = Get-MatchRank -Device $Device -DriverIds $x.Ids
-                if ($screen -and -not (Test-ModelMatch $screen $model $x.Models)) { continue }
+                if ($screen -and -not (Test-CatalogModel -Id $screen -Name $name -Names $x.Models)) { continue }
                 if ($rank -ge 0 -and $rank -le $have) { $fits = [pscustomobject]@{ Row = $r; Detail = $x; Ids = @($x.Ids) }; break }
                 if ($rank -lt 0 -and $chip -and -not $fits -and @($x.Ids | Where-Object { $_ -eq $chip -or $_.StartsWith("$chip&") }).Count) {
                     $fits = [pscustomobject]@{ Row = $r; Detail = $x; Ids = @($x.Ids) + $chip }

@@ -76,11 +76,12 @@ $rtx = [pscustomobject]@{ Name = 'NVIDIA GeForce RTX 4070'; Vendor = 'NVIDIA'; P
 Start-App 'customer'; Ok 'a FoxOS driver that fits and is known' ($global:Trace -contains 'window: 1 FoxOS drivers, 0 unfit, 0 unknown, failed False, own ')
 $global:DriverUnknown = $true; Start-App 'customer'; Ok 'one whose SHA-256 is not known is not offered' ($global:Trace -contains 'window: 0 FoxOS drivers, 0 unfit, 1 unknown, failed False, own ' -and $script:Said -match "isn't on the list of FoxOS drivers yet: 621\.35 Game Ready\.exe"); $global:DriverUnknown = $false; $global:Hw.Gpus = @($gtx); $global:Official = $own
 
-# ---- a monitor nothing was found for: its maker's page is in step 5, and only then
-$step5 = { [string]($global:End.Steps | Where-Object Title -like 'Step 5:*').Details }
-Ok 'monitors: nothing about them when all have their driver' ((& $step5) -and (& $step5) -notmatch 'monitor \S+ runs on|\{Monitors\}')
+# ---- a monitor nothing was found for: a step with its maker's page, and only then
+$look = { @($global:End.Steps | Where-Object Title -like '*driver for your monitor*' | ForEach-Object { "$($_.Title) $($_.Url)" }) -join ' | ' }
+Is 'monitors: nothing about them when all have their driver' (& $look) ''
 $global:BareMonitors = @([pscustomobject]@{ Name = 'G27QC'; Maker = 'Gigabyte'; Url = 'https://www.gigabyte.com/Support' }); Start-App 'customer'
-Ok 'monitors: the page of the maker' ((& $step5) -match "Your monitor G27QC runs on Windows' own driver\. Look for its driver on Gigabyte's website: https://www\.gigabyte\.com/Support"); $global:BareMonitors = @()
+Is 'monitors: the page of the maker' (& $look) "If you want its color profile: look for a driver for your monitor (G27QC) on Gigabyte's website https://www.gigabyte.com/Support"
+$global:Choices.ShowChecklist = $false; Start-App 'customer'; Is '... not when only what failed was asked for' (& $look) ''; $global:Choices.ShowChecklist = $true
 
 # ---- AMD graphics: the customer installs that driver, and only then Windows knows the monitor
 $global:Choices.AmdDriverPage = $true; $amd = { [string]($global:End.Steps | Where-Object Title -like '*AMD Adrenalin*').Note }
@@ -107,18 +108,24 @@ $global:Offline = $false
 # ---- a small second run with nothing left: an old page on the Desktop doesn't go on claiming otherwise
 $few = $global:Choices | ConvertTo-Json -Depth 5 | ConvertFrom-Json
 $few.Drivers = @(); $few.Apps = @('7-Zip'); $few.Browsers = @(); $few.OpenSupportPage = $false; $few.ShowChecklist = $false; $few.Nvidia.DriverMethod = 'Skip'; $few.Nvidia.ControlPanel = $false; $few.Nvidia.Profile = $false
-$all = $global:Choices; $global:Choices = $few
+$all = $global:Choices; $global:Choices = $few; $few.Apps = @(); Start-App 'customer'; Is 'without the only-drivers switch old shortcuts are looked after, also when no app is ticked' $global:Shortcuts 1; $few.Apps = @('7-Zip')
 Start-App 'customer'; Is 'nothing left: no page is made' "steps $($global:End.Steps.Count), page '$($global:End.File)', on the Desktop $(@(Get-ChildItem -LiteralPath $global:Desktop).Count)" "steps 0, page '', on the Desktop 0"
 Start-App 'customer' -OldPage; Ok 'nothing left: an old page is brought up to date' ((Get-Content -LiteralPath "$W\Desktop\FoxOS - what is left.html" -Raw) -match 'Nothing\. Have fun!')
 $global:Choices = $all
 
 # ---------------- only the drivers: with everything ticked in saved choices, nothing else happens
 $global:Choices.Nvidia.DriverMethod = 'Official'; $global:Choices.Reboot = $true; $global:NvidiaResult = 'OK'
-$global:Choices | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$W\all.json" -Encoding UTF8
+$global:Choices | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$W\all.json" -Encoding UTF8; $global:BareMonitors = @([pscustomobject]@{ Name = 'G27QC'; Maker = 'Gigabyte'; Url = 'https://www.gigabyte.com/Support' })
 Start-App 'customer' @{ SelectionFile = "$W\all.json"; DriversOnly = $true }; $global:Choices.Reboot = $false
 Is 'only drivers: these steps and no others' ($script:Errors + ($global:Trace -join "`n")) (@('work folder, only when new False', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]', 'new devices (Monitor, not DISPLAY\DEFAULT_MONITOR\1) [Drivers]') -join "`n")
+Is 'only drivers: old shortcuts are left alone' $global:Shortcuts 0
 Ok 'only drivers: no Control Panel, profile or NVIDIA App' (-not ($global:NvidiaOptions.ControlPanel -or $global:NvidiaOptions.Profile -or $global:NvidiaOptions.App))
-Ok 'only drivers: and it says so' ($script:Said -match 'Using saved choices from .+ - only the drivers')
+Ok 'only drivers: and it says so' ($script:Said -match 'Only the drivers: nothing else is installed or changed')
+Ok 'only drivers: the page of a monitor''s maker is there too' ((Get-Content -LiteralPath "$W\Desktop\FoxOS - what is left (drivers).html" -Raw) -match 'G27QC'); $global:BareMonitors = @()
+$page = "$W\Desktop\FoxOS - what is left.html"; $all = "$W\all.json"
+Start-App 'customer' @{ SelectionFile = $all; DriversOnly = $true } -OldPage; Is 'only drivers: the list of the whole setup on the Desktop stays, this one has its own' "$(Get-Content -LiteralPath $page) | $(@(Get-ChildItem -LiteralPath "$W\Desktop" | ForEach-Object Name | Sort-Object) -join ', ')" 'last week | FoxOS - what is left (drivers).html, FoxOS - what is left.html'
+$few = $global:Choices | ConvertTo-Json -Depth 5 | ConvertFrom-Json; $few | Add-Member -NotePropertyName DriversOnly -NotePropertyValue $true; $few | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$W\only.json" -Encoding UTF8
+Start-App 'customer' @{ SelectionFile = "$W\only.json" }; Ok 'only drivers: said in the saved choices themselves' (-not @($global:Trace | Where-Object { $_ -match '^(app|browser|rgb|store|indexing|time zone|shortcuts)' }).Count -and $global:Trace -contains 'driver Realtek Audio [Drivers]')
 Start-App 'customer' @{ DriversOnly = $true }; Ok 'only drivers: the window opens like that' ($global:Trace -like 'window for drivers only:*')
 $again = Get-Content -LiteralPath "$app\_customer.ps1" -Raw
 Ok 'only drivers: said again after an update and to the start as administrator' ([regex]::Matches($again, "if \(\`$DriversOnly\) \{ \`$(argList|fwd) \+= '-DriversOnly' \}").Count -eq 2)

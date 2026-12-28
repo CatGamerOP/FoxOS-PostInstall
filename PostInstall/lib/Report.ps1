@@ -2,7 +2,7 @@
 # checklist as a web page on the Desktop, so that it survives a restart.
 # Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 
-$script:StepsFileName = 'FoxOS - what is left.html'
+$script:StepsFileName = 'FoxOS - what is left.html'   # (another one after "Only install drivers": the steps of the whole setup stay as they are)
 
 # Checklist entries for what failed or still waits for the customer, unless a step names that task already (Add-ManualStep -Task).
 function Get-ResultSteps {

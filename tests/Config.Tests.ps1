@@ -40,7 +40,8 @@ $files = Read-JsonFile "$script:AppDir\config\desktop-files.json"
 $runs = @($settings.Browsers | ForEach-Object { $_.TweakScripts }) + @($settings.AppTweaks.DiscordDebloat, $settings.AppTweaks.SpotifyDebloat, $settings.Nvidia.ProfileInspector) + @($settings.Nvidia.ProfileInspectorFiles | ForEach-Object { Join-Path (Split-Path $settings.Nvidia.ProfileInspector -Parent) $_ }) | Where-Object { $_ }
 Is 'every script and tool of the Desktop folders is known (tools\Update-KnownFiles.ps1)' (@($runs | Where-Object { @($files.$_ | Where-Object { $_ -match '^[0-9a-f]{64}$' }).Count -eq 0 }) -join ', ') ''
 # ---------------- the lists of monitor packages (tools\Update-MonitorList.ps1): only from the makers' own servers, and nothing half
-$servers = @{ AUS = 'dlcdnets.asus.com'; ACI = 'dlcdnets.asus.com'; GSM = 'gscs-b2c.lge.com'; SAM = 'downloadcenter.samsung.com'; AOC = 'www.aoc.com'; PHL = 'gz-dlsw.tpv-tech.com'; MSI = 'download.msi.com'; LEN = 'download.lenovo.com'; BNQ = 'esupportdownload.benq.com'; ACR = 'global-download.acer.com'; AOP = 'global-download.acer.com'; GBT = 'download.gigabyte.com'; DEL = 'dl.dell.com' }
+$servers = @{ AUS = 'dlcdnets.asus.com'; ACI = 'dlcdnets.asus.com'; GSM = 'gscs-b2c.lge.com'; SAM = 'downloadcenter.samsung.com'; AOC = 'www.aoc.com'; PHL = 'gz-dlsw.tpv-tech.com'; MSI = 'download.msi.com'; LEN = 'download.lenovo.com'; BNQ = 'esupportdownload.benq.com'
+    ACR = '*.acer.com'; AOP = '*.acer.com'; GBT = '*.gigabyte.com'; DEL = '*.dell.com'; HPN = '*.hp.com'; HWP = '*.hp.com'; IVM = '*iiyama.com'; ENC = '*eizo*.com'; VSC = '*viewsonic*.com' }   # by hand: any server of the maker
 $lists = @(Get-ChildItem -LiteralPath "$script:Repo\monitors" -Filter *.json -ErrorAction SilentlyContinue)
 Ok "monitors: there are lists ($($lists.Count))" ($lists.Count -ge 5)
 foreach ($f in $lists) {
@@ -48,10 +49,12 @@ foreach ($f in $lists) {
     try { $e = @(Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) } catch { $bad += 'not JSON' }
     foreach ($x in $e) {
         $u = try { [uri]$x.Url } catch { $null }
-        if (-not $x.Name -or -not $u -or $u.Scheme -ne 'https' -or $u.Host -ne $servers[$m]) { $bad += "$($x.Name): $($x.Url)" }
-        if (-not @($x.Ids).Count -or @($x.Ids | Where-Object { $_ -cnotmatch '^[A-Z]{3}[0-9A-F]{4}$' }).Count -or -not @($x.Ids | Where-Object { $_.StartsWith($m) }).Count) { $bad += "$($x.Name): IDs $($x.Ids -join ' ')" }
-        if ($x.Driver -isnot [bool] -or (-not $x.Driver -and -not $x.Profile)) { $bad += "$($x.Name): neither a driver nor a color profile" }
-        if ($x.Profile -and ($x.Profile -match '[\\/:*?"<>|]' -or $x.ProfileSha256 -notmatch '^[0-9a-f]{64}$')) { $bad += "$($x.Name): color profile $($x.Profile) $($x.ProfileSha256)" }
+        $n = "$(@($x.Models)[0]) $($x.Inf)"
+        if (-not @($x.Models).Count -or -not $u -or $u.Scheme -ne 'https' -or -not $servers[$m] -or $u.Host -notlike $servers[$m]) { $bad += "$n`: $($x.Url)" }
+        if (-not @($x.Ids).Count -or @($x.Ids | Where-Object { $_ -cnotmatch '^[A-Z]{3}[0-9A-F]{4}$' }).Count -or -not @($x.Ids | Where-Object { $_.StartsWith($m) }).Count) { $bad += "$n`: IDs $($x.Ids -join ' ')" }
+        if ($x.Driver -isnot [bool] -or (-not $x.Driver -and -not $x.Profile)) { $bad += "$n`: neither a driver nor a color profile" }
+        if ($x.Inf -notmatch '^[^\\/:*?"<>|]+\.inf$' -or ($x.Profile -and ($x.Profile -match '[\\/:*?"<>|]' -or $x.ProfileSha256 -notmatch '^[0-9a-f]{64}$'))) { $bad += "$n`: color profile $($x.Profile) $($x.ProfileSha256)" }
+        if (@($x.Colors).Count -notin 0, 12 -or @($x.Colors | Where-Object { $_ -lt -0.2 -or $_ -gt 1.2 }).Count) { $bad += "$n`: colors $($x.Colors -join ' ')" }
     }
     Is "monitors: $($f.Name) ($(@($e).Count) packages)" (@($bad | Select-Object -First 5) -join "`n") ''
 }

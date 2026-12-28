@@ -438,7 +438,7 @@ function Install-DriverItem {
         if ($Item.Source -eq 'Desktop') {
             $file = $Item.Url
         } else {
-            $fileName = if ($Item.Monitor) { Get-MonitorFileName $Item.Monitor } else { Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath)) }
+            $fileName = if ($Item.Monitors) { Get-MonitorFileName $Item.Url } else { Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath)) }
             $file = Save-WebFile -Url $Item.Url -Destination (Join-Path $script:WorkRoot "Downloads\Drivers\$fileName") -Headers $Item.Headers
         }
         # Also when the package was downloaded before: a dry run unpacks nothing.
@@ -503,8 +503,9 @@ function Install-DriverItem {
                     $nothing = -not @($use | Where-Object { $i = $_; @($go | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count }).Count
                     if ($nothing) { Write-Log 'Nothing in it is to be installed.'; break }   # why: the check below says it for each device
                     if ($Item.Category -eq 'Monitor') {
-                        # A maker's package can hold the files of all its models: only those for these monitors, and only when they are drivers and nothing else.
-                        $use = @($use | Where-Object { $i = $_; @($targets | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count })
+                        # Only the files for these monitors, and only when they are drivers and nothing else.
+                        $use = @(Select-MonitorInfs -Item $Item -Infs $use)
+                        if (-not $use) { throw "the maker has changed the package: the file for this monitor isn't in it any more" }
                         $out = @($infs | ForEach-Object Path | Where-Object { @($use | ForEach-Object Path) -notcontains $_ })
                         $plan = New-InfPlan -Root $plan.Folder -Folders @($use | ForEach-Object { Split-Path $_.Path -Parent } | Select-Object -Unique)
                         $colorOnly = [string]($use | ForEach-Object { Get-MonitorInfProblem $_.Path } | Where-Object { $_ } | Select-Object -First 1)

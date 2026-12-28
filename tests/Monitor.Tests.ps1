@@ -2,56 +2,98 @@
 # profile picked by hand stays. With made-up monitors, lists and packages: nothing is downloaded, and no color profile of this PC is touched.
 . "$PSScriptRoot\lib\TestHelpers.ps1" -Name 'monitor'
 . "$PSScriptRoot\lib\FakeDevices.ps1"
-$W = $script:Tmp; $cfg = [pscustomobject]@{ ListUrl = 'https://lists/{0}.json' }
+$W = $script:Tmp; $named = { param($Name) [pscustomobject]@{ Name = $Name; Url = "https://$($Name.ToLowerInvariant())/" } }
+$cfg = [pscustomobject]@{ ListUrl = 'https://lists/{0}.json'; Makers = [pscustomobject]@{ AUS = & $named 'ASUS'; SAM = & $named 'Samsung'; GSM = & $named 'LG'; AOC = & $named 'AOC'; PHL = & $named 'Philips'; GBT = & $named 'Gigabyte'; XXX = & $named 'Broken' } }
 function Mon { param([string]$Id, [string]$Prov = 'Microsoft', $Ver = '10.0.26100.1', [string]$At = '1') Dev "Generic PnP Monitor $Id" "DISPLAY\$Id\$At" @("MONITOR\$Id") @('*PNP09FF') -Prov $Prov -Ver $Ver -Date '2006-06-21' -Inf 'monitor.inf' }
 
-# ---------------- which monitor is it
-Is 'its ID' (Get-MonitorId (Mon 'AUS27FD')) 'AUS27FD'
+# ---------------- which monitor is it: its ID, and what it says about itself
+Is 'its ID' "$(Get-MonitorId (Mon 'AUS27FD')) $(Get-MonitorId (Mon 'MSI3CA8'))" 'AUS27FD MSI3CA8'
 $none = Mon 'DEFAULT_MONITOR'
 Ok 'without a graphics driver nobody knows what is connected: not looked up' ((Get-MonitorId $none) -eq '' -and -not (Test-CatalogDevice $none) -and (Test-CatalogDevice (Mon 'AUS27FD')))
-function Edid { param([string]$Name, [int]$At = 72) $e = New-Object byte[] 256; if ($Name) { $e[$At + 3] = 0xFC; $t = [Text.Encoding]::ASCII.GetBytes($Name.PadRight(13).Substring(0, 13)); [Array]::Copy($t, 0, $e, $At + 5, 13) }; return , $e }
-foreach ($c in @('PG27AQDM', "PG27AQDM`n"), @('LG ULTRAGEAR', "LG ULTRAGEAR`n"), @('Odyssey G80SD', 'Odyssey G80SD'), @('', '')) { foreach ($at in 54, 108) { Is "its name '$($c[0])' at $at" (Get-EdidName (Edid $c[1] $at)) $c[0] } }
-Ok 'no EDID, or half of one' ((Get-EdidName $null) -eq '' -and (Get-EdidName ([byte[]](1, 2, 3))) -eq '')
+$wide = 0.68, 0.32, 0.265, 0.69, 0.15, 0.06; $srgb = 0.64, 0.33, 0.3, 0.6, 0.15, 0.06; $nano = 0.67, 0.32, 0.24, 0.67, 0.15, 0.06   # red, green and blue of three kinds of monitors
+function Edid {
+    param([string]$Name, [int]$At = 72, [double[]]$Colors)
+    $e = New-Object byte[] 256
+    if ($Name) { $e[$At + 3] = 0xFC; $t = [Text.Encoding]::ASCII.GetBytes($Name.PadRight(13).Substring(0, 13)); [Array]::Copy($t, 0, $e, $At + 5, 13) }
+    if ($Colors) { $v = @($Colors | ForEach-Object { [int]($_ * 1024) }); foreach ($i in 0..5) { $e[27 + $i] = $v[$i] -shr 2; $n = $v[$i] -band 3; if ($i -lt 4) { $e[25] = $e[25] -bor ($n -shl (6 - 2 * $i)) } else { $e[26] = $e[26] -bor ($n -shl (14 - 2 * $i)) } } }
+    return , $e
+}
+foreach ($c in @('PG27AQDM', "PG27AQDM`n"), @('LG ULTRAGEAR', "LG ULTRAGEAR`n"), @('Odyssey G80SD', 'Odyssey G80SD'), @('', '')) { foreach ($at in 54, 108) { Is "its name '$($c[0])' at $at" (ConvertFrom-Edid (Edid $c[1] $at)).Name $c[0] } }
+foreach ($set in $wide, $srgb, $nano) { $got = (ConvertFrom-Edid (Edid 'X' 72 $set)).Colors; Ok "its colors $set (read: $got)" (@($got).Count -eq 6 -and -not @(0..5 | Where-Object { [math]::Abs($got[$_] - $set[$_]) -gt 0.001 }).Count) }
+Is 'no EDID, half of one, or colors that make no sense' (@($null, ([byte[]](1, 2, 3)), (Edid '')) | ForEach-Object { $i = ConvertFrom-Edid $_; "'$($i.Name)' $($null -eq $i.Colors)" } | Select-Object -Unique) "'' True"
+Ok 'a monitor that is not there' ((Get-MonitorInfo 'DISPLAY\FOX0000\1').Name -eq '')
+
+# ---------------- the model in a name
+foreach ($c in @('LG ULTRAGEAR', 'GSM5BD3', ''), @('Odyssey G5', 'SAM71AC', ''), @('LG HDR 4K', 'GSM7750', ''), @('HDMI1', 'DEL0001', ''), @('DisplayPort1 HDR', 'DEL0001', ''), @('USB Type-C1', 'DEL0001', ''), @('', 'GSM5BD3', ''), @('PHL 273V7', 'PHLC156', '273V7'), @('Odyssey G80SD', 'SAM7430', 'G80SD'), @('Dell S2719DGF(HDMI1_HDMI1.4)', 'DEL4001', 'S2719DGF'), @('ASUS VG27AQL1A', 'AUS2722', 'VG27AQL1A'),
+    @('24G2WG3-', 'AOC2402', '24G2WG3'), @('MAG274QRF-QD', 'MSI3CA8', 'MAG274QRF-QD'), @('LC27G7xT', 'SAM105C', 'C27G7?T'), @('LS49AG95xN', 'SAM71AC', 'S49AG95?N'), @('ZOWIE XL2546x', 'BNQ7F83', 'XL2546X'), @('LEN L27q-30', 'LEN66E7', 'L27Q-30')) { Is "model in '$($c[0])' ($($c[1]))" ((Get-ModelWords $c[0] $c[1]) -join ' ') $c[2] }
+foreach ($c in @('AUS2723', 'VG27A', 'ASUS VG27AQ', 205), @('ACI22C3', 'ASUS VP228', 'ASUS VP228', 300), @('AOC2401', '24B1W', 'AOC 24G1WG4', 2), @('AOC2402', '24G2W1G9', 'AOC 24G2W1G4', 7), @('SAM105C', 'LC27G7xT', 'C27G75T', 300), @('SAM105C', 'LC27G7xT', 'C32G75T', 1), @('SAM71AC', 'LS49AG95', 'S49AG95xN', 207), @('PHLC156', 'PHL 273V7', 'Philips 273V7QSB', 205),
+    @('MSI3CA8', 'MAG274QRF', 'MSI MAG274QRF-QD', 209), @('MSI3CA8', 'MAG272QR', 'MSI MAG274QRF', 5), @('GSM5BD3', 'LG ULTRAGEAR', 'LG 27GP850', 0)) { Is "$($c[1]) and $($c[2])" (Get-ModelMatch (Get-ModelWords $c[1] $c[0]) (Get-ModelWords $c[2] $c[0])) $c[3] }
+# In the Update Catalog only the name can be looked at: its packages aren't unpacked before they are picked.
+foreach ($c in @('DELA196', 'S2721QS', 'Dell S2721QS', $true), @('DELA196', 'S2721QS', 'Dell U2720Q', $false), @('DELA196', 'S2721QS', 'Digital Flat Panel', $true), @('GSM5BD3', 'LG ULTRAGEAR', 'LG 27GP850', $true), @('AOC2403', 'AOC', 'AOC 24B36H3', $false), @('AOC2403', '24B36H3', 'AOC 24B36H3', $true), @('AOC2403', '24B36H3', 'AOC Monitor', $false)) { Is "catalog: $($c[0]) calls itself $($c[1]), the driver is for $($c[2])" (Test-CatalogModel -Id $c[0] -Name $c[1] -Names $c[2]) $c[3] }
+
+# ---------------- which package: the name fits, or the colors do
+$other = 0.7, 0.3, 0.2, 0.7, 0.14, 0.05
+function Pack {
+    param([string[]]$Models, [string[]]$Ids, [string]$Url, [bool]$Driver = $true, [string]$Profile = "$($Models[0]).icm", [string]$Date = '2024-01-01', [string[]]$Says = $Models, $Colors = $wide, [string]$Sha = $Profile, [string]$Inf = "$($Ids[0]).inf")
+    return [pscustomobject]@{ Models = $Models; Says = $Says; Ids = $Ids; Url = $Url; Inf = $Inf; Version = '1.0.0.0'; Date = $Date; Driver = $Driver; Profile = $Profile; ProfileSha256 = $Sha; Colors = @($Colors) + @($other) }
+}
+Is 'colors: as they are in the profile, converted, others, unknown' ((@((Get-ColorDistance $wide (@($wide) + $other)), (Get-ColorDistance $wide (@($other) + $wide)), (Get-ColorDistance $wide (@($srgb) + $other)), (Get-ColorDistance $null (@($wide) + $other)), (Get-ColorDistance $wide @())) | ForEach-Object { [math]::Round($_, 2) }) -join ' ') '0 0 0.07 9 9'
+function Which { param([string]$Id, [string]$Name, $Colors, $Fit) $p = Select-MonitorPackage -Fit $Fit -Id $Id -Info ([pscustomobject]@{ Name = $Name; Colors = $Colors }); if ($p) { return "$($p.Package.Models[0]) $(if ($p.ByName) { 'by name' } else { 'by color' })" } }
+$g850 = Pack '27GL850' 'GSM5B7F' 'https://lg/1' -Says 'LG ULTRAGEAR' -Colors $wide; $g83 = Pack '27GL83A' 'GSM5B7F' 'https://lg/2' -Says 'LG ULTRAGEAR' -Colors $srgb -Date '2026-01-01'
+Is 'only a family name: the package with the colors of this monitor, not the newest' (Which 'GSM5B7F' 'LG ULTRAGEAR' $wide @($g83, $g850)) '27GL850 by color'
+Is '... with the other colors' (Which 'GSM5B7F' 'LG ULTRAGEAR' $srgb @($g83, $g850)) '27GL83A by color'
+Is '... with colors of neither: none' (Which 'GSM5B7F' 'LG ULTRAGEAR' $nano @($g83, $g850)) ''
+Is '... with unknown colors: none' (Which 'GSM5B7F' '' $null @($g83, $g850)) ''
+Is '... but there is only one profile for this ID' (Which 'GSM5B7F' 'LG ULTRAGEAR' $nano @($g850)) '27GL850 by color'
+Is '... which is for a monitor with quite other colors: none' "$(Which 'GSM5B7F' 'LG ULTRAGEAR' $srgb @($g850))$(Which 'GSM5B7F' '' $srgb @($g850))" ''
+Is '... and it is not known which colors this one has' (Which 'GSM5B7F' 'LG ULTRAGEAR' $null @($g850)) '27GL850 by color'
+Is 'the name goes before the colors' (Which 'GSM5B7F' '27GL83A' $wide @($g83, $g850)) '27GL83A by name'
+Is 'another name, the same colors: none' (Which 'GSM5B7F' '32UN880' $wide @($g83, $g850)) ''
+Is 'another name, only one profile: none' (Which 'GSM5B7F' '32UN880' $nano @($g850)) ''
+Is 'a name that begins alike, and the same colors: a sister model' (Which 'GSM5B7F' '27GL650F' $wide @($g83, $g850)) '27GL850 by color'
+Is '... and other colors: none' (Which 'GSM5B7F' '27GL650F' $nano @($g850)) ''
+$old = Pack '27GL850' 'GSM5B7F' 'https://lg/0' -Date '2020-01-01'; $only = Pack '27GL850' 'GSM5B7F' 'https://lg/9' $false -Date '2026-01-01'
+Is 'the newest that Windows installs goes before a color profile alone' (Select-MonitorPackage -Fit @($old, $only, $g850) -Id 'GSM5B7F' -Info ([pscustomobject]@{ Name = '27GL850'; Colors = $wide })).Package.Url 'https://lg/1'
+$aoc = Pack '24G2' 'AOC2402' 'https://aoc/1' -Says '24G2W1G4'
+Is 'AOC gives one ID to many models: only the name counts there' "$(Which 'AOC2402' '24G2W1G4' $nano $aoc) | $(Which 'AOC2402' 'AOC' $wide $aoc) | $(Which 'AOC2402' '24G2W1G8' $wide $aoc)" '24G2 by name |  | '
+Is '... what its .inf says goes before what it is sold as, unless that is no model' "$(Which 'AOC2402' '24G2' $wide $aoc) | $(Which 'AOC2402' '24G2' $wide (Pack '24G2' 'AOC2402' 'https://aoc/2' -Says 'AOC Monitor'))" '24G2 by name | 24G2 by name'
 
 # ---------------- the lists of the makers' packages
-function Pack { param($Name, [string[]]$Ids, $Url, [bool]$Driver = $true, $Profile = "$Name.icm", $Date = '2024-01-01') return [pscustomobject]@{ Name = $Name; Url = $Url; Version = '1.0.0.0'; Date = $Date; Driver = $Driver; Profile = $Profile; ProfileSha256 = 'ab' * 32; Ids = $Ids; Says = @($Name) } }
-$script:Lists = @{ AUS = @((Pack 'ASUS PG27AQDM' 'AUS27FD', 'AUS27FE' 'https://dlcdnets.asus.com/a.zip')); SAM = @((Pack 'Samsung LU28R55' 'SAM1017' 'https://downloadcenter.samsung.com/u.exe' $false))
-    ACR = @((Pack 'Acer XV272U' 'ACR0001' 'https://global-download.acer.com/x.zip' $true 'x.icm' '2025-01-01'), (Pack 'Acer VG270' 'ACR0001' 'https://global-download.acer.com/v.zip'), (Pack 'Acer ED270' 'ACR0001' 'https://global-download.acer.com/e.zip' $false 'e.icm' '2026-01-01')) }
-$script:Asked = @(); $script:Names = @{}; $script:HasProfile = @()
-function Get-WebJson { param($Url, $TimeoutSec) $script:Asked += $Url; $m = [regex]::Match($Url, '/(\w+)\.json$').Groups[1].Value; if ($m -eq 'XXX') { throw 'made-up failure' }; if (-not $script:Lists[$m]) { throw 'The remote server returned an error: (404) Not Found.' }; return $script:Lists[$m] }
-function Get-MonitorName { param($PnpId) return [string]$script:Names[$PnpId] }
+$script:Lists = @{ AUS = @((Pack 'PG27AQDM' 'AUS27FD', 'AUS27FE' 'https://dlcdnets.asus.com/a.zip')); SAM = @((Pack 'U28R55' 'SAM1017' 'https://downloadcenter.samsung.com/u.exe' $false)); GSM = @($g83, $g850); AOC = @($aoc)
+    PHL = @((Pack '273V7QSB', '273V7QDSB' 'PHLC156' 'https://gz-dlsw.tpv-tech.com/p.zip')); HTT = @((Pack 'Bad' 'HTT0001' 'http://not-safe/x.zip'), [pscustomobject]@{ Models = @('No address'); Ids = @('HTT0001') }) }
+$script:Asked = @(); $script:Infos = @{}; $script:HasProfile = @(); $script:Down = $true
+function Get-WebJson { param($Url, $TimeoutSec) $script:Asked += $Url; $m = [regex]::Match($Url, '/(\w+)\.json$').Groups[1].Value; if ($m -eq 'XXX' -and $script:Down) { throw 'made-up failure' }; if (-not $script:Lists[$m]) { throw 'The remote server returned an error: (404) Not Found.' }; return $script:Lists[$m] }
+function Get-MonitorInfo { param($PnpId) $i = $script:Infos[$PnpId]; return [pscustomobject]@{ Name = [string]@($i)[0]; Colors = $(if ($i) { $i[1] }) } }
 function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -All $script:HasProfile) }
-function Look { param($Devs) $script:MonitorLists = @{}; $script:Asked = @(); return (@(Get-MonitorDriverItems -Devices $Devs -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title) [$($_.Source)] $($_.HardwareIds -join ' ')" }) -join ' | ') }
-Is 'the package for a monitor' (Look (Mon 'AUS27FD')) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD'
-Is 'two monitors, one package' (Look @((Mon 'AUS27FD'), (Mon 'AUS27FE'))) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD MONITOR\AUS27FE'
+function Called { param($Device, [string]$Name, $Colors) $script:Infos[$Device.PnpId] = @($Name, $Colors); return $Device }
+function Look { param($Devs, [switch]$Again) if (-not $Again) { $script:MonitorLists = @{}; $script:MonitorListsDown = @{}; $script:Asked = @() }; return (@(Get-MonitorDriverItems -Devices $Devs -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title) [$($_.Source)] $($_.HardwareIds -join ' ')" }) -join ' | ') }
+$asus = Called (Mon 'AUS27FD') 'PG27AQDM' $wide; $sam = Called (Mon 'SAM1017') 'U28R55x' $srgb
+Is 'the package for a monitor' (Look $asus) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD'
+$two = @($asus, (Called (Mon 'AUS27FE') 'PG27AQDM' $wide), (Mon 'AUS27FD' -At '2')); $script:Infos[$two[2].PnpId] = @('PG27AQDM', $wide)
+Is 'three monitors, one package' (Look $two) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD MONITOR\AUS27FE'
+Is '... which knows what is for which of them' ((@(Get-MonitorDriverItems -Devices $two -Cfg $cfg)[0].Monitors.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value.Inf)" } | Sort-Object) -join ' | ') 'DISPLAY\AUS27FD\1 AUS27FD.inf | DISPLAY\AUS27FD\2 AUS27FD.inf | DISPLAY\AUS27FE\1 AUS27FD.inf'
 Is '... and the list was read once' ($script:Asked -join ' ') 'https://lists/AUS.json'
-Is 'two makers' (Look @((Mon 'AUS27FD'), (Mon 'SAM1017'))) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD | Samsung LU28R55 (color profile only) [Samsung] MONITOR\SAM1017'
-$script:HasProfile = @('Samsung LU28R55.icm'); Is 'only its color profile can be used, and it is there: not offered again' (Look (Mon 'SAM1017')) ''; $script:HasProfile = @()
+Is 'two makers' (Look @($asus, $sam)) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD | Samsung U28R55x (color profile only) [Samsung] MONITOR\SAM1017'
+$script:HasProfile = @('U28R55.icm'); Is 'only its color profile can be used, and it is there: not offered again' (Look $sam) ''; $script:HasProfile = @()
 Is 'a monitor that has its driver' (Look (Mon 'AUS27FD' 'ASUS' '1.0.0.0')) ''
-Is 'not in the list; a maker without a list; the list cannot be read' "$(Look (Mon 'AUS0000'))$(Look (Mon 'BOE0001'))$(Look (Mon 'XXX0001'))" ''
+Is 'not in the list; a maker without a list' "$(Look (Mon 'AUS0000'))$(Look (Mon 'BOE0001'))" ''
 Is 'nothing is asked without a monitor' "$(Look @($none))$($script:Asked)" ''
-$acer = Mon 'ACR0001'; $script:Names[$acer.PnpId] = 'VG270'; Is 'one ID for several models: the one with the name of this monitor' (Look $acer) 'Acer VG270 + color profile [Acer] MONITOR\ACR0001'
-$script:Names[$acer.PnpId] = 'Predator'; Is '... it only gives a family name: the newest that Windows installs' (Look $acer) 'Acer XV272U + color profile [Acer] MONITOR\ACR0001'
-$script:Names[$acer.PnpId] = 'CB242Y'; Is '... it is none of them: nothing, a wrong color profile is worse than none' (Look $acer) ''
-foreach ($c in @('AUS2723', 'VG27A', 'ASUS VG27AQ', 205, $true), @('ACI22C3', 'ASUS VP228', 'ASUS VP228', 300, $true), @('AOC2401', '24B1W', 'AOC C24G1 AOC 24G1WG4', 2, $false), @('AOC2402', '24G2W1G9', 'AOC 24G2W1G4', 7, $false), @('AOC2402', '24G2WG3-', 'AOC 24G2W1G4', 5, $false), @('AOC2402', '24G2WG3-', 'AOC C24G2AE AOC 24G2WG3-', 300, $true),
-    @('SAM105C', 'LC27G7xT', 'Samsung C27G75xT', 5, $true), @('SAM71AC', 'LS49AG95', 'Samsung S49AG95xN', 207, $true), @('SAM7181', 'G50A', 'Samsung G50A_S27AG50xN', 300, $true), @('PHLC156', 'PHL 273V7', 'Philips 273V7QSB', 205, $true), @('MSI3CA8', 'MAG274QRF', 'MSI MAG274QRF-QD', 209, $true), @('MSI3CA8', 'MAG272QR', 'MSI MAG274QRF', 5, $false),
-    @('GSM5BD3', 'LG ULTRAGEAR', 'LG 27GP850', 0, $true), @('AOC2403', 'AOC', 'AOC 24B36H3', 0, $false), @('DELA196', 'S2721QS', 'Digital Flat Panel', 0, $true), @('BNQ7F83', 'ZOWIE XL LCD', 'BenQ XL2546K', 0, $true)) {
-    Is "$($c[0]) calls itself $($c[1]), the driver is for $($c[2])" "$(Get-ModelMatch (Get-ModelWords $c[1]) $c[2]) $(Test-ModelMatch $c[0] (Get-ModelWords $c[1]) $c[2])" "$($c[3]) $($c[4])" }
-$script:Lists.AOC = @((Pack 'AOC 24G2' 'AOC2402' 'https://www.aoc.com/api/asset/pi1?ext=zip')); $script:Lists.AOC[0].Says = @('AOC 24G2W1G4'); $aoc = Mon 'AOC2402'
-$script:Names[$aoc.PnpId] = '24G2W1G8'; Is 'sold under the same name, but another model' (Look $aoc) ''; $script:Names[$aoc.PnpId] = '24G2W1G4'; Is '... the right one' (Look $aoc) 'AOC 24G2W1G4 + color profile [AOC] MONITOR\AOC2402'
-Is 'names without a model' ((Get-ModelWords 'LG ULTRAGEAR', 'Odyssey G5', 'LG HDR 4K', 'HDMI1', 'DisplayPort1 HDR', 'USB Type-C1', '') -join ' ') ''
-Is 'a connector next to one' ((Get-ModelWords 'Dell S2719DGF(HDMI1_HDMI1.4),Dell S2719DGF(DisplayPort1)') -join ' ') 'S2719DGF'
-$script:Lists.PHL = @((Pack 'Philips 273V7QSB / 273V7QDSB' 'PHLC156' 'https://gz-dlsw.tpv-tech.com/p.zip')); $phl = Mon 'PHLC156'; $script:Names[$phl.PnpId] = 'PHL 273V7'; Is 'the title: maker and the name of this monitor' (Look $phl) 'Philips 273V7 + color profile [Philips] MONITOR\PHLC156'
-$script:Lists.HTT = @((Pack 'Bad' 'HTT0001' 'http://not-safe/x.zip'), [pscustomobject]@{ Name = 'No address'; Ids = @('HTT0001') }); Is 'entries that are not right are left out' (Look (Mon 'HTT0001')) ''
+Is 'known by its colors: the title says what the package is for' (Look (Called (Mon 'GSM5B7F') 'LG ULTRAGEAR' $wide)) 'LG 27GL850 + color profile [LG] MONITOR\GSM5B7F'
+Is '... nothing that fits surely: nothing is offered' (Look (Called (Mon 'GSM5B7F') 'LG ULTRAGEAR' $nano)) ''
+Is 'the title: the maker once, and the name of this monitor' (Look (Called (Mon 'PHLC156') 'PHL 273V7' $srgb)) 'Philips 273V7 + color profile [Philips] MONITOR\PHLC156'
+Is 'entries that are not right are left out' (Look (Called (Mon 'HTT0001') 'Bad' $wide)) ''
+$script:Lists.XXX = @((Pack 'Model1' 'XXX0001' 'https://xxx/1.zip')); $x = Called (Mon 'XXX0001') 'Model1' $wide
+Is 'GitHub gives no answer: nothing is offered' (Look $x) ''
+$bare = { param($Devs, $Covered) @(Get-MonitorsWithoutDriver -Devices $Devs -Covered $Covered -Cfg $cfg | ForEach-Object { "$($_.Name) $($_.Maker) $($_.Url)" }) -join ' | ' }
+Is '... nor said that there is none' "$(& $bare @($x)) $($script:MonitorListsDown.Keys)" 'XXX'
+$script:Down = $false; Is '... and it is asked again later' "$(Look $x -Again) $($script:MonitorListsDown.Count) $($script:Asked.Count)" 'Broken Model1 + color profile [Broken] MONITOR\XXX0001 0 2'
 
 # those nothing was found for, with the page of their maker
-$cfg | Add-Member -NotePropertyName Makers -NotePropertyValue ([pscustomobject]@{ GBT = [pscustomobject]@{ Name = 'Gigabyte'; Url = 'https://g/' }; AUS = [pscustomobject]@{ Name = 'ASUS'; Url = 'https://a/' } })
-$bare = { param($Devs, $Covered) @(Get-MonitorsWithoutDriver -Devices $Devs -Covered $Covered -Cfg $cfg | ForEach-Object { "$($_.Name) $($_.Maker) $($_.Url)" }) -join ' | ' }
-Is 'without a driver: only monitors by a maker with a page, that none was found for' (& $bare @((Mon 'GBT2709'), (Mon 'AUS27FD'), (Mon 'BOE0A1B'), $none, (Mon 'GBT270D' 'Gigabyte' '1.0.0.0')) @('DISPLAY\AUS27FD\1')) 'Generic PnP Monitor GBT2709 Gigabyte https://g/'
+Is 'without a driver: only monitors by a maker with a page, that none was found for' (& $bare @((Mon 'GBT2709'), (Mon 'AUS27FD'), (Mon 'BOE0A1B'), $none, (Mon 'GBT270D' 'Gigabyte' '1.0.0.0')) @('DISPLAY\AUS27FD\1')) 'Generic PnP Monitor GBT2709 Gigabyte https://gigabyte/'
 $script:HasProfile = @('x.icm'); Is '... nor when its color profile is there' (& $bare @(Mon 'GBT2709')) ''; $script:HasProfile = @()
 
 # offered and ticked like any other driver, together with what Microsoft's catalog has
-$hw = [pscustomobject]@{ CpuVendor = 'Other'; HasNvidia = $true; HasAmdGpu = $false; Devices = @(Mon 'AUS27FD') }; $script:MonitorLists = @{}
+$hw = [pscustomobject]@{ CpuVendor = 'Other'; HasNvidia = $true; HasAmdGpu = $false; Devices = @($asus) }; $script:MonitorLists = @{}
 $items = @(Get-MonitorDriverItems -Devices $hw.Devices -Cfg $cfg); $it = @(Select-MatchingDrivers -Items $items -Hw $hw 6>$null)[0]
 Ok 'offered and ticked, without reading its package on the website first' ($it.Recommended -and $it.Reason -match "Windows' generic driver$" -and $it.Installed -eq 'Windows generic' -and -not (Test-ScannablePackage $it))
 $cat = New-DriverItem -Title 'ASUS monitor' -Version '1.0.0.5' -Date ([datetime]'2025-01-01') -Url 'https://x/y.cab' -Source 'catalog' -Category 'Monitor'; $cat.HardwareIds = @('MONITOR\AUS27FD')
@@ -105,42 +147,53 @@ Is 'not signed by Microsoft' (Get-MonitorInfProblem "$W\egg\in\a.inf") "its driv
 
 function New-Inf { param([string]$Id, [string]$Icm) return "[Version]`r`nSignature=`"`$Windows NT`$`"`r`nClass=Monitor`r`nClassGuid={4d36e96e-e325-11ce-bfc1-08002be10318}`r`nProvider=X`r`nCatalogFile=m.cat`r`nDriverVer=01/02/2024,1.0.0.0`r`n[Manufacturer]`r`nX=X,NTamd64`r`n[X.NTamd64]`r`nX=I,MONITOR\$Id`r`n[I]`r`nAddReg=R`r`n[R]`r`nHKR,,ICMProfile,0,`"$Icm`"`r`n" }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$d = "$W\src"; [void][IO.Directory]::CreateDirectory($d); foreach ($n in 'AUS27FD', 'AUS9999') { Set-Content -LiteralPath "$d\$n.inf" -Value (New-Inf $n "$n.icm") -Encoding ASCII; [IO.File]::WriteAllBytes("$d\$n.icm", $icm) }; [IO.File]::WriteAllBytes("$d\m.cat", $icm); [IO.Compression.ZipFile]::CreateFromDirectory($d, "$W\pack.zip")
-$icmSha = (Get-FileHash -LiteralPath "$d\AUS27FD.icm").Hash
-$script:DriverNow = '10.0.26100.1'; $script:PnpExit = 0; $script:Started = @(); $script:Ran = @(); $script:Set = @(); $script:Microsoft = $true
+# A package for several models, one of them with the ID of another.
+$d = "$W\src"; [void][IO.Directory]::CreateDirectory($d); $n = 0
+foreach ($c in @('AUS27FD', 'AUS27FD'), @('AUS27FE', 'AUS27FE'), @('AUS9999', 'AUS9999'), @('Sister', 'AUS27FD')) { $n++; Set-Content -LiteralPath "$d\$($c[0]).inf" -Value (New-Inf $c[1] "$($c[0]).icm") -Encoding ASCII; [IO.File]::WriteAllBytes("$d\$($c[0]).icm", ($icm + [byte]$n)) }
+[IO.File]::WriteAllBytes("$d\m.cat", $icm); [IO.Compression.ZipFile]::CreateFromDirectory($d, "$W\pack.zip"); $sha = @{}; foreach ($n in 'AUS27FD', 'AUS27FE') { $sha[$n] = (Get-FileHash -LiteralPath "$d\$n.icm").Hash.ToLowerInvariant() }
+$script:DriverNow = '10.0.26100.1'; $script:PnpExit = 0; $script:Started = @(); $script:Ran = @(); $script:Set = @(); $script:Microsoft = $true; $script:Refuses = ''
 function Save-WebFile { param($Url, $Destination, $Headers) return $script:From }
-$script:Here = Mon 'AUS27FD'; function Get-DeviceInventory { param($Pnp) return $script:Here }
+function Get-DeviceInventory { param($Pnp) return $script:Here }
 function Get-DeviceDriver { param($PnpId) return [pscustomobject]@{ DriverVersion = $script:DriverNow; InfName = 'x.inf'; MatchingId = '*PNP09FF' } }
 function Get-DeviceProblem { param($PnpId) return 0 }
 function Start-Sleep { }
 function Get-MonitorInfProblem { param($Path) if (-not $script:Microsoft) { return "its driver isn't signed by Microsoft" }; return '' }
 function Invoke-Program { param($FilePath, $Arguments, [switch]$Hidden, $TimeoutMinutes) $script:Started += Split-Path $FilePath -Leaf; $script:Ran += $Arguments -replace [regex]::Escape($script:WorkRoot), '~'; if (-not $script:PnpExit) { $script:DriverNow = '1.0.0.0'; $script:HasProfile = @('AUS27FD.icm') }; return $script:PnpExit }
-function Set-MonitorColorProfile { param($PnpId, $File) $script:Set += "$PnpId $(Split-Path $File -Leaf)"; $script:HasProfile = @(Split-Path $File -Leaf) }
-function Install { param([bool]$Microsoft, $Exit = 0, $Sha = $icmSha, [string]$From)
+function Set-MonitorColorProfile { param($PnpId, $File) if ($PnpId -like $script:Refuses) { throw "Windows didn't take it" }; $script:Set += "$PnpId $(Split-Path $File -Leaf)"; $script:HasProfile = @(Split-Path $File -Leaf) }
+$row = Pack 'PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip' -Sha $sha.AUS27FD; $row2 = Pack 'PG27AQDP' 'AUS27FE' 'https://dlcdnets.asus.com/a.zip' -Sha $sha.AUS27FE
+function Install { param([bool]$Microsoft, $Exit = 0, $Rows = $row, [string]$From = "$W\pack.zip", $Devs = $asus)
     $script:Microsoft = $Microsoft; $script:PnpExit = $Exit; $script:DriverNow = '10.0.26100.1'; $script:HasProfile = @(); $script:Ran = @(); $script:Set = @(); Clear-Results
-    $p = Pack 'ASUS PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip'; $p.ProfileSha256 = $Sha; $script:Lists.AUS = @($p); $script:MonitorLists = @{}; $script:From = if ($From) { $From } else { "$W\pack.zip" }
+    $script:Lists.AUS = @($Rows); $script:MonitorLists = @{}; $script:From = $From; $script:Here = $Devs; $hw.Devices = @($Devs)
     $i = @(Select-MatchingDrivers -Items @(Get-MonitorDriverItems -Devices $hw.Devices -Cfg $cfg) -Hw $hw 6>$null)[0]; Install-DriverItem -Item $i -Silent 6>$null
     return "$(Get-ResultText)`npnputil: $($script:Ran -join ' ; ')`nset by the app: $($script:Set -join ' ; ')" }
-$t = 'Driver: ASUS PG27AQDM + color profile 1.0.0.0'; $m = 'Generic PnP Monitor AUS27FD'
+$t = 'Driver: ASUS PG27AQDM + color profile 1.0.0.0'; $m = 'Generic PnP Monitor AUS27FD'; $m2 = 'Generic PnP Monitor AUS27FE'; $unsigned = "its driver isn't signed by Microsoft"
 Is 'signed by Microsoft: its driver, and of a package with many only the file for this monitor' (Install $true) "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app:"
-Is 'not signed by Microsoft: only the color profile, and Windows is not even asked' (Install $false) "OK $t`: $m`: color profile AUS27FD.icm (its driver isn't signed by Microsoft, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
+Is 'not signed by Microsoft: only the color profile, and Windows is not even asked' (Install $false) "OK $t`: $m`: color profile AUS27FD.icm ($unsigned, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 Is 'Windows refuses the driver: the color profile all the same' (Install $true -536870325) "OK $t`: $m`: color profile AUS27FD.icm (Windows refused its driver (pnputil exit code -536870325), so only the profile was added)`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
-Is 'the maker has changed the profile, and nobody vouches for it: nothing' (Install $false 0 ('cd' * 32)) "Failed $t`: its driver isn't signed by Microsoft, and its color profile isn't the one this app knows: the maker has changed the package`npnputil: `nset by the app:"
-Is '... changed, but signed by Microsoft: fine' ((Install $true 0 ('cd' * 32)) -split "`n")[0] "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm"
+$new = Pack 'PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip' -Sha ('cd' * 32); $changed = "$m`: the color profile isn't the one this app knows, the maker has changed the package"
+Is 'the maker has changed the profile, and nobody vouches for it: nothing' (Install $false 0 $new) "Failed $t`: $unsigned. $changed`npnputil: `nset by the app:"
+Is '... changed, but signed by Microsoft: fine' ((Install $true 0 $new) -split "`n")[0] "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm"
+Is 'the file for this monitor is gone: nothing, the others are for other models' (Install $true 0 (Pack 'PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip' -Sha $sha.AUS27FD -Inf 'PG27AQDM.inf')) "Failed $t`: the maker has changed the package: the file for this monitor isn't in it any more`npnputil: `nset by the app:"
+$script:Refuses = '*'; Is 'Windows refuses the color profile' (Install $false) "Failed $t`: $unsigned. $m`: Windows didn't take it`npnputil: `nset by the app:"; $script:Refuses = ''
+# Two monitors in one package: each gets its own file, and the result speaks of both.
+$both = @($asus, (Called $two[1] 'PG27AQDP' $wide)); $rows = @($row, $row2)
+Is 'two monitors: their two drivers' ((Install $true 0 $rows -Devs $both) -split "`n")[1] 'pnputil: /add-driver "~\Extract\pack\AUS27FD.inf" /install ; /add-driver "~\Extract\pack\AUS27FE.inf" /install'
+Is 'two monitors: their two color profiles' (Install $false 0 $rows -Devs $both) "OK $t`: $m`: color profile AUS27FD.icm, $m2`: color profile AUS27FE.icm ($unsigned, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm ; DISPLAY\AUS27FE\1 AUS27FE.icm"
+Is '... one of them has changed: the other gets its own all the same, and it counts as failed' (Install $false 0 @($new, $row2) -Devs $both) "Failed $t`: $unsigned. $changed, $m2`: color profile AUS27FE.icm`npnputil: `nset by the app: DISPLAY\AUS27FE\1 AUS27FE.icm"
 Remove-Item -LiteralPath "$d\AUS27FD.icm"; [IO.Compression.ZipFile]::CreateFromDirectory($d, "$W\bare.zip")
-Is 'no color profile in it' ((Install $false 0 $icmSha "$W\bare.zip") -split "`n")[0] "Failed $t`: its driver isn't signed by Microsoft, and it has no color profile"
+Is 'no color profile in it' ((Install $false 0 $row "$W\bare.zip") -split "`n")[0] "Failed $t`: $unsigned. $m`: there is no color profile in the package"
 
 # Real packages: a zip in the zip (ASUS), files of a Mac next to the real ones (AOC), addresses without a file name (LG), an installer only.
 [IO.File]::WriteAllBytes("$d\AUS27FD.icm", $icm); $mac = "$W\mac"; [void][IO.Directory]::CreateDirectory("$mac\__MACOSX"); [IO.File]::WriteAllBytes("$mac\__MACOSX\._AUS27FD.inf", $icm); foreach ($n in 'AUS27FD.inf', 'AUS27FD.icm', 'm.cat') { Copy-Item -LiteralPath "$d\$n" -Destination $mac }
 [IO.Compression.ZipFile]::CreateFromDirectory($mac, "$W\mac.zip"); $out = "$W\outer"; [void][IO.Directory]::CreateDirectory("$out\logs"); Copy-Item -LiteralPath "$W\mac.zip" -Destination "$out\Signed_1152921505.zip"; [IO.Compression.ZipFile]::CreateFromDirectory($out, "$W\outer.zip")
 $good = "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm"
-Is 'files of a Mac in the package are not given to Windows' (Install $true 0 $icmSha "$W\mac.zip") "$good`npnputil: /add-driver `"~\Extract\mac\*.inf`" /install`nset by the app:"
-Is 'a zip in the zip' ((Install $true 0 $icmSha "$W\outer.zip") -split "`n")[0] $good
+Is 'files of a Mac in the package are not given to Windows' (Install $true 0 $row "$W\mac.zip") "$good`npnputil: /add-driver `"~\Extract\mac\*.inf`" /install`nset by the app:"
+Is 'a zip in the zip' ((Install $true 0 $row "$W\outer.zip") -split "`n")[0] $good
 $e = "$W\setup"; [void][IO.Directory]::CreateDirectory($e); [IO.File]::WriteAllBytes("$e\Setup.exe", $icm); [IO.Compression.ZipFile]::CreateFromDirectory($e, "$W\setup.zip")
-$script:Started = @(); Is 'only an installer in it: failed' ((Install $true 0 $icmSha "$W\setup.zip") -split "`n")[0] "Failed $t`: no driver could be taken out of its package"
+$script:Started = @(); Is 'only an installer in it: failed' ((Install $true 0 $row "$W\setup.zip") -split "`n")[0] "Failed $t`: no driver could be taken out of its package"
 Ok '... which is only looked into, never started' ($script:Started -contains 'tar.exe' -and $script:Started -notcontains 'Setup.exe')
-$n1 = Get-MonitorFileName (Pack 'LG A' 'GSM5B80' 'https://gscs-b2c.lge.com/downloadFile?fileId=abc'); $n2 = Get-MonitorFileName (Pack 'LG B' 'GSM5B80' 'https://gscs-b2c.lge.com/downloadFile?fileId=abd'); $n3 = Get-MonitorFileName (Pack 'S' 'SAM0001' 'https://downloadcenter.samsung.com/content/DR/1/X.exe')
-Ok "names for files without one ($n1, $n3)" ($n1 -match '^monitor-GSM5B80-[0-9A-F]{8}\.zip$' -and $n1 -ne $n2 -and $n3 -match '^monitor-SAM0001-[0-9A-F]{8}\.exe$')
+$files = @('https://gscs-b2c.lge.com/downloadFile?fileId=abc', 'https://gscs-b2c.lge.com/downloadFile?fileId=abd', 'https://downloadcenter.samsung.com/content/DR/1/X.exe', 'https://esupportdownload.benq.com/a/XL2546K.RAR' | ForEach-Object { Get-MonitorFileName $_ })
+Is "names for files, also where the address has none ($($files -join ' '))" "$($files | ForEach-Object { $_ -replace '^monitor-[0-9A-F]{12}\.', '' }), $(@($files | Select-Object -Unique).Count) different" 'zip zip exe rar, 4 different'
 
 # ---------------- a color profile picked by hand
 foreach ($c in @('nobody has picked one', @('a.icm', 'b.icm'), @(), $false, 'b.icm', $false), @('none at all', @(), @(), $false, '', $false), @('picked by hand', @('a.icm'), @('x.icm', 'mine.icm'), $true, 'mine.icm', $true), @('picked once, but the box is off', @('a.icm'), @('mine.icm'), $false, 'a.icm', $false), @('the box is on, but nothing is picked', @('a.icm'), @(''), $true, 'a.icm', $false)) {

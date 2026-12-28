@@ -530,8 +530,9 @@ function Show-PostInstallGui {
         $missingText += "`r`nNo driver here fits: " + ($Catalog.Status.Uncovered -join ', ') + ' - check the support page.'
     }
     if ($Catalog.Status.Monitors.Count) {
-        $missingText += "`r`nNo driver with a color profile found for your monitor: $(@($Catalog.Status.Monitors | ForEach-Object Name) -join ', '). It works without; its maker's page is in the checklist at the end (step 5)."
+        $missingText += "`r`nNo driver with a color profile found for your monitor. It works without. If you want one, look here: $(@($Catalog.Status.Monitors | ForEach-Object { "$($_.Name) - $($_.Url)" }) -join ', ')"
     }
+    if ($Catalog.Status.MonitorListDown) { $missingText += "`r`nThe list of monitor drivers couldn't be read. Start FoxOS Post-Install again later for your monitor's color profile." }
     $drvLayout.Controls.Add((New-Label -Text $missingText -MaxWidth (S $wide) -Color $(if ($Catalog.Status.Uncovered.Count) { Get-UiColor 'Bad' } else { Get-UiColor 'Dim' })), 0, 1)
 
     $lv = New-Object Windows.Forms.ListView
@@ -921,8 +922,9 @@ function Show-PostInstallGui {
             DisableIndexing = $cbIndex.Checked
             ShowChecklist   = $cbGuide.Checked
             Reboot          = $cbReboot.Checked
+            DriversOnly     = $cbOnly.Checked
         }
-        if ($cbOnly.Checked) { $state.Result = Select-DriverChoices -Choices $state.Result; Write-Log 'Only the drivers: nothing else is installed or changed.' }
+        if ($cbOnly.Checked) { $state.Result = Select-DriverChoices -Choices $state.Result }
         $form.DialogResult = 'OK'
         $form.Close()
     })

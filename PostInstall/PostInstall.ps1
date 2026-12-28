@@ -186,8 +186,8 @@ if ($online) {
 
 Initialize-Gui -Theme $(if ($Theme) { $Theme } else { $settings.Theme })
 if ($SelectionFile) {
-    $sel = if ($DriversOnly) { Select-DriverChoices -Choices $saved } else { $saved }
-    Write-Log "Using saved choices from $SelectionFile$(if ($DriversOnly) { ' - only the drivers' })"
+    $sel = if ($DriversOnly -or $saved.DriversOnly) { Select-DriverChoices -Choices $saved } else { $saved }
+    Write-Log "Using saved choices from $SelectionFile"
     foreach ($u in @(Get-UnmatchedChoices -Choices $sel -Apps $apps -Browsers $settings.Browsers -Catalog $catalog -Hw $hw -Online $online -Installed (Get-InstalledPackages))) { Add-Result -Task $u.Task -Status $u.Status -Detail $u.Detail }
 } else {
     $installedApps = @(Get-InstalledApps -Apps $apps)
@@ -208,6 +208,8 @@ if ($SelectionFile) {
 }
 try { $sel | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $workRoot "Logs\$(if ($script:IsDryRun) { 'last-dry-run' } else { 'last-selection' }).json") -Encoding UTF8 } catch {}
 
+if ($sel.DriversOnly) { Write-Log 'Only the drivers: nothing else is installed or changed.'; $script:StepsFileName = 'FoxOS - what is left (drivers).html' }
+
 # One part of the run. -Tab: the tab of the setup window that its boxes are on, for the advice when something fails.
 function Invoke-Section {
     param([string]$Name, [scriptblock]$Body, [string]$Tab)
@@ -222,7 +224,7 @@ $clock = [Diagnostics.Stopwatch]::StartNew()   # not Get-Date: setting the time 
 # What starts with Windows now. Entries that come with the browsers and apps are turned off at the end, those of drivers aren't.
 $autostartBefore = @(if ($sel.NoAutostart) { Get-AutostartEntries | ForEach-Object Id })
 $selectedApps = @($apps | Where-Object { $sel.Apps -contains $_.Name })
-if ($selectedApps.Count) { Remove-StalePortableShortcut -Apps $apps }
+if (-not $sel.DriversOnly) { Remove-StalePortableShortcut -Apps $apps }
 $selectedBrowsers = @($settings.Browsers | Where-Object { $sel.Browsers -contains $_.Key })
 $chosenDrivers = @($catalog.Items | Where-Object { $sel.Drivers -contains $_.Url })
 $selectedDrivers = @($chosenDrivers | Where-Object { -not (Get-UnapprovedChanges -Item $_ -Choices $sel) } |
@@ -344,6 +346,10 @@ foreach ($r in $script:Results) {
     Write-Log ('{0,-8} {1}{2}' -f $r.Status, $r.Task, $(if ($r.Detail) { " - $($r.Detail)" } else { '' })) $lvl
 }
 
+# Monitors nothing was found for: the support page of their maker.
+if ($sel.ShowChecklist -or $sel.DriversOnly) {
+    foreach ($x in @(Get-MonitorsWithoutDriver -Devices (Get-DeviceInventory) -Cfg $settings.Monitors)) { Add-ManualStep -Title "If you want its color profile: look for a driver for your monitor ($($x.Name)) on $($x.Maker)'s website" -Url $x.Url -Note "it works without; there was nothing for it to install automatically" }
+}
 # Checklist: what didn't work, then what was collected while running (logins...), then the guide's settings in guide order.
 $checklist = New-Object System.Collections.Generic.List[object]
 foreach ($s in @(Get-ResultSteps -Results $script:Results -ManualSteps $script:Manual -SupportUrl $catalog.Status.SupportUrl -HelpUrl $settings.SupportUrl)) { if ($s) { $checklist.Add($s) } }
@@ -351,7 +357,6 @@ foreach ($m in $script:Manual) { $checklist.Add($m) }
 if ($sel.ShowChecklist) {
     $nvidiaMissing = $hw.HasNvidia -and -not $script:IsDryRun -and -not (Test-NvidiaDriver)
     $haveApps = @(Get-InstalledApps -Apps $apps)   # read again: also counts what was just installed, wherever it went
-    $monitors = @(Get-MonitorsWithoutDriver -Devices (Get-DeviceInventory) -Cfg $settings.Monitors)
     foreach ($g in $settings.Guide) {
         if ($g.Only -eq 'nvidia' -and -not $hw.HasNvidia) { continue }
         if ($g.ShowAtEnd -eq $false -and -not ($g.Key -eq 'nvidia-driver' -and $nvidiaMissing)) { continue }
@@ -374,11 +379,7 @@ if ($sel.ShowChecklist) {
                 $title = "Install the NVIDIA driver $(if ($nvOfficial) { "$($nvOfficial.Version) " })from nvidia.com$(if ($nvUnfit) { " (the FoxOS drivers don't support this card)" })"
             }
         }
-        $details = @(foreach ($l in $g.Details) {
-                if ($l -ne '{Monitors}') { $l; continue }
-                foreach ($x in $monitors) { "- Your monitor $($x.Name) runs on Windows' own driver. Look for its driver on $($x.Maker)'s website: $($x.Url)"; '    It works without, but the driver brings a color profile along.' }
-            })
-        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $title"; Url = $url; Note = ''; Details = ($details -join "`n") })
+        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $title"; Url = $url; Note = ''; Details = (@($g.Details) -join "`n") })
     }
     if ($settings.PostInstallGuideUrl) { $checklist.Add([pscustomobject]@{ Title = 'FoxOS Post Install Guide (the full guide; its step numbers differ from the ones here)'; Url = $settings.PostInstallGuideUrl; Note = ''; Details = '' }) }
 }
