@@ -120,7 +120,7 @@
       "MSI": { "Name": "MSI", "Url": "https://www.msi.com/support" },
       "PHL": { "Name": "Philips", "Url": "https://www.usa.philips.com/c-s/support" },
       "SAM": { "Name": "Samsung", "Url": "https://www.samsung.com/us/support/downloads/" },
-      "VSC": { "Name": "ViewSonic", "Url": "https://www.viewsonic.com/us/support" }
+      "VSC": { "Name": "ViewSonic", "Url": "https://www.viewsonic.com/global/support/downloads" }
     }
   },
 

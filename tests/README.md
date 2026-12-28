@@ -34,7 +34,7 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | Report, Window | the checklist, the page on the Desktop, the report without the customer's name, small screens |
 
 **Can the app still get everything it installs?** Asks winget, the Microsoft Store, every download address, the driver
-sites, NVIDIA, the Google Drive folder, the Discord invites and the links in the app; about 30 seconds:
+sites, NVIDIA, 30 packages of each monitor maker, the Google Drive folder, the Discord invites and the links in the app; a few minutes:
 
 ```
 powershell -ExecutionPolicy Bypass -File tests\Check-Sources.ps1
