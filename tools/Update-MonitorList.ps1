@@ -21,10 +21,13 @@
     Pages that were read in the last so many days aren't read again.
 
 .PARAMETER Fresh
-    Read every page and every package again. (Makers can put another file at the same address.)
+    Read every page and every package again: makers can put another file at the same address. What doesn't answer now stays as it was.
+
+.PARAMETER Kept
+    Ask no website for its pages: make the lists from what was read before. For changes in this script.
 
 .PARAMETER Force
-    Also write a list that has clearly fewer monitors than the one that is there.
+    Also write a list that lacks many of the monitors in the one that is there.
 
 .PARAMETER Pages
     At most so many pages of each maker, to try it out.
@@ -37,6 +40,7 @@ param(
     [string[]]$Maker,
     [int]$Days = 60,
     [switch]$Fresh,
+    [switch]$Kept,
     [switch]$Force,
     [int]$Pages = 100000,
     [string]$ListDir,
@@ -78,6 +82,8 @@ function Get-Page {
     }
     throw "no answer ($why)"
 }
+# A page that has to be there: a website's list of its pages. Without it a maker would seem to have fewer monitors.
+function Get-Index { param([Parameter(Mandatory)][string]$Url) $t = Get-Page $Url; if (-not $t) { throw "$Url isn't there any more" }; return $t }
 # Is there something at this address? Throws when nobody answers.
 function Test-Address {
     param([Parameter(Mandatory)][string]$Url)
@@ -130,7 +136,7 @@ $makers = [ordered]@{
         Ids = 'GSM'
         List = {
             $seen = @{}
-            foreach ($m in [regex]::Matches((Get-Page 'https://www.lg.com/uk/sitemap-cs.xml'), 'https://www\.lg\.com/uk/support/product-support/cs-((?:1[789]|[234]\d)(?:G[LNPQRSX]|MK|ML|MP|MQ|MR|MS|B[KLNPQR]|U[KLMNPQSR]|Q[NPS]|W[KLNPQR]|SR|EA|EB|MB|CB|HQ|HK|UM|UD|UC|UB|EN|MT)\d{2,3}[A-Z]{0,3})-[A-Z]{1,3}\.[A-Z0-9]+/')) {
+            foreach ($m in [regex]::Matches((Get-Index 'https://www.lg.com/uk/sitemap-cs.xml'), 'https://www\.lg\.com/uk/support/product-support/cs-((?:1[789]|[234]\d)(?:G[LNPQRSX]|MK|ML|MP|MQ|MR|MS|B[KLNPQR]|U[KLMNPQSR]|Q[NPS]|W[KLNPQR]|SR|EA|EB|MB|CB|HQ|HK|UM|UD|UC|UB|EN|MT)\d{2,3}[A-Z]{0,3})-[A-Z]{1,3}\.[A-Z0-9]+/')) {
                 if (-not $seen[$m.Groups[1].Value]) { $seen[$m.Groups[1].Value] = 1; @{ Model = $m.Groups[1].Value; Url = $m.Value } }
             }
         }
@@ -144,7 +150,7 @@ $makers = [ordered]@{
         List = {
             # Many of its models only differ in the letters for the country at the end, and have the same package.
             $seen = @{}
-            foreach ($m in [regex]::Matches((Get-Page 'https://www.samsung.com/uk/support/sitemap.xml'), 'https://www\.samsung\.com/uk/support/model/(L[SCFU]\d{2}[A-Z0-9]+)/')) {
+            foreach ($m in [regex]::Matches((Get-Index 'https://www.samsung.com/uk/support/sitemap.xml'), 'https://www\.samsung\.com/uk/support/model/(L[SCFU]\d{2}[A-Z0-9]+)/')) {
                 $code = $m.Groups[1].Value; $short = if ($code.Length -gt 11) { $code.Substring(0, $code.Length - 3) } else { $code }
                 if (-not $seen[$short]) { $seen[$short] = 1; @{ Model = $code.Substring(1, [math]::Min(8, $code.Length - 1)); Url = $m.Value } }
             }
@@ -158,7 +164,7 @@ $makers = [ordered]@{
         List = {
             $seen = @{}
             foreach ($region in 'en-us', 'en-gb', 'de-de', 'en-au', 'fr-fr', 'pl-pl', 'es-es', 'en-in', 'pt-br', 'en-nz') {
-                foreach ($m in [regex]::Matches((Get-Page "https://www.aoc.com/sitemap-$region.xml"), 'https://www\.aoc\.com/[^<\s]*?monitors/([a-z0-9_\-]+)(?=[<\s"])')) {
+                foreach ($m in [regex]::Matches((Get-Index "https://www.aoc.com/sitemap-$region.xml"), 'https://www\.aoc\.com/[^<\s]*?monitors/([a-z0-9_\-]+)(?=[<\s"])')) {
                     if (-not $seen[$m.Groups[1].Value]) { $seen[$m.Groups[1].Value] = 1; @{ Model = ($m.Groups[1].Value -replace '[_\-](bk|\d\d)$', '').ToUpperInvariant(); Url = $m.Value } }
                 }
             }
@@ -173,8 +179,8 @@ $makers = [ordered]@{
         List = {
             $seen = @{}   # (one country's website has drivers that another one lacks, for the very same monitor)
             foreach ($top in 'usa.philips.com en_US', 'philips.co.uk en_GB', 'philips.de de_DE', 'philips.com.sg en_SG', 'philips.co.in en_IN', 'philips.com.au en_AU') {
-                foreach ($map in [regex]::Matches((Get-Page ('https://www.{0}/prx/sitemap-B2C-{1}-products-index.xml' -f ($top -split ' '))), '<loc>([^<]+)</loc>')) {
-                    foreach ($m in [regex]::Matches((Get-Page $map.Groups[1].Value), 'https://www\.(?:usa\.)?philips\.[a-z.]+/c-p/([A-Z0-9]+)_(\d\d)/[a-z0-9\-]*monitor[a-z0-9\-]*/support')) {
+                foreach ($map in [regex]::Matches((Get-Index ('https://www.{0}/prx/sitemap-B2C-{1}-products-index.xml' -f ($top -split ' '))), '<loc>([^<]+)</loc>')) {
+                    foreach ($m in [regex]::Matches((Get-Index $map.Groups[1].Value), 'https://www\.(?:usa\.)?philips\.[a-z.]+/c-p/([A-Z0-9]+)_(\d\d)/[a-z0-9\-]*monitor[a-z0-9\-]*/support')) {
                         if (-not $seen["$($m.Groups[1].Value)_$($m.Groups[2].Value)"]) { $seen["$($m.Groups[1].Value)_$($m.Groups[2].Value)"] = 1; @{ Model = $m.Groups[1].Value; Url = $m.Value } }
                     }
                 }
@@ -190,6 +196,7 @@ $makers = [ordered]@{
         List = {
             $names = New-Object 'Collections.Generic.SortedSet[string]'
             foreach ($m in Get-KnownMonitors 'MSI') { $n = $m.Name -replace '^(MSI|Optix)\s+' -replace '\s+', '-'; if ($n -match '\d') { [void]$names.Add($n) } }
+            [void]$names.Add('MAG274QRF')   # (nobody has sent that one in; its newer monitors have nothing there)
             foreach ($n in $names) { foreach ($f in "$n-INF", "${n}_INF", "$n-driver", "WHQL-$n", "${n}R-INF", "$n-QD-INF") { @{ Model = ($f -replace '[_-]INF$|-driver$|^WHQL-'); Url = "https://download.msi.com/dvr_exe/monitor/$f.zip" } } }
         }
         Read = $null   # each address is a package itself, or isn't there
@@ -246,59 +253,54 @@ function Test-InCatalog {
     return $false
 }
 
-# Is a color profile only what Windows assumes anyway (sRGB), or none for a screen at all? Then there is no use in adding it alone.
-function Test-UselessProfile {
+# What a color profile says, $null when it is broken or not for a screen. Srgb: it is only what Windows assumes anyway, so there is no use in
+# adding it alone. Colors: its red, green and blue as x and y (CIE 1931), 12 numbers, for Get-ColorDistance in the app: as they are in the file,
+# and taken from the white of paper (D50), which the format asks for, to that of a screen (D65). Makers do one or the other.
+function Read-ColorProfile {
     param([Parameter(Mandatory)][string]$Path)
     $b = [IO.File]::ReadAllBytes($Path); $text = { param($At) [Text.Encoding]::ASCII.GetString($b, $At, 4) }
-    if ($b.Length -lt 132 -or (& $text 36) -ne 'acsp' -or (& $text 12) -ne 'mntr') { return $true }
-    $u32 = { param($At) [uint32](([uint32]$b[$At] -shl 24) + ([uint32]$b[$At + 1] -shl 16) + ([uint32]$b[$At + 2] -shl 8) + $b[$At + 3]) }
-    $srgb = @{ rXYZ = 0.4361, 0.2225, 0.0139; gXYZ = 0.3851, 0.7169, 0.0971; bXYZ = 0.1431, 0.0606, 0.7141 }; $same = 0
-    for ($i = 0; $i -lt (& $u32 128) -and $i -lt 60; $i++) {
-        $k = & $text (132 + 12 * $i); if (-not $srgb[$k]) { continue }
-        $o = & $u32 (136 + 12 * $i); $near = $true; for ($n = 0; $n -lt 3; $n++) { if ([math]::Abs((& $u32 ($o + 8 + 4 * $n)) / 65536 - $srgb[$k][$n]) -gt 0.004) { $near = $false } }
-        if ($near) { $same++ }
-    }
-    return $same -eq 3
-}
-
-# The red, green and blue of a color profile as x and y (CIE 1931), 12 numbers, for Get-ColorDistance in the app: as they are in the file, and
-# taken from the white of paper (D50), which the format asks for, to that of a screen (D65). Makers do one or the other. Nothing without them.
-function Get-ProfileColors {
-    param([Parameter(Mandatory)][string]$Path)
-    $b = [IO.File]::ReadAllBytes($Path); if ($b.Length -lt 132) { return }
+    if ($b.Length -lt 132 -or (& $text 36) -ne 'acsp' -or (& $text 12) -ne 'mntr') { return $null }
     $s32 = { param($At) $x = [byte[]]$b[$At..($At + 3)]; [Array]::Reverse($x); [BitConverter]::ToInt32($x, 0) }; $c = @{}
-    for ($i = 0; $i -lt (& $s32 128) -and $i -lt 60; $i++) {
-        $k = [Text.Encoding]::ASCII.GetString($b, 132 + 12 * $i, 4); if ($k -cnotmatch '^[rgb]XYZ$') { continue }
-        $o = & $s32 (136 + 12 * $i); $c[$k] = @(0, 4, 8 | ForEach-Object { (& $s32 ($o + 8 + $_)) / 65536 })
+    $tags = & $s32 128; if ($tags -lt 1 -or $tags -gt 200 -or $b.Length -lt 132 + 12 * $tags) { return $null }
+    for ($i = 0; $i -lt $tags; $i++) {
+        $k = & $text (132 + 12 * $i); if ($k -cnotmatch '^[rgb]XYZ$') { continue }
+        $o = & $s32 (136 + 12 * $i); if ($o -lt 132 -or $o -gt $b.Length - 20) { return $null }
+        $c[$k] = @(0, 4, 8 | ForEach-Object { (& $s32 ($o + 8 + $_)) / 65536 })
     }
-    if ($c.Count -ne 3) { return }
-    $asIs = @(); $screen = @()
-    foreach ($k in 'rXYZ', 'gXYZ', 'bXYZ') {
-        $x, $y, $z = $c[$k]; if ($x + $y + $z -le 0) { return }
+    $r = [pscustomobject]@{ Srgb = $false; Colors = @() }; $asIs = @(); $screen = @(); $same = 0
+    if ($c.Count -ne 3) { return $r }   # (it has tables instead)
+    foreach ($t in @('rXYZ', 0.4361, 0.2225, 0.0139), @('gXYZ', 0.3851, 0.7169, 0.0971), @('bXYZ', 0.1431, 0.0606, 0.7141)) {
+        $x, $y, $z = $c[$t[0]]; if ($x + $y + $z -le 0) { return $null }
+        if ([math]::Max([math]::Abs($x - $t[1]), [math]::Max([math]::Abs($y - $t[2]), [math]::Abs($z - $t[3]))) -le 0.004) { $same++ }
         $asIs += @(($x / ($x + $y + $z)), ($y / ($x + $y + $z)))
         $u = 0.9555766 * $x - 0.0230393 * $y + 0.0631636 * $z; $v = -0.0282895 * $x + 1.0099416 * $y + 0.0210077 * $z; $w = 0.0122982 * $x - 0.0204830 * $y + 1.3299098 * $z
         $screen += @(($u / ($u + $v + $w)), ($v / ($u + $v + $w)))
     }
-    return @($asIs + $screen | ForEach-Object { [math]::Round($_, 4) })
+    $r.Srgb = $same -eq 3; $r.Colors = @($asIs + $screen | ForEach-Object { [math]::Round($_, 4) })
+    return $r
 }
 
 # The .inf files, catalogs and color profiles of a package, as the app would unpack it: from the cache, else downloaded. A folder for each one
-# in the package. Nothing in it is started. None: it isn't a driver (a manual, a program). Throws when it can't be had or opened now.
+# in the package. Nothing in it is started. None: it isn't a driver (a manual, a program). Throws when it can't be had or opened now, and then
+# what was kept of it stays.
 function Get-PackageFiles {
     param([Parameter(Mandatory)][string]$Url)
-    $keep = Join-Path $Cache "files\$([IO.Path]::GetFileNameWithoutExtension((Get-MonitorFileName $Url)))"
-    if ($Fresh -and (Test-Path -LiteralPath $keep)) { Remove-Item -LiteralPath $keep -Recurse -Force }
-    if (-not (Test-Path -LiteralPath $keep)) {
+    $keep = Join-Path $Cache "files\$([IO.Path]::GetFileNameWithoutExtension((Get-MonitorFileName $Url)))"; $there = Test-Path -LiteralPath $keep
+    if (-not $there -or $Fresh) {
         Start-Sleep -Milliseconds 300
         $dir = Join-Path $work 'one'; if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }; [void][IO.Directory]::CreateDirectory($dir)
-        $r = $script:Client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult(); $folders = @()
+        $r = $null; $folders = @()
         try {
+            $r = $script:Client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
             if (-not $r.IsSuccessStatusCode) { throw "HTTP $([int]$r.StatusCode)" }
             if ($r.Content.Headers.ContentLength -le 60MB) {   # (more: a program or a manual, no driver)
-                $file = Join-Path $dir (Get-MonitorFileName $Url); [IO.File]::WriteAllBytes($file, $r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult())
-                $plan = Get-DriverInstallPlan -File $file -Category 'Monitor' -PreferInf 6>$null; if ($plan.Kind -eq 'Inf') { $folders = @($plan.Folders) }
+                $file = Join-Path $dir (Get-MonitorFileName $Url); $t = $r.Content.ReadAsByteArrayAsync(); if (-not $t.Wait(180000)) { throw 'the download takes more than 3 minutes' }; $b = $t.Result; [IO.File]::WriteAllBytes($file, $b)
+                # (Servers also answer with a page that says "try again later".)
+                if ($b.Length -lt 100 -or [Text.Encoding]::GetEncoding(28591).GetString($b, 0, 4) -cnotmatch @{ '.exe' = '^MZ'; '.7z' = '^7z'; '.rar' = '^Rar'; '.zip' = '^PK' }[[IO.Path]::GetExtension($file)]) { throw "the server's answer isn't this file" }
+                $plan = Get-DriverInstallPlan -File $file -Category 'Monitor' -PreferInf 6>$null; if ($plan.Kind -eq 'Inf') { $folders = @($plan.Folders) } else { Say "  $Url`: no driver in it" }
             }
-        } finally { $r.Dispose() }
+        } catch { if (-not $there) { throw }; Say "  $Url`: $($_.Exception.Message) (what was known stays)"; return @(Get-ChildItem -LiteralPath $keep -Directory | ForEach-Object FullName) } finally { if ($r) { $r.Dispose() } }
+        foreach ($old in "$keep.new", $keep) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force } }
         [void][IO.Directory]::CreateDirectory("$keep.new"); $n = 0
         foreach ($f in $folders) { $n++; $to = "$keep.new\$n"; [void][IO.Directory]::CreateDirectory($to); Get-ChildItem -LiteralPath $f -File | Where-Object { $_.Extension -in '.inf', '.cat', '.icm', '.icc' } | Copy-Item -Destination $to }
         Move-Item -LiteralPath "$keep.new" -Destination $keep
@@ -306,22 +308,26 @@ function Get-PackageFiles {
     return @(Get-ChildItem -LiteralPath $keep -Directory | ForEach-Object FullName)
 }
 
-# What a package is for: an entry for each .inf with monitors of this maker, and for each color profile in it.
+# What a package is for: an entry for each .inf with monitors of this maker, and for each color profile in it. Left: the driver can't be used
+# (it brings a 'program' along, or its 'signature' won't do), and its color profile says nothing Windows doesn't assume anyway: the app then
+# tells that there is nothing to do for this monitor. Packages with a broken color profile, or without the one they name, are left out.
 function Read-Package {
     param([Parameter(Mandatory)][string]$Url, [string[]]$Letters)
     foreach ($inf in @(Read-InfFolders -Folders @(Get-PackageFiles -Url $Url))) {
         $ids = @($inf.Ids | Where-Object { $_ -match '^MONITOR\\([A-Z]{3})[0-9A-F]{4}$' -and $Letters -contains $Matches[1] } | Sort-Object)
         if (-not $ids) { continue }
-        $driver = -not (Get-MonitorInfProblem $inf.Path) -and (Test-InCatalog $inf.Path)
+        $problem = Get-MonitorInfProblem $inf.Path; $driver = -not $problem -and (Test-InCatalog $inf.Path)
         $lines = @((Read-InfSections -Path $inf.Path).GetEnumerator() | Where-Object { $_.Key -notmatch '\.nt(x86|ia64|arm)' } | ForEach-Object { $_.Value } | Where-Object { $_ -match '=' -and $_ -notmatch '^ExcludeFromSelect' })
         foreach ($g in $ids | Group-Object { $n = Get-InfColorProfile -Path $inf.Path -HardwareId $_; if ($n) { $n } else { "hdr $(Get-InfColorProfile -Path $inf.Path -HardwareId $_ -Hdr)" } }) {
             $sdr = -not $g.Name.StartsWith('hdr '); $name = $g.Name -replace '^hdr '
-            $icm = if ($name) { Join-Path (Split-Path $inf.Path -Parent) $name }; if ($icm -and -not (Test-Path -LiteralPath $icm)) { $icm = $null; $name = '' }
-            if (-not $driver -and (-not $icm -or -not $sdr -or (Test-UselessProfile $icm))) { continue }
+            $icm = if ($name) { Join-Path (Split-Path $inf.Path -Parent) $name }
+            $icc = if ($icm -and (Test-Path -LiteralPath $icm)) { Read-ColorProfile $icm }; if ($icm -and -not $icc) { Say "  $Url`: its color profile $name is broken or missing"; continue }
+            $colors = @(if ($icc) { $icc.Colors }); $left = ''
+            if (-not $driver -and (-not $icm -or -not $sdr -or $icc.Srgb)) { $left = if ($problem -match 'program') { 'program' } else { 'signature' }; $icm = $null; $name = ''; $colors = @() }
             $short = @($g.Group | ForEach-Object { $_.Substring(8) })
             $says = @($lines | Where-Object { $_ -match "MONITOR\\($($short -join '|'))\b" } | ForEach-Object { (($_ -replace '=.*$', '').Trim(' ', "`t", '"') -replace '\s*[\(\[_\-]\s*(HDMI|DP|Display ?Port|DVI|D-?SUB|VGA|Analog|Digital|USB.?C|Type.?C|TB|Thunderbolt|mDP)\b.*$', '').Trim() } | Where-Object { $_ } | Select-Object -Unique -First 12)
             [pscustomobject]@{ Says = $says; Ids = $short; Url = $Url; Inf = Split-Path $inf.Path -Leaf; Version = $inf.Version; Date = $(if ($inf.Date) { $inf.Date.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } else { '' }); Driver = $driver
-                Profile = $name; ProfileSha256 = $(if ($icm) { (Get-FileHash -LiteralPath $icm -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }); Colors = @(if ($icm) { Get-ProfileColors $icm }) }
+                Profile = $name; ProfileSha256 = $(if ($icm) { (Get-FileHash -LiteralPath $icm -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }); Colors = $colors; Left = $left }
         }
     }
 }
@@ -331,7 +337,7 @@ function Read-Package {
 function Select-Entries {
     param($All, [string]$Letters)
     $have = @{}; $keep = New-Object Collections.Generic.List[object]
-    foreach ($e in @($All | Where-Object { @($_.Ids | Where-Object { $_.StartsWith($Letters) }).Count } | Sort-Object @{ e = { $_.Driver }; Descending = $true }, @{ e = { $_.Date }; Descending = $true }, @{ e = { $_.Url } })) {
+    foreach ($e in @($All | Where-Object { @($_.Ids | Where-Object { $_.StartsWith($Letters) }).Count } | Sort-Object @{ e = { $_.Driver }; Descending = $true }, @{ e = { -not $_.Left }; Descending = $true }, @{ e = { $_.Date }; Descending = $true }, @{ e = { $_.Url } })) {
         $names = @($e.Models | ForEach-Object { "sold $_" }) + @($e.Says | ForEach-Object { "says $_" })
         $new = @($names | Where-Object { $n = $_; @($e.Ids | Where-Object { -not $have["$_ $n"] }).Count })
         $sold = @($new | Where-Object { $_ -like 'sold *' })
@@ -339,9 +345,23 @@ function Select-Entries {
         if (-not $sold -and @($e.Models).Count) { continue }
         foreach ($n in $names) { foreach ($i in $e.Ids) { $have["$i $n"] = 1 } }
         $same = $keep | Where-Object { $_.ProfileSha256 -eq $e.ProfileSha256 -and $_.Driver -eq $e.Driver -and "$($_.Ids)" -eq "$($e.Ids)" -and "$($_.Says)" -eq "$($e.Says)" } | Select-Object -First 1
-        if ($same) { $same.Models = @(@($same.Models) + @($e.Models) | Sort-Object -Unique) } else { $keep.Add(($e | Select-Object Models, Says, Ids, Url, Inf, Version, Date, Driver, Profile, ProfileSha256, Colors)) }
+        if ($same) { $same.Models = @(@($same.Models) + @($e.Models) | Sort-Object -Unique) } else { $keep.Add(($e | Select-Object Models, Says, Ids, Url, Inf, Version, Date, Driver, Profile, ProfileSha256, Colors, Left)) }
     }
     return @($keep | Sort-Object @{ e = { @($_.Ids)[0] } }, @{ e = { @($_.Models)[0] } }, @{ e = { $_.Url } })
+}
+
+# Writes a list, unless it lacks more than one of 20 of the monitors (ID and model) in the one that is there: then something has gone wrong with
+# the pages, or with this script (-Force writes it all the same). Says what is new and what is missing.
+function Save-MonitorList {
+    param([Parameter(Mandatory)]$Entries, [Parameter(Mandatory)][string]$File)
+    $pairs = { param($L) foreach ($e in $L) { foreach ($i in $e.Ids) { foreach ($m in $e.Models) { "$i $m" } } } }
+    $now = New-Object 'Collections.Generic.HashSet[string]' (, [string[]]@(& $pairs $Entries)); $before = [string[]]@(if (Test-Path -LiteralPath $File) { & $pairs @(Read-JsonFile $File | ForEach-Object { $_ }) })
+    $gone = @($before | Where-Object { -not $now.Contains($_) } | Select-Object -Unique); $name = "monitors\$(Split-Path $File -Leaf)"
+    if ($gone) { Say "$name`: $($gone.Count) of $($before.Count) are missing now: $(@($gone | Select-Object -First 8) -join ', ')$(if ($gone.Count -gt 8) { '...' })" }
+    if ($gone.Count -gt $before.Count / 20 -and -not $Force) { Say "$name stays as it is (-Force writes it all the same)"; return }
+    [void][IO.Directory]::CreateDirectory((Split-Path $File -Parent))
+    [IO.File]::WriteAllText($File, "[`r`n  " + (@($Entries | ForEach-Object { $_ | ConvertTo-Json -Depth 3 -Compress }) -join ",`r`n  ") + "`r`n]`r`n", (New-Object Text.UTF8Encoding($false)))
+    Say "$name has $(@($Entries).Count) packages for $(@($Entries | ForEach-Object Ids | Select-Object -Unique).Count) monitors ($($now.Count) with their models, before $($before.Count)); $(@($Entries | Where-Object { -not $_.Driver -and -not $_.Left }).Count) only with a color profile, $(@($Entries | Where-Object Left).Count) of no use"
 }
 
 # ---------------------------------------------------------------- one maker after the other
@@ -356,15 +376,14 @@ foreach ($m in $Maker) {
     $x = $makers[$m]; $script:Refused = 0; $pagesFile = Join-Path $Cache "$m-pages.json"; $read = Read-Kept $pagesFile; $old = (Get-Date).AddDays(-$Days); $lost = 0
     try {
         Say "$m`: which pages are there?"
-        if ($Fresh) { $read = @{} }
-        $list = @(& $x.List | Select-Object -First $Pages); $todo = @($list | Where-Object { -not $read[$_.Url] -or [datetime]$read[$_.Url].Read -lt $old })
-        if ($m -eq 'ByHand') { $read = @{}; $todo = $list }   # only what is in the file now
+        $list = @(if (-not $Kept) { & $x.List | Select-Object -First $Pages }); $todo = @($list | Where-Object { $Fresh -or -not $read[$_.Url] -or [datetime]$read[$_.Url].Read -lt $old })
+        if ($m -eq 'ByHand' -and -not $Kept) { $read = @{}; $todo = $list }   # only what is in the file now
         Say "$m`: $($list.Count) pages, $($todo.Count) to read"; $n = 0
         foreach ($p in $todo) {
             $n++
             try {
                 $found = @(if ($x.Read) { $text = Get-Page $p.Url -From $x.From; if ($text) { & $x.Read $text $p } } elseif (Test-Address $p.Url) { $p })
-                if (-not $found -and @($read[$p.Url].Packages | Where-Object { $_ }).Count) { throw 'nothing there any more, although there was something before (what was known stays, -Fresh drops it)' }
+                if (-not $found -and -not $Fresh -and @($read[$p.Url].Packages | Where-Object { $_ }).Count) { throw 'nothing there any more, although there was something before (what was known stays, -Fresh drops it)' }
                 $read[$p.Url] = [pscustomobject]@{ Read = (Get-Date).ToString('s'); Packages = @($found | ForEach-Object { [pscustomobject]@{ Model = $_.Model; Url = $_.Url } }) }
             } catch [UnauthorizedAccessException] { throw } catch { $lost++; Say "  $($p.Url): $($_.Exception.Message)" }
             if ($n % 25 -eq 0) { Save-Kept $read $pagesFile; Say "$m`: page $n of $($todo.Count)" }
@@ -381,12 +400,7 @@ foreach ($m in $Maker) {
         })
     foreach ($letters in $x.Ids) {
         $keep = @(Select-Entries -All $all -Letters $letters); if (-not $keep) { continue }
-        $file = Join-Path $ListDir "$letters.json"; $now = @($keep | ForEach-Object Ids | Select-Object -Unique).Count
-        $before = if (Test-Path -LiteralPath $file) { @(Read-JsonFile $file | ForEach-Object { $_ } | ForEach-Object Ids | Select-Object -Unique).Count } else { 0 }
-        if ($now -lt $before * 0.95 -and -not $Force) { Say "$m`: only $now monitors instead of $before - monitors\$letters.json stays as it is (-Force writes it all the same)"; continue }
-        [void][IO.Directory]::CreateDirectory($ListDir)
-        [IO.File]::WriteAllText($file, "[`r`n  " + (@($keep | ForEach-Object { $_ | ConvertTo-Json -Depth 3 -Compress }) -join ",`r`n  ") + "`r`n]`r`n", (New-Object Text.UTF8Encoding($false)))
-        Say "$m`: monitors\$letters.json has $($keep.Count) packages for $now monitors (before: $before), $(@($keep | Where-Object { -not $_.Driver }).Count) of them only with a color profile"
+        Save-MonitorList -Entries $keep -File (Join-Path $ListDir "$letters.json")
     }
 }
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

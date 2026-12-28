@@ -532,6 +532,7 @@ function Show-PostInstallGui {
     if ($Catalog.Status.Monitors.Count) {
         $missingText += "`r`nNo driver with a color profile found for your monitor. It works without. If you want one, look here: $(@($Catalog.Status.Monitors | ForEach-Object { "$($_.Name) - $($_.Url)" }) -join ', ')"
     }
+    foreach ($m in $Catalog.Status.MonitorsFine) { $missingText += "`r`nNothing to install for your monitor: $m." }
     if ($Catalog.Status.MonitorListDown) { $missingText += "`r`nThe list of monitor drivers couldn't be read. Start FoxOS Post-Install again later for your monitor's color profile." }
     $drvLayout.Controls.Add((New-Label -Text $missingText -MaxWidth (S $wide) -Color $(if ($Catalog.Status.Uncovered.Count) { Get-UiColor 'Bad' } else { Get-UiColor 'Dim' })), 0, 1)
 

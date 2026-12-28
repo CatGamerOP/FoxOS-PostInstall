@@ -158,7 +158,7 @@ function Install-InfFolders {
     param([Parameter(Mandatory)][string[]]$Folders, [Parameter(Mandatory)][string]$Name, [string[]]$Skip = @())
     $what = foreach ($f in $Folders) {
         $files = @(Get-ChildItem -LiteralPath $f -File -Filter *.inf -ErrorAction SilentlyContinue | Where-Object Extension -eq '.inf' | ForEach-Object FullName)
-        $use = @($files | Where-Object { $Skip -notcontains $_ })
+        $use = @($files | Where-Object { $Skip -notcontains $_ -and (Split-Path $_ -Leaf) -ne 'autorun.inf' })   # (no driver: with it pnputil says it has failed)
         if ($use.Count -eq $files.Count) { "$f\*.inf" } else { $use }
     }
     $codes = @(foreach ($w in $what) {
@@ -479,7 +479,7 @@ function Install-DriverItem {
                         $same = $mine.Count -and -not (Test-BringsNewer -Infs $mine -Device ($devices | Where-Object PnpId -eq $t.PnpId | Select-Object -First 1))
                         $t | Add-Member -NotePropertyMembers @{ Unlisted = $unlisted -contains $t; Same = $same; Held = @(); HeldIn = '' } -Force
                     }
-                    $unasked = @(Get-UnaskedInfs -Item $Item -Infs $infs -Devices $devices)
+                    $unasked = @(if ($Item.Category -ne 'Monitor') { Get-UnaskedInfs -Item $Item -Infs $infs -Devices $devices })   # (monitors: see below)
                     foreach ($u in $unasked) { Write-Log "Leaving out $([IO.Path]::GetFileName($u.Path)): it would also change $($u.Devices -join ', '), which this driver wasn't picked for." }
                     $out = @($unasked | ForEach-Object Path)
                     foreach ($t in $targets) {
@@ -506,9 +506,15 @@ function Install-DriverItem {
                         # Only the files for these monitors, and only when they are drivers and nothing else.
                         $use = @(Select-MonitorInfs -Item $Item -Infs $use)
                         if (-not $use) { throw "the maker has changed the package: the file for this monitor isn't in it any more" }
-                        $out = @($infs | ForEach-Object Path | Where-Object { @($use | ForEach-Object Path) -notcontains $_ })
                         $plan = New-InfPlan -Root $plan.Folder -Folders @($use | ForEach-Object { Split-Path $_.Path -Parent } | Select-Object -Unique)
+                        $out = @(Get-ChildItem -LiteralPath $plan.Folders -File -Filter *.inf | ForEach-Object FullName | Where-Object { @($use | ForEach-Object Path) -notcontains $_ })
                         $colorOnly = [string]($use | ForEach-Object { Get-MonitorInfProblem $_.Path } | Where-Object { $_ } | Select-Object -First 1)
+                        if ($Item.Monitors) {
+                            if (-not $colorOnly -and -not @($Item.Monitors.Values | Where-Object Driver).Count) { $colorOnly = "Windows doesn't accept its driver" }   # (looked at when the list was made)
+                            # Windows gives a driver to every monitor with its ID, also to one that is another model.
+                            $twin = $devices | Where-Object { $d = $_; $d.Category -eq 'Monitor' -and @($use | Where-Object { (Test-InfDrives -Inf $_ -Device $d) -and $Item.Monitors[$d.PnpId].Inf -ne (Split-Path $_.Path -Leaf) }).Count } | Select-Object -First 1
+                            if (-not $colorOnly -and $twin) { $colorOnly = "Windows would give its driver to another model as well ($($twin.Name))" }
+                        }
                         if ($colorOnly) { break }
                     }
                 }
@@ -567,6 +573,9 @@ function Install-DriverItem {
         Add-Result -Task $name -Status Failed -Detail $_.Exception.Message
         foreach ($x in @($Item.Targets)) { $script:DeviceNotes[$x.PnpId] = "installing $($Item.Title) $($Item.Version) didn't work" }
     }
+    # Where to get it by hand: from the monitor's maker, not the board's.
+    $last = $script:Results[$script:Results.Count - 1]; $of = $Item.Targets | Select-Object -First 1
+    if ($Item.Category -eq 'Monitor' -and $last.Status -eq 'Failed' -and $of -and $script:MonitorMakers) { $last.Url = [string]$script:MonitorMakers.((Get-MonitorId $of).Substring(0, 3)).Url }
     if ($wasOnline) { Wait-Internet }   # the next download needs it
 }
 

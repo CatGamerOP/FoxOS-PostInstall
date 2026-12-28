@@ -98,8 +98,8 @@ Ok 'something is still being installed: no restart, a step instead' (-not $scrip
 $global:StillOpen = @(); $global:Choices.Reboot = $false
 
 # ---- without internet: nothing that needs it, and no errors
-$global:Offline = $true; $global:Choices.Nvidia.DriverMethod = 'Drive'; $global:NvidiaResult = 'Manual'
-Start-App 'customer'
+$global:Offline = $true; $global:Choices.Nvidia.DriverMethod = 'Drive'; $global:NvidiaResult = 'Manual'; $global:BareMonitors = @([pscustomobject]@{ Name = 'G27QC'; Maker = 'Gigabyte'; Url = 'https://www.gigabyte.com/Support' })
+Start-App 'customer'; Is 'offline: nobody has looked for a monitor driver, so nothing is said about it' (& $look) ''; $global:BareMonitors = @()
 Is 'offline: no errors' $script:Errors ''
 Ok 'offline: what needs the internet is on the list' (@($global:End.Results | Where-Object { $_.Task -in 'Clock sync', 'Microsoft Store app updates (guide step 10)' -and $_.Status -eq 'Failed' -and $_.Detail -eq 'there is no internet connection' }).Count -eq 2)
 Ok 'offline: neither winget nor the Store is asked' (-not @($global:Trace | Where-Object { $_ -match '^(winget|store|clock) ' }).Count)

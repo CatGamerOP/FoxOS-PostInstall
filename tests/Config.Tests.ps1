@@ -52,7 +52,7 @@ foreach ($f in $lists) {
         $n = "$(@($x.Models)[0]) $($x.Inf)"
         if (-not @($x.Models).Count -or -not $u -or $u.Scheme -ne 'https' -or -not $servers[$m] -or $u.Host -notlike $servers[$m]) { $bad += "$n`: $($x.Url)" }
         if (-not @($x.Ids).Count -or @($x.Ids | Where-Object { $_ -cnotmatch '^[A-Z]{3}[0-9A-F]{4}$' }).Count -or -not @($x.Ids | Where-Object { $_.StartsWith($m) }).Count) { $bad += "$n`: IDs $($x.Ids -join ' ')" }
-        if ($x.Driver -isnot [bool] -or (-not $x.Driver -and -not $x.Profile)) { $bad += "$n`: neither a driver nor a color profile" }
+        if ($x.Driver -isnot [bool] -or [bool]$x.Left -eq ($x.Driver -or [bool]$x.Profile) -or $x.Left -cnotin '', 'program', 'signature') { $bad += "$n`: driver $($x.Driver), color profile '$($x.Profile)', left out because of '$($x.Left)'" }
         if ($x.Inf -notmatch '^[^\\/:*?"<>|]+\.inf$' -or ($x.Profile -and ($x.Profile -match '[\\/:*?"<>|]' -or $x.ProfileSha256 -notmatch '^[0-9a-f]{64}$'))) { $bad += "$n`: color profile $($x.Profile) $($x.ProfileSha256)" }
         if (@($x.Colors).Count -notin 0, 12 -or @($x.Colors | Where-Object { $_ -lt -0.2 -or $_ -gt 1.2 }).Count) { $bad += "$n`: colors $($x.Colors -join ' ')" }
     }

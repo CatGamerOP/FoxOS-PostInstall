@@ -167,7 +167,7 @@ function Test-UnaskedChange {
 function Get-DriverCatalog {
     param([Parameter(Mandatory)]$Hw, [Parameter(Mandatory)]$Monitors, [switch]$Offline)   # -Monitors: Monitors in config\settings.json
     $items = New-Object System.Collections.Generic.List[object]
-    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @(); Monitors = @(); MonitorListDown = $false; NotNeeded = @{} }   # NotNeeded: address of a package -> why this PC doesn't need it; Monitors: those nothing was found for
+    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @(); Monitors = @(); MonitorsFine = @(); MonitorListDown = $false; NotNeeded = @{} }   # NotNeeded: address of a package -> why this PC doesn't need it; Monitors: those nothing was found for; MonitorsFine: what is said about those that need nothing
     $listed = 0
 
     if (-not $Offline -and $Hw.CpuVendor -eq 'AMD') {
@@ -222,8 +222,9 @@ function Get-DriverCatalog {
 
     $matched = @(Select-MatchingDrivers -Items $items -Hw $Hw -Status $status)
     if (-not $Offline) {
-        $status.Monitors = @(Get-MonitorsWithoutDriver -Devices $Hw.Devices -Covered @($matched | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId }) -Cfg $Monitors)
+        $status.Monitors = @(Get-MonitorsWithoutDriver -Devices $Hw.Devices -Cfg $Monitors)
         $status.MonitorListDown = $script:MonitorListsDown.Count -gt 0
+        $status.MonitorsFine = @($script:MonitorsFine.Values | Sort-Object -Unique)
         if ($status.Monitors) { Write-Log "No driver found for: $(@($status.Monitors | ForEach-Object { "$($_.Name) (monitor by $($_.Maker))" }) -join ', ')" }
     }
     if ($look -and $look.UpToDate) {
@@ -363,7 +364,10 @@ function Select-MatchingDrivers {
             foreach ($id in $it.HardwareIds) {
                 $key = ConvertTo-MatchId $id
                 if ($index.ContainsKey($key)) {
-                    foreach ($d in $index[$key]) { $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version }) }
+                    foreach ($d in $index[$key]) {
+                        if ($it.Monitors -and -not $it.Monitors[$d.PnpId]) { continue }   # another model with the same ID
+                        $cands.Add([pscustomobject]@{ Item = $it; Device = $d; Rank = 2; Exact = $true; Ver = $it.Version })
+                    }
                 }
             }
             continue
@@ -456,6 +460,7 @@ function Select-MatchingDrivers {
             $it.AlsoChanges = @($others | ForEach-Object { "$($_.Name)$(if ($_.DriverVersion) { " (now $($_.DriverVersion))" })" } | Select-Object -Unique)
             $it.Reason = "Also changes $($it.AlsoChanges -join ', ')! $($it.Reason)"
         }
+        if ($it.Category -eq 'Monitor') { foreach ($t in $it.Targets) { $script:MonitorsCovered[$t.PnpId] = $true } }
         $out.Add($it)
     }
 

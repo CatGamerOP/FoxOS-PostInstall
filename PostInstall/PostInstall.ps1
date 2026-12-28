@@ -347,7 +347,7 @@ foreach ($r in $script:Results) {
 }
 
 # Monitors nothing was found for: the support page of their maker.
-if ($sel.ShowChecklist -or $sel.DriversOnly) {
+if ($online -and ($sel.ShowChecklist -or $sel.DriversOnly)) {
     foreach ($x in @(Get-MonitorsWithoutDriver -Devices (Get-DeviceInventory) -Cfg $settings.Monitors)) { Add-ManualStep -Title "If you want its color profile: look for a driver for your monitor ($($x.Name)) on $($x.Maker)'s website" -Url $x.Url -Note "it works without; there was nothing for it to install automatically" }
 }
 # Checklist: what didn't work, then what was collected while running (logins...), then the guide's settings in guide order.
