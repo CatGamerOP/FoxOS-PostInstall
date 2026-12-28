@@ -34,6 +34,14 @@ $script:E=@($script:E|select -First 3); Is 'only ARM' (Go $nic) '|up:0 none:1 op
 $script:E=@(); Add 1 '5.0' "$y-05-05" 1 @($gen) 'AMD64' 'Windows 11 Client, version 26H1 and later, Servicing Drivers'; Is 'only for 26H1' (Go $nic) '|up:0 none:1 open:0'; Is 'on 26H1' (Go $nic 28000) '5.0|up:0 none:0 open:0'
 $script:E=@(); Add 1 '5.0' "$($y-6)-05-05" 1 @($gen) 'AMD64' 'Windows 10, version 1903 and later, Servicing Drivers'; Is 'Windows 10 driver for a device without one' (Go $nic) '5.0|up:0 none:0 open:0'
 $gnic=Pci 'NIC' '14E4' '1111' '0200' -Sub 'E0001458' -Rev '05' -Err 0 -Prov Microsoft -Ver '10.0' -Date '2006-06-21' -Inf net.inf; Is 'Windows 10 driver, device runs on Windows driver' (Go $gnic) '|up:0 none:1 open:0'
+# monitors: published for Windows 10 is fine, one for this Windows goes first, and the version can be missing
+$W10='Windows 10 and later drivers'; $mon={ param($Prov='Microsoft',$Ver='10.0.26100.1',$Date='2006-06-21') Dev 'Generic Monitor (PG27AQDM)' 'DISPLAY\AUS27FD\1' @('MONITOR\AUS27FD') @('*PNP09FF') -Prov $Prov -Ver $Ver -Date $Date -Inf monitor.inf }
+$script:E=@(); Add 1 '1.0.0.0' "$($y-9)-05-05" 1 @('MONITOR\AUS27FD') 'AMD64' $W10; Is 'monitor: a Windows 10 driver' (Go (& $mon)) '1.0.0.0|up:0 none:0 open:0'
+Add 2 '0.9.0.0' "$($y-10)-05-05" 2 @('MONITOR\AUS27FD'); Is 'monitor: one for this Windows goes first' (Go (& $mon)) '0.9.0.0|up:0 none:0 open:0'
+$script:E=@(); Add 1 '' "$($y-9)-05-05" 1 @('MONITOR\AUS27FD') 'AMD64' $W10; Is 'monitor: without a version in the list' "$(Go (& $mon)) $($script:Last.Items[0].Url)" '|up:0 none:0 open:0 https://x/-1.cab'
+Is '... no update for one that has its driver' (Go (& $mon 'ASUS' '1.0.0.0' "$($y-9)-05-05")) '|up:1 none:0 open:0'
+$row={ param($Title) (ConvertFrom-CatalogSearchPage -Html "<tr id=`"00000001-0000-0000-0000-000000000000_R0`"><td></td><td>$Title</td><td>$W10</td><td>Drivers (Other Hardware)</td><td>9/28/2016</td><td>n/a</td><td>24 KB 1</td><td></td></tr>").Rows[0].Version }
+foreach($t in @('Philips Electronics - LCD - Philips 242B7Q (23.8 inch Wide LCD MONITOR)',''),@('Philips Electronics - LCD - Philips 243V5Q (23.65inch Wide LCD MONITOR 243V5)',''),@('INTEL - System - 7/18/1968 12:00:00 AM - 10.1.46.5','10.1.46.5')){ Is "version in '$($t[0])'" (& $row $t[0]) $t[1] }
 # maker's driver installed
 $old=Pci 'NIC' '14E4' '1111' '0200' -Sub 'E0001458' -Rev '05' -Err 0 -Prov Broadcom -Ver '3.0.0.0' -Date "$($y-1)-03-03" -Inf oem1.inf -Match $gen
 $script:E=@(); Add 1 '4.0.0.0' "$($y-1)-08-08" 1 @($gen); Is 'update from last year' (Go $old) '4.0.0.0|up:0 none:0 open:0'; $script:E[0].Date=[datetime]"$($y-1)-01-01"; Is 'higher number but older date' (Go $old) '|up:1 none:0 open:0'
@@ -71,7 +79,7 @@ foreach($j in 12,-2,0){ $script:Jump=0; $script:Slept=@()
   function Get-WebTexts { param([string[]]$Urls,[int]$AtOnce,[int]$TimeoutSec) $o=@{}; foreach($u in $Urls){ $o[$u]=@{Error='';Text='<div id="ctl00_catalogBody_searchThrottled" class="x"><span>Too many</span></div>'} }; return $o }
   [void](Go $nic); Is "busy catalog noticed" ([bool]$script:CatalogBusy) $true
   $script:Jump=$j; Set-Item function:Get-WebTexts $look; $script:E=@()
-  Install-NewDeviceDrivers -Hw ([pscustomobject]@{OsBuild='26300.1';Devices=@()}) -Known @() 6>$null
+  Install-NewDeviceDrivers -Hw ([pscustomobject]@{OsBuild='26300.1';Devices=@()}) -Known @() -Monitors ([pscustomobject]@{ListUrl='x'}) 6>$null
   Ok "clock jumps by $j hours: waits $($script:Slept -join ', ') s" ($script:Slept.Count -eq 1 -and $script:Slept[0] -ge 190 -and $script:Slept[0] -le 200) }
 
 Complete-Tests

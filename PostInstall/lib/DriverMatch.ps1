@@ -165,7 +165,7 @@ function Test-UnaskedChange {
 # ---------------------------------------------------------------- catalog + matching
 
 function Get-DriverCatalog {
-    param([Parameter(Mandatory)]$Hw, [switch]$Offline)
+    param([Parameter(Mandatory)]$Hw, [Parameter(Mandatory)]$Monitors, [switch]$Offline)   # -Monitors: Monitors in config\settings.json
     $items = New-Object System.Collections.Generic.List[object]
     $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @(); NotNeeded = @{} }   # NotNeeded: address of a package -> why this PC doesn't need it
     $listed = 0
@@ -211,6 +211,7 @@ function Get-DriverCatalog {
     $script:DriverSupportUrl = $status.SupportUrl
 
     foreach ($l in @(Get-LocalDriverItems -Hw $Hw)) { if ($l) { $items.Add($l) } }
+    if (-not $Offline) { foreach ($m in @(Get-MonitorDriverItems -Devices $Hw.Devices -Cfg $Monitors)) { if ($m) { $items.Add($m) } } }
     # Every device in the Microsoft Update Catalog, next to the drivers found so far: the newest wins per device.
     $look = $null
     if (-not $Offline) {
@@ -266,7 +267,7 @@ function Get-DeviceStateText {
 
 function Test-ScannablePackage {
     param($Item)
-    if ($Item.Source -eq 'Desktop' -or $Item.Category -in 'Chipset', 'ME', 'Graphics') { return $false }
+    if ($Item.Source -eq 'Desktop' -or $Item.Files -or $Item.Category -in 'Chipset', 'ME', 'Graphics') { return $false }   # (Files: what is in it is known)
     try { return ([uri]$Item.Url).AbsolutePath -match '\.zip$' } catch { return $false }
 }
 

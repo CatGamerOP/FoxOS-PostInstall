@@ -42,7 +42,41 @@ function Expand-SelfExtractingExe {
         }
     }
     if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Expand-EggArchive -Path $Exe -Destination $Destination) { Write-Log "Unpacked $([IO.Path]::GetFileName($Exe))"; return $Destination }
     return $null
+}
+
+# Samsung packs its monitor drivers with ALZip: an .egg archive at the end of the .exe, which neither tar.exe nor 7-Zip can read. Every file
+# in it has a header, whose fields hold its name, and then its data in blocks (Deflate, or as it is). Only the files a monitor's driver
+# consists of are taken out. $true when there is an .inf among them.
+function Expand-EggArchive {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Destination)
+    $b = [IO.File]::ReadAllBytes($Path)
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($b)   # one character for each byte: IndexOf is quick, a loop over the bytes isn't
+    $mark = -join [char[]](0xE3, 0x90, 0x85, 0x0A); $found = $false
+    for ($at = $text.IndexOf($mark, [StringComparison]::Ordinal); $at -ge 0; $at = $text.IndexOf($mark, $at + 4, [StringComparison]::Ordinal)) {
+        try {
+            $p = $at + 16; $name = ''   # behind the mark: the number and the length of the file
+            while (($field = [BitConverter]::ToUInt32($b, $p)) -ne 0x08E28222) {
+                $wide = $b[$p + 4] -band 1; $size = if ($wide) { [long][BitConverter]::ToUInt32($b, $p + 5) } else { [long][BitConverter]::ToUInt16($b, $p + 5) }
+                $p += $(if ($wide) { 9 } else { 7 })
+                if ($field -eq 0x0A8591AC) { $name = [IO.Path]::GetFileName([Text.Encoding]::UTF8.GetString($b, $p, $size)) }
+                $p += $size
+            }
+            $p += 4
+            if ($name -notmatch '\.(inf|cat|icm|icc)$') { continue }
+            $out = New-Object IO.MemoryStream
+            while ([BitConverter]::ToUInt32($b, $p) -eq 0x02B50C13) {
+                $method = $b[$p + 4]; $size = [long][BitConverter]::ToUInt32($b, $p + 10); $raw = Copy-ByteRange $b ($p + 22) $size
+                if ($method -notin 0, 1) { throw "packed in a way ($method) that isn't known here" }
+                $data = $(if ($method) { Expand-DeflateBytes $raw } else { $raw })
+                $out.Write($data, 0, $data.Length); $p += 22 + $size
+            }
+            [void][IO.Directory]::CreateDirectory($Destination)
+            [IO.File]::WriteAllBytes((Join-Path $Destination $name), $out.ToArray()); $found = $found -or $name -like '*.inf'
+        } catch { Write-Log "A file in $([IO.Path]::GetFileName($Path)) couldn't be unpacked: $($_.Exception.Message)" 'Warn' }
+    }
+    return $found
 }
 
 # The folders whose .inf files are for this PC: not the Windows PE / WDS copies, not another processor's
@@ -271,7 +305,9 @@ function Get-TargetOutcome {
         # Never what was asked for, also when the package has that older one for exactly this card.
         $row.Reason = 'back'; $row.Text = "$($Target.Name) went back from $was to $now"; $row.Why = $(if ($right -or $other) { 'the package has that older one for it, and Windows took it' } elseif ($wanted) { "that isn't the $wanted of the package" } else { 'the package may hold an older one' })
     } elseif ($right -or $other -or $newer -or -not $sure) {
-        $row.Kind = 'done'; $row.Text = "$($Target.Name): $was -> $now$(if ($newer -and -not $other) { " (newer than the $wanted of the package)" })"
+        # (Windows' own driver for monitors has the number of Windows: "10.0.26100.1 -> 1.0.0.0" would look like a step back.)
+        $color = if ($Target.Category -eq 'Monitor') { Get-MonitorColorText $Target.PnpId } else { '' }
+        $row.Kind = 'done'; $row.Text = "$($Target.Name): $(if ($Target.Category -eq 'Monitor' -and $Target.State -eq 'Generic') { "driver $now" } else { "$was -> $now" })$(if ($newer -and -not $other) { " (newer than the $wanted of the package)" })$(if ($color) { ", $color" })"
     } else {
         $row.Reason = 'other'; $row.Text = "$($Target.Name) has $now now, not the $wanted of the package"; $row.Why = 'Windows took another driver for it'
     }
@@ -403,6 +439,7 @@ function Install-DriverItem {
         if ($plan.Kind -in 'Exe', 'Msi', 'Interactive') { Assert-FileSignedBy -Path $plan.Path -Signer $plan.Signer -Keep:($plan.Path -ne $file -or $Item.Source -eq 'Desktop') }
         $resultsBefore = $script:Results.Count
         $nothing = $false   # none of its files is to be installed
+        $colorOnly = ''     # a monitor's package of which only the color profile can be used: why
         switch ($plan.Kind) {
             'Inf' {
                 $targets = @($Item.Targets); $out = @()
@@ -446,9 +483,16 @@ function Install-DriverItem {
                     $use = @($infs | Where-Object { $out -notcontains $_.Path })
                     $nothing = -not @($use | Where-Object { $i = $_; @($go | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count }).Count
                     if ($nothing) { Write-Log 'Nothing in it is to be installed.'; break }   # why: the check below says it for each device
+                    if ($Item.Files) {
+                        # From a monitor maker's website: its package can hold the files of all its models, and not every maker has them signed by Microsoft.
+                        $out += @($use | Where-Object { $i = $_; -not @($targets | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count } | ForEach-Object Path)
+                        $use = @($use | Where-Object { $out -notcontains $_.Path })
+                        if (@($use | Where-Object { -not (Test-MicrosoftSignedInf $_.Path) }).Count) { $colorOnly = "its driver isn't signed by Microsoft"; break }
+                    }
                 }
                 Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
                 Install-InfFolders -Folders $plan.Folders -Name $name -Skip $out
+                if ($Item.Files -and $script:Results[$script:Results.Count - 1].Status -eq 'Failed') { $colorOnly = "Windows refused its driver ($($script:Results[$script:Results.Count - 1].Detail))"; $script:Results.RemoveAt($script:Results.Count - 1) }
             }
             'Exe' {
                 $code = Invoke-Program -FilePath $plan.Path -Arguments $plan.Args -TimeoutMinutes 20
@@ -479,9 +523,11 @@ function Install-DriverItem {
                 Add-Result -Task $name -Status Failed -Detail $plan.Args
             }
         }
+        if ($colorOnly) { Install-MonitorProfile -Item $Item -Name $name -Folder $plan.Folder -Why $colorOnly }
         $last = $script:Results.Count - 1
         $check = $null
-        if ($nothing -or ($last -ge $resultsBefore -and $script:Results[$last].Status -eq 'OK' -and @($Item.Targets).Count)) {
+        if ($colorOnly) { }   # (the driver is the same as before)
+        elseif ($nothing -or ($last -ge $resultsBefore -and $script:Results[$last].Status -eq 'OK' -and @($Item.Targets).Count)) {
             $pending = -not $nothing -and $script:Results[$last].Detail -match 'reboot'
             if (-not $nothing) { Write-Log 'Checking which driver the device uses now...'; $script:Results.RemoveAt($last) }
             $check = Get-DriverInstallCheck -Item $Item -RebootPending:$pending -NotRun:$nothing
@@ -522,8 +568,9 @@ function Invoke-DeviceScan {
 # components, an I2C driver the touchpad behind it. Scans and installs until nothing new turns up. -Known: devices from
 # before that the window already listed (what to do with those was the user's choice, so a package that would change one of them
 # too is left to the user).
+# -Category: only devices of this kind (after the graphics driver: monitors). -Monitors: see Get-MonitorDriverItems.
 function Install-NewDeviceDrivers {
-    param([Parameter(Mandatory)]$Hw, [string[]]$Known = @(), [switch]$Silent)
+    param([Parameter(Mandatory)]$Hw, [string[]]$Known = @(), [Parameter(Mandatory)]$Monitors, [string]$Category, [switch]$Silent)
     if ($script:IsDryRun) { Write-Log 'would scan for new devices and install their drivers too, until no new ones turn up' 'Dry'; return }
     $build = [int](($Hw.OsBuild -split '\.')[0])
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -537,7 +584,7 @@ function Install-NewDeviceDrivers {
         $all = @(Get-DeviceInventory)
         $new = @($all | Where-Object { -not $seen.Contains($_.PnpId) })
         foreach ($d in $new) { [void]$seen.Add($d.PnpId) }
-        $new = @($new | Where-Object { Test-CatalogDevice $_ })
+        $new = @($new | Where-Object { (Test-CatalogDevice $_) -and (-not $Category -or $_.Category -eq $Category) })
         if (-not $new) { Write-Log 'No new devices that need a driver.' 'Ok'; return }
         foreach ($d in $new) { Write-Log ('  [{0}] {1} - {2} ({3})' -f $d.Category, $d.Name, @(Get-DeviceSearchIds $d)[0], (Get-DeviceStateText $d)) }
         # A busy catalog is waited for once, for what is left of its break.
@@ -558,7 +605,7 @@ function Install-NewDeviceDrivers {
         foreach ($d in $look.Unchecked) { $script:DeviceNotes[$d.PnpId] = "couldn't be looked up ($why)" }
         $pc = $Hw.PSObject.Copy()
         $pc.Devices = $all
-        $found = @(Select-MatchingDrivers -Items $look.Items -Hw $pc -Only @($new | ForEach-Object PnpId))
+        $found = @(Select-MatchingDrivers -Items (@($look.Items) + @(Get-MonitorDriverItems -Devices $new -Cfg $Monitors)) -Hw $pc -Only @($new | ForEach-Object PnpId))
         foreach ($it in $found | Where-Object { $_.AlsoChanges }) {
             foreach ($t in $it.Targets) { $script:DeviceNotes[$t.PnpId] = "a driver was found, but it would also change $($it.AlsoChanges -join ', '): start FoxOS Post-Install again and tick it on the Drivers tab if you want that" }
         }

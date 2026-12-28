@@ -35,9 +35,10 @@ function ConvertFrom-CatalogSearchPage {
             if ($cells.Count -lt 7) { continue }
             $date = ''
             try { $date = [datetime]::Parse($cells[4], [Globalization.CultureInfo]::GetCultureInfo('en-US')).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } catch {}
-            # Older entries have no version of their own, only in the title ("INTEL - System - 7/18/1968 12:00:00 AM - 10.1.46.5").
+            # Older entries have no version of their own, only in the title ("INTEL - System - 7/18/1968 12:00:00 AM - 10.1.46.5"; not
+            # the size of "Philips 242B7Q (23.8 inch Wide LCD MONITOR)").
             $ver = $cells[5]
-            if ($ver -notmatch '^\d+(\.\d+)+$') { $v = [regex]::Matches($cells[1], '\d+(?:\.\d+)+'); $ver = if ($v.Count) { $v[$v.Count - 1].Value } else { '' } }
+            if ($ver -notmatch '^\d+(\.\d+)+$') { $v = [regex]::Matches($cells[1], '(?<![\d.])\d+(?:\.\d+)+(?![\d.]|\s*-?\s*inch)'); $ver = if ($v.Count) { $v[$v.Count - 1].Value } else { '' } }
             [pscustomobject]@{ Id = $m.Groups['id'].Value; Title = $cells[1]; Products = $cells[2]; Class = $cells[3]; Date = $date; Version = $ver; Size = ($cells[6] -replace '\s+\d+$', ''); Bytes = ($cells[6] -replace '^.*\s', '') }
         })
     if (-not $busy -and -not $rows -and $Html -notmatch 'id="[^"]*noResultText"') { throw 'unexpected answer from the catalog' }
@@ -225,6 +226,7 @@ function Test-CatalogDevice {
     param([Parameter(Mandatory)]$Device)
     $id = [string]@(Get-DeviceSearchIds $Device)[0]
     if (-not $id -or $id -match 'VEN_(10DE|1002)|VID_0955') { return $false }   # NVIDIA and AMD graphics cards with their sound: GPU tab
+    if ($id -match '^MONITOR\\' -and -not (Get-MonitorId $Device)) { return $false }   # Windows doesn't know what is connected (no graphics driver yet)
     if ($Device.State -ne 'Generic') { return $true }
     if ($Device.Category -eq 'Audio') { return $id -match '^HDAUDIO\\FUNC_01&VEN_(?!8086)' -or $id -match $script:BoardSoundRx }
     return $Device.Category -in 'LAN', 'WLAN', 'Bluetooth', 'SerialIO', 'HID', 'ME', 'Software', 'Monitor' -or ($Device.Category -eq 'Graphics' -and $id -match 'VEN_8086')
@@ -268,12 +270,13 @@ function Get-MatchRank {
 }
 
 # Rows that could be the driver for a device, as one list per package (same version and size), newest first: drivers for this
-# Windows (-Fit 2, or 1 for an older one) and, for a device that has the maker's driver, newer than that one.
+# Windows (-Fit 2, or 1 for an older one) and, for a device that has the maker's driver, newer than that one. Those of monitors often
+# have no version in the list.
 function Get-CatalogCandidates {
     param([Parameter(Mandatory)]$Device, $Rows, [Parameter(Mandatory)][int]$Build, [int]$Fit = 2)
     $packs = [ordered]@{}
     $order = @{ e = { $_.Date }; Descending = $true }, @{ e = { ConvertTo-SortableVersion $_.Version }; Descending = $true }
-    foreach ($r in @($Rows | Where-Object { $_.Version -and $_.Class -match '^Drivers' } | Sort-Object $order)) {
+    foreach ($r in @($Rows | Where-Object { ($_.Version -or $Device.Category -eq 'Monitor') -and $_.Class -match '^Drivers' } | Sort-Object $order)) {
         if ((Get-CatalogFit -Products $r.Products -Build $Build) -ne $Fit) { continue }
         $k = "$($r.Date) $($r.Version) $($r.Bytes)"
         if (-not $packs.Contains($k)) {
@@ -382,8 +385,9 @@ function Find-CatalogDriver {
         }
         $seen += $rows
     }
-    # No driver at all: one published for an older Windows is better than none.
-    if ($Device.State -eq 'Missing') {
+    # No driver at all: one published for an older Windows is better than none. A monitor's is only its name, its modes and its color
+    # profile, the same for every Windows, and most of them were published for "Windows 10 and later".
+    if ($Device.State -eq 'Missing' -or $Device.Category -eq 'Monitor') {
         $pick = Select-CatalogEntry -Device $Device -Packages (Get-CatalogCandidates -Device $Device -Rows $seen -Build $Build -Fit 1)
         $res.Entry = $pick.Entry
         if ($pick.Unread) { $res.Answered = $false }

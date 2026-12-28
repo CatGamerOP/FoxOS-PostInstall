@@ -17,7 +17,7 @@ if (-not $NoApp) {
 }
 
 # No test may open a window or a web page on this PC either. A test that expects one of these puts its own in its place.
-if (-not $NoApp) { foreach ($n in 'Open-Url', 'Show-WaitWindow', 'Show-FinishWindow', 'Show-PostInstallGui', 'Show-TextWindow') { Set-Item -LiteralPath "function:$n" -Value ([scriptblock]::Create("`$global:TestForbidden.Add('$n ' + (`$args -join ' ')); throw 'a test must not call $n'")) } }
+if (-not $NoApp) { foreach ($n in 'Open-Url', 'Set-MonitorColorProfile', 'Show-WaitWindow', 'Show-FinishWindow', 'Show-PostInstallGui', 'Show-TextWindow') { Set-Item -LiteralPath "function:$n" -Value ([scriptblock]::Create("`$global:TestForbidden.Add('$n ' + (`$args -join ' ')); throw 'a test must not call $n'")) } }
 
 # What no test may do to the PC it runs on: a test can slip past its fakes, on a PC that has what they pretend is missing. A function
 # is found before a program or cmdlet of the same name. A test that expects one of these puts its own in its place.

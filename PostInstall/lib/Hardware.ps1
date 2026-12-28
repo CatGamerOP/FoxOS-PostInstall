@@ -202,8 +202,10 @@ function Get-DeviceInventory {
         $state = if ($code -in $script:NoDriverCodes -or $placeholder) { 'Missing' }
                  elseif (-not $provider -or $provider -match '^Microsoft') { 'Generic' }
                  else { 'Vendor' }
+        # "Generic PnP Monitor" says nothing to anybody, the monitor's own name does. (Newer Windows: "Generic Monitor (PG27AQDM)".)
+        $name = if ($pnpId -match '^DISPLAY\\' -and $d.Name -match '^Generic') { Get-MonitorName $pnpId } else { '' }
         [pscustomobject]@{
-            Name           = if ($d.Name) { $d.Name } else { 'Unknown device' }
+            Name           = if ($name) { "$name (monitor)" } elseif ($d.Name) { $d.Name } else { 'Unknown device' }
             PnpId          = $pnpId
             Ids            = $ids
             Category       = Get-DeviceDriverCategory -Name $d.Name -Ids ($all + $ids) -Class ([string]$d.PNPClass)

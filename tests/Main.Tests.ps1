@@ -104,7 +104,7 @@ $global:Choices = $all
 $global:Choices.Nvidia.DriverMethod = 'Official'; $global:Choices.Reboot = $true; $global:NvidiaResult = 'OK'
 $global:Choices | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$W\all.json" -Encoding UTF8
 Start-App 'customer' @{ SelectionFile = "$W\all.json"; DriversOnly = $true }; $global:Choices.Reboot = $false
-Is 'only drivers: these steps and no others' ($script:Errors + ($global:Trace -join "`n")) (@('work folder, only when new False', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]') -join "`n")
+Is 'only drivers: these steps and no others' ($script:Errors + ($global:Trace -join "`n")) (@('work folder, only when new False', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]', 'new devices (Monitor, not DISPLAY\DEFAULT_MONITOR\1) [Drivers]') -join "`n")
 Ok 'only drivers: no Control Panel, profile or NVIDIA App' (-not ($global:NvidiaOptions.ControlPanel -or $global:NvidiaOptions.Profile -or $global:NvidiaOptions.App))
 Ok 'only drivers: and it says so' ($script:Said -match 'Using saved choices from .+ - only the drivers')
 Start-App 'customer' @{ DriversOnly = $true }; Ok 'only drivers: the window opens like that' ($global:Trace -like 'window for drivers only:*')

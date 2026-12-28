@@ -1,4 +1,4 @@
-# Drivers: where they come from (DriverSources.ps1, DriverCatalog.ps1), what a package is for (DriverFiles.ps1), which of them this PC
+# Drivers: where they come from (DriverSources.ps1, DriverCatalog.ps1, DriverMonitors.ps1), what a package is for (DriverFiles.ps1), which of them this PC
 # needs (DriverMatch.ps1) and installing them (DriverInstall.ps1). Here: what all of these share.
 # Windows PowerShell 5.1 compatible. Keep this file ASCII-only.
 
@@ -23,7 +23,7 @@ $script:KnownInstallers = @(
 $script:AskFirst = @('Storage', 'Graphics')
 
 # For these categories a plain INF install (pnputil) is cleaner than the vendor's setup program.
-$script:PreferInfCategories = @('LAN', 'WLAN', 'Bluetooth', 'Audio', 'SerialIO', 'HID', 'USB', 'Storage')
+$script:PreferInfCategories = @('LAN', 'WLAN', 'Bluetooth', 'Audio', 'SerialIO', 'HID', 'USB', 'Storage', 'Monitor')
 
 function ConvertTo-SortableVersion {
     param([string]$Version)
@@ -106,5 +106,6 @@ function New-DriverItem {
 . (Join-Path $PSScriptRoot 'DriverSources.ps1')
 . (Join-Path $PSScriptRoot 'DriverFiles.ps1')
 . (Join-Path $PSScriptRoot 'DriverCatalog.ps1')
+. (Join-Path $PSScriptRoot 'DriverMonitors.ps1')
 . (Join-Path $PSScriptRoot 'DriverMatch.ps1')
 . (Join-Path $PSScriptRoot 'DriverInstall.ps1')

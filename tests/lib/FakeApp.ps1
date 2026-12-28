@@ -16,12 +16,13 @@ function Get-WebJson { param($Url) if ($Url -notlike '*/rustdesk/*') { throw "a 
 function Get-KnownNvidiaDrivers { param($Url) return @([pscustomobject]@{ Name = '621.35 Game Ready.exe'; Id = 'd1'; Sha256 = 'ab' * 32 }) }
 function Get-ExistingWebFiles { param($Urls) return @($Urls)[0] }
 function Get-HardwareInfo { return $global:Hw }
-function Get-DriverCatalog { param($Hw, [switch]$Offline) return $global:Catalog }
+function Get-DriverCatalog { param($Hw, $Monitors, [switch]$Offline) return $global:Catalog }
 function Get-NvidiaCardDriver { param($PnpId, $Build) return $global:Official }
 function Get-NvidiaDriveDrivers { param($FolderId, $Known) if ($global:DriveFails) { throw 'busy' }; return @([pscustomobject]@{ Id = 'd1'; Name = '621.35 Game Ready.exe'; Version = '621.35'; Studio = $false; Label = '621.35 Game Ready'; Sha256 = $(if (-not $global:DriverUnknown) { 'ab' * 32 }) }) }
 function Get-TimeZoneFromIp { return [pscustomobject]@{ Iana = 'Europe/Berlin'; WindowsId = 'W. Europe Standard Time' } }
 function Test-WingetInstalled { param($Id) return $false }
 function Show-WaitWindow { param($Title) $global:Trace.Add("FORBIDDEN window $Title"); return $false }
+function Set-MonitorColorProfile { param($PnpId, $File) $global:Trace.Add("FORBIDDEN color profile $File") }
 function Get-WingetPath { if (-not $global:NoWinget) { return 'C:\nowhere\winget.exe' } }
 function Protect-WorkFolder { param($Path, [switch]$OnlyNew) $global:Trace.Add("work folder, only when new $OnlyNew"); return '' }
 function Get-ConsoleUserDesktop { return $global:Desktop }
@@ -43,7 +44,8 @@ function Set-SystemTimeZone { param($Id) Step "time zone $Id"; Add-Result -Task 
 function Sync-SystemClock { Step 'clock'; Add-Result -Task 'Clock sync' -Status OK }
 function Install-Browser { param($Browser, $Hw) Step "browser $($Browser.Key)"; $global:Autostart += 'browser'; Add-Result -Task $Browser.Name -Status OK; return $true }
 function Install-DriverItem { param($Item, [switch]$Silent) Step "driver $($Item.Title)"; $global:Autostart += 'driver'; Add-Result -Task "Driver: $($Item.Title)" -Status Failed -Detail 'made up' }
-function Install-NewDeviceDrivers { param($Hw, $Known, [switch]$Silent) Step 'new devices' }
+function Install-NewDeviceDrivers { param($Hw, $Known, $Monitors, $Category, [switch]$Silent) Step "new devices$(if ($Category) { " ($Category, not $($Known -join ' '))" })" }
+function Get-DeviceInventory { param($Pnp) return [pscustomobject]@{ PnpId = 'DISPLAY\DEFAULT_MONITOR\1' } }
 function Add-MissingDeviceStep { param($Declined, $SupportUrl) }
 function Invoke-NvidiaSetup { param($Options, $Settings, $Hw, $Official) $global:NvidiaOptions = $Options; Step "nvidia $($Options.DriverMethod)"; Add-Result -Task 'NVIDIA driver 582.78 (from nvidia.com)' -Status $global:NvidiaResult -Detail 'made up' }
 function Test-NvidiaDriver { return $global:NvidiaResult -eq 'OK' }

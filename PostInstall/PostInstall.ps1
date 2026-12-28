@@ -156,7 +156,7 @@ Write-Log 'Detecting hardware...' 'Step'
 $hw = Get-HardwareInfo
 Write-HardwareSummary -Hw $hw
 
-$catalog = Get-DriverCatalog -Hw $hw -Offline:(-not $online)
+$catalog = Get-DriverCatalog -Hw $hw -Monitors $settings.Monitors -Offline:(-not $online)
 # NVIDIA drivers: those on the FoxOS Google Drive that support this card (and are known, see Get-KnownNvidiaDrivers), and NVIDIA's own
 # newest one for it.
 $nvDrivers = @(); $nvUnfit = 0; $nvUnknown = @(); $nvListFailed = $false; $nvOfficial = $null
@@ -265,7 +265,7 @@ if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingD
         $unticked = @($catalog.Items | Where-Object { $_.Recommended -and $sel.Drivers -notcontains $_.Url } | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId })
         foreach ($d in $selectedDrivers) { $d | Add-Member -NotePropertyName Settled -NotePropertyValue $unticked -Force; Install-DriverItem -Item $d -Silent:([bool]$sel.DriversSilent) }
         if ($rescan) {
-            Install-NewDeviceDrivers -Hw $hw -Known @($hw.Devices | ForEach-Object PnpId | Where-Object { $unchecked -notcontains $_ }) -Silent:([bool]$sel.DriversSilent)
+            Install-NewDeviceDrivers -Hw $hw -Known @($hw.Devices | ForEach-Object PnpId | Where-Object { $unchecked -notcontains $_ }) -Monitors $settings.Monitors -Silent:([bool]$sel.DriversSilent)
         }
         if (-not $script:IsDryRun) {
             $declined = @($catalog.Items | Where-Object { $sel.Drivers -notcontains $_.Url } | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId })
@@ -279,7 +279,12 @@ if ($selectedDrivers.Count -or $rescan -or $sel.OpenSupportPage -or $hw.MissingD
 }
 
 if ($hw.HasNvidia -and ($sel.Nvidia.DriverMethod -ne 'Skip' -or $sel.Nvidia.ControlPanel -or $sel.Nvidia.Profile -or $sel.Nvidia.App)) {
+    $seen = @(if ($online -and $sel.RescanDevices -and $sel.Nvidia.DriverMethod -ne 'Skip' -and -not $script:IsDryRun) { Get-DeviceInventory | ForEach-Object PnpId })
     Invoke-Section 'NVIDIA (guide steps 4 and 4.1)' -Tab 'GPU' { Invoke-NvidiaSetup -Options $sel.Nvidia -Settings $settings -Hw $hw -Official $nvOfficial }
+    # Without a graphics driver Windows can't tell which monitor is connected. Now it can: the monitor's own driver and color profile.
+    if ($seen -and @($script:Results | Where-Object { $_.Task -like 'NVIDIA driver*' -and $_.Status -eq 'OK' }).Count) {
+        Invoke-Section 'Monitor' -Tab 'Drivers' { Install-NewDeviceDrivers -Hw $hw -Known $seen -Monitors $settings.Monitors -Category 'Monitor' -Silent }
+    }
 }
 # What the drivers have added (Realtek's sound service, say) stays on.
 if ($sel.NoAutostart) { $autostartBefore += @(Get-AutostartEntries | ForEach-Object Id | Where-Object { $autostartBrowsers -notcontains $_ }) }
