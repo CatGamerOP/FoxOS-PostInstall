@@ -40,6 +40,12 @@ $script:E=@(); Add 1 '1.0.0.0' "$($y-9)-05-05" 1 @('MONITOR\AUS27FD') 'AMD64' $W
 Add 2 '0.9.0.0' "$($y-10)-05-05" 2 @('MONITOR\AUS27FD'); Is 'monitor: one for this Windows goes first' (Go (& $mon)) '0.9.0.0|up:0 none:0 open:0'
 $script:E=@(); Add 1 '' "$($y-9)-05-05" 1 @('MONITOR\AUS27FD') 'AMD64' $W10; Is 'monitor: without a version in the list' "$(Go (& $mon)) $($script:Last.Items[0].Url)" '|up:0 none:0 open:0 https://x/-1.cab'
 Is '... no update for one that has its driver' (Go (& $mon 'ASUS' '1.0.0.0' "$($y-9)-05-05")) '|up:1 none:0 open:0'
+# ... another model with the same ID: the catalog's names have to fit too
+$realName=${function:Get-MonitorName}; function Get-MonitorName { param($PnpId) return '24B1W' }; $aoc=Dev 'Generic PnP Monitor' 'DISPLAY\AOC2401\1' @('MONITOR\AOC2401') @('*PNP09FF') -Prov 'Microsoft' -Ver '10.0.26100.1' -Date '2006-06-21' -Inf monitor.inf
+$look=${function:Get-WebTexts}; function Get-WebTexts { param([string[]]$Urls,[int]$AtOnce,[int]$TimeoutSec) $o=& $look -Urls $Urls; foreach($u in @($o.Keys)){ $o[$u].Text=$o[$u].Text -replace 'Made-up chip',$(if($u -match 'updateid=00000001'){'AOC 24G1WG4'}else{'AOC 24B1W1'}) }; return $o }
+$script:E=@(); Add 1 '1.0.0.0' "$($y-3)-05-05" 1 @('MONITOR\AOC2401'); Is 'monitor: another model''s driver, same ID' (Go $aoc) '|up:0 none:1 open:0'
+Add 2 '1.0.0.0' "$($y-5)-05-05" 2 @('MONITOR\AOC2401'); Is 'monitor: ... next to its own, which is older' "$(Go $aoc) $($script:Last.Items[0].Url)" '1.0.0.0|up:0 none:0 open:0 https://x/1.0.0.0-2.cab'
+Set-Item function:Get-WebTexts $look; Set-Item function:Get-MonitorName $realName
 $row={ param($Title) (ConvertFrom-CatalogSearchPage -Html "<tr id=`"00000001-0000-0000-0000-000000000000_R0`"><td></td><td>$Title</td><td>$W10</td><td>Drivers (Other Hardware)</td><td>9/28/2016</td><td>n/a</td><td>24 KB 1</td><td></td></tr>").Rows[0].Version }
 foreach($t in @('Philips Electronics - LCD - Philips 242B7Q (23.8 inch Wide LCD MONITOR)',''),@('Philips Electronics - LCD - Philips 243V5Q (23.65inch Wide LCD MONITOR 243V5)',''),@('INTEL - System - 7/18/1968 12:00:00 AM - 10.1.46.5','10.1.46.5')){ Is "version in '$($t[0])'" (& $row $t[0]) $t[1] }
 # maker's driver installed

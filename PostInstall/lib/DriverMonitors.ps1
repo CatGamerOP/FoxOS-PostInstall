@@ -55,17 +55,30 @@ function Get-ModelWords {
     return @([regex]::Matches("$Name".ToUpperInvariant(), '[A-Z0-9+]+(?:-[A-Z0-9+]+)*') | ForEach-Object { $_.Value -replace '^L(?=[SCFU]\d\d)' } | Where-Object { $_.Length -ge 4 -and $_ -match '\d' } | Select-Object -Unique)
 }
 
-# How much of a monitor's model name (-Words) a package of the list names as well: the number of characters that are the same from the start,
-# 100 for the whole name. Some makers give one ID to several models (AOC2401 is their 24B1W and their C24G1), so the ID alone isn't enough.
+# Makers that give one ID to several models: AOC2703 is thirty of them. With these the name has to fit, with the others it may only not
+# contradict.
+$script:SharedMonitorIds = 'AOC', 'MSI'
+
+# How well the model a monitor says it is (-Words) goes with the names of a driver: 300 the same; 200 and more: one is the beginning of the
+# other ("VG27A" and "VG27AQ"); below, the number of characters they have in common from the start.
 function Get-ModelMatch {
-    param([string[]]$Words, [Parameter(Mandatory)]$Package)
+    param([string[]]$Words, [string[]]$Names)
     $best = 0
-    foreach ($w in $Words) { foreach ($p in Get-ModelWords (@($Package.Name) + @($Package.Says))) {
-            if ($w -eq $p) { return 100 }
+    foreach ($w in $Words) { foreach ($p in Get-ModelWords $Names) {
+            if ($w -eq $p) { return 300 }
             $n = 0; while ($n -lt $w.Length -and $n -lt $p.Length -and $w[$n] -eq $p[$n]) { $n++ }
+            if ($n -eq $w.Length -or $n -eq $p.Length) { $n += 200 }
             if ($n -gt $best) { $best = $n }
         } }
     return $best
+}
+
+# Is a driver with these names for this monitor (-Id: AUS27FD), and not for another model with the same ID? A wrong color profile is worse than none.
+function Test-ModelMatch {
+    param([Parameter(Mandatory)][string]$Id, [string[]]$Words, [string[]]$Names)
+    $shared = $script:SharedMonitorIds -contains $Id.Substring(0, 3)
+    if (-not $Words -or -not (Get-ModelWords $Names)) { return -not $shared }   # one of them only has a family name ("LG ULTRAGEAR"): then the ID decides
+    return (Get-ModelMatch $Words $Names) -ge $(if ($shared) { 200 } else { 4 })
 }
 
 # What to call a downloaded package: not every address ends in a file name. (Another address, another name, so that an older one isn't
@@ -86,10 +99,12 @@ function Get-MonitorDriverItems {
         if (-not $id) { continue }
         $fit = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Ids -contains $id })
         if (-not $fit) { continue }
-        # The one that is called like this monitor, then one with a driver, then the newest. None at all when it names another model.
+        # The one that is called like this monitor, then one with a driver, then the newest.
         $name = Get-MonitorName $d.PnpId; $words = @(Get-ModelWords $name)
-        $p = $fit | Sort-Object @{ e = { Get-ModelMatch $words $_ }; Descending = $true }, @{ e = { [bool]$_.Driver }; Descending = $true }, @{ e = { [string]$_.Date }; Descending = $true } | Select-Object -First 1
-        if ($words -and (Get-ModelMatch $words $p) -lt 4) { Write-Log "$name uses the same ID ($id) as $($p.Name), so its driver isn't used for it."; continue }
+        # (Says: what its .inf calls the monitors, mostly just like they call themselves. Name: what it is sold as. AOC sells the 24G2W1G4 and the 24G2W1G8 as "24G2".)
+        $names = { param($Package) if ($script:SharedMonitorIds -contains $id.Substring(0, 3) -and (Get-ModelWords $Package.Says)) { @($Package.Says) } else { @($Package.Name) + @($Package.Says) } }
+        $p = $fit | Where-Object { Test-ModelMatch $id $words (& $names $_) } | Sort-Object @{ e = { Get-ModelMatch $words (& $names $_) }; Descending = $true }, @{ e = { [bool]$_.Driver }; Descending = $true }, @{ e = { [string]$_.Date }; Descending = $true } | Select-Object -First 1
+        if (-not $p) { Write-Log "The drivers in the list for $id are for other models ($(@($fit | Select-Object -First 3 | ForEach-Object Name) -join ', ')), this monitor is '$name'."; continue }
         if (-not $p.Driver -and $p.Profile -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) {
             Write-Log "$($p.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue
         }
