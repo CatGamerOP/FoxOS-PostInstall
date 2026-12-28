@@ -185,10 +185,12 @@ function Get-MonitorDriverItems {
             $script:MonitorsFine[$d.PnpId] = "the driver $maker has for the $($d.Name -replace ' \(monitor\)$') has no color profile of its own and $(if ($p.Left -eq 'program') { 'would also install a program' } else { "isn't signed by Microsoft" })"
             Write-Log "Nothing to install for a monitor: $($script:MonitorsFine[$d.PnpId])." 'Ok'; continue
         }
-        # (Another model with the same ID is connected: Windows would give it this driver too, see Install-DriverItem.)
-        $only = -not $p.Driver -or @($all | Where-Object { (Get-MonitorId $_) -eq $id -and "$($picks[$_.PnpId].Url) $($picks[$_.PnpId].Inf)" -ne "$($p.Url) $($p.Inf)" }).Count -gt 0
+        # (Another model is connected that this .inf is for as well: Windows would give it this driver too, see Install-DriverItem.)
+        $for = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Url -eq $p.Url -and $_.Inf -eq $p.Inf } | ForEach-Object Ids)
+        $only = -not $p.Driver -or @($all | Where-Object { $for -contains (Get-MonitorId $_) -and "$($picks[$_.PnpId].Url) $($picks[$_.PnpId].Inf)" -ne "$($p.Url) $($p.Inf)" }).Count -gt 0
         if ($only -and -not $p.Profile) { $script:MonitorsCovered[$d.PnpId] = $true; Write-Log "$($d.Name): its maker's driver is left out, Windows would give it to another model with the same ID as well"; continue }
-        if ($only -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
+        # (Also when Windows still uses its own driver for it: then the profile was added alone, and trying again would end the same way.)
+        if ($p.Profile -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
         if (-not $items.Contains($p.Url)) {
             $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
             # What the monitor calls itself, with the maker once: "PHL 273V7" is a Philips 273V7, "LG HDR 4K" stays.
@@ -341,18 +343,21 @@ function Select-MonitorInfs {
 }
 
 # Only the color profile of a monitor's package. The .inf isn't installed then, so Windows doesn't check the profile either: it has to be the
-# very file that is in this project's list, unless the package comes from Microsoft. Adds the result. -Why: what is wrong with the .inf.
+# very file that is in this project's list, unless the package comes from Microsoft. (One that is only for HDR can't be added like that.) Adds
+# the result. -Why: what is wrong with the .inf.
 function Install-MonitorProfile {
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Infs, [string]$Why)
-    $done = @(); $left = @()
+    $done = @(); $left = @(); $hdr = @()
     foreach ($t in @($Item.Targets | Sort-Object Name)) {
-        $inf = Select-MonitorInfs -Item $Item -Infs $Infs -Target $t | Select-Object -First 1
-        $file = if ($inf) { Get-InfColorProfile -Path $inf.Path -HardwareId "MONITOR\$(Get-MonitorId $t)" }
+        $inf = Select-MonitorInfs -Item $Item -Infs $Infs -Target $t | Select-Object -First 1; $hw = "MONITOR\$(Get-MonitorId $t)"
+        $file = if ($inf) { Get-InfColorProfile -Path $inf.Path -HardwareId $hw }
+        if ($inf -and -not $file -and (Get-InfColorProfile -Path $inf.Path -HardwareId $hw -Hdr)) { $hdr += "$($t.Name): its color profile is only for HDR, that one needs the driver"; continue }
         $file = if ($file) { Join-Path (Split-Path $inf.Path -Parent) $file }
         if (-not $file -or -not (Test-Path -LiteralPath $file)) { $left += "$($t.Name): there is no color profile in the package"; continue }
         if ($Item.Source -ne 'catalog' -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Item.Monitors[$t.PnpId].ProfileSha256) { $left += "$($t.Name): the color profile isn't the one this app knows, the maker has changed the package"; continue }
         try { Set-MonitorColorProfile -PnpId $t.PnpId -File $file; $done += "$($t.Name): $(Get-MonitorColorText $t.PnpId)" } catch { $left += "$($t.Name): $($_.Exception.Message)" }
     }
-    if ($left) { Add-Result -Task $Name -Status Failed -Detail "$Why. $(@($left + $done) -join ', ')" }
+    if ($left) { Add-Result -Task $Name -Status Failed -Detail "$Why. $(@($left + $hdr + $done) -join ', ')" }
+    elseif ($hdr) { Add-Result -Task $Name -Status $(if ($done) { 'OK' } else { 'Skipped' }) -Detail "$Why. $(@($done + $hdr) -join ', ')" }
     else { Add-Result -Task $Name -Status OK -Detail "$($done -join ', ') ($Why, so only the profile was added)" }
 }

@@ -278,7 +278,8 @@ photo programs go by; games mostly don't.
 - **Which model**: one ID can be several models (`AOC2703` is thirty of them), and no color profile at all is better than another model's.
   So the name the monitor gives itself has to fit as well. Many only say "LG ULTRAGEAR": then the red, green and blue the monitor says it
   has are compared with those of the color profile, or there is only one profile for its ID. For AOC and MSI only the name counts. A
-  profile that says quite other colors than the monitor itself isn't used either, even when it is the maker's for this very model.
+  profile that says quite other colors than the monitor itself isn't used either, even when it is the maker's for this very model. (Of the
+  packages in the Update Catalog only the names are compared.)
 - **What is installed**: the .inf file for this monitor, when Microsoft has signed it and it is nothing but a driver. Windows would ask
   about one that only the maker has signed (many of Samsung's), it refuses one without a signature, a few bring a program along
   (ASUS' DisplayWidget Center, HP's app), and when two connected monitors of different models have the same ID, Windows would give it to

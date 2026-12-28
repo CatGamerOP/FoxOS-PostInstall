@@ -215,7 +215,7 @@
     },
     { "Key": "step5", "Step": "5", "Title": "Update the remaining drivers (motherboard, Realtek audio)", "Url": "{BoardSupportUrl}",
       "Details": [
-        "The Drivers tab already installs the chipset driver, what it finds for your devices on the motherboard's site and in the Microsoft Update Catalog, and your monitor's driver with its color profile. What is left:",
+        "The Drivers tab already installs the chipset driver, what it finds for your devices on the motherboard's site and in the Microsoft Update Catalog, and your monitor's driver with its color profile where it finds one for certain. What is left:",
         "",
         "- On your motherboard's support page (the Open button) look for:",
         "    Intel boards: Management Engine, Serial IO and HID drivers, if a device still has none (a step of its own lists those devices)",

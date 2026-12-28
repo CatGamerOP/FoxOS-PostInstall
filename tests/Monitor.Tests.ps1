@@ -81,6 +81,7 @@ Is '... which knows what is for which of them' ((@(Get-MonitorDriverItems -Devic
 Is '... and the list was read once' ($script:Asked -join ' ') 'https://lists/AUS.json'
 Is 'two makers' (Look @($asus, $sam)) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD | Samsung U28R55x (color profile only) [Samsung] MONITOR\SAM1017'
 $script:HasProfile = @('U28R55.icm'); Is 'only its color profile can be used, and it is there: not offered again' (Look $sam) ''; $script:HasProfile = @()
+$script:HasProfile = @('PG27AQDM.icm'); Is 'on Windows'' own driver, but its color profile is there: nothing left to gain' (Look $asus) ''; $script:HasProfile = @()
 Is 'a monitor that has its driver' (Look (Mon 'AUS27FD' 'ASUS' '1.0.0.0')) ''
 Is 'not in the list; a maker without a list' "$(Look (Mon 'AUS0000'))$(Look (Mon 'BOE0001'))" ''
 Is 'nothing is asked without a monitor' "$(Look @($none))$($script:Asked)" ''
@@ -122,6 +123,11 @@ $pc = [pscustomobject]@{ CpuVendor = 'Other'; HasNvidia = $true; HasAmdGpu = $fa
 Is 'one ID, two models: to each its own color profile' (& $offer) 'AOC 24B2W1 (color profile only): DISPLAY\AOC2402\2 | AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
 $script:Lists.AOC = @($script:Lists.AOC[0]); $script:MonitorLists = @{}; Is '... only one of them is known: nothing for the other' (& $offer) 'AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
 $script:HasProfile = @('24G2.icm'); Is '... and not offered again when it is there' (& $offer) ''; $script:HasProfile = @()
+# Two different monitors, and the .inf for one lists the ID of the other as well (LG's 27GP950 and its neighbor).
+$gsm = $script:Lists.GSM; $script:Lists.GSM = @((Pack '27GP950' @('GSM5BC0', 'GSM5BBF') 'https://lg/1' -Says 'LG ULTRAGEAR+' -Colors $wide), (Pack '27GP95R' 'GSM5BBF' 'https://lg/2' -Says 'LG ULTRAGEAR+' -Colors $nano)); $script:MonitorLists = @{}
+$pair = @((Called (Mon 'GSM5BC0') 'LG ULTRAGEAR+' $wide), (Called (Mon 'GSM5BBF') 'LG ULTRAGEAR+' $nano)); $see = { @(Get-MonitorDriverItems -Devices $pair -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title): $($_.Monitors.Keys)" } | Sort-Object) -join ' | ' }
+Is 'the driver for one monitor is also for the other, which has its own: only the color profile for the first' (& $see) 'LG ULTRAGEAR+ (color profile only): DISPLAY\GSM5BC0\1 | LG ULTRAGEAR+ + color profile: DISPLAY\GSM5BBF\1'
+$script:HasProfile = @('27GP950.icm'); Is '... and not offered again when it is there' (& $see) 'LG ULTRAGEAR+ + color profile: DISPLAY\GSM5BBF\1'; $script:HasProfile = @(); $script:Lists.GSM = $gsm; $script:MonitorLists = @{}
 $script:Lists.AOC = @((Pack '24G2' 'AOC2402' 'https://aoc/1' -Says '24G2W1G4' -Profile '' -Sha '' -Colors @())); $script:MonitorLists = @{}; $script:MonitorsCovered.Clear()
 Is '... and only has a driver, no color profile: left out, and nobody is sent to look for it' "$(& $offer) $($script:MonitorsCovered.Keys)" 'DISPLAY\AOC2402\1'
 $cat = New-DriverItem -Title 'ASUS monitor' -Version '1.0.0.5' -Date ([datetime]'2025-01-01') -Url 'https://x/y.cab' -Source 'catalog' -Category 'Monitor'; $cat.HardwareIds = @('MONITOR\AUS27FD')
@@ -217,6 +223,8 @@ $both = @($asus, (Called $two[1] 'PG27AQDP' $wide)); $rows = @($row, $row2)
 Is 'two monitors: their two drivers' ((Install $true 0 $rows -Devs $both) -split "`n")[1] 'pnputil: /add-driver "~\Extract\pack\AUS27FD.inf" /install ; /add-driver "~\Extract\pack\AUS27FE.inf" /install'
 Is 'two monitors: their two color profiles' (Install $false 0 $rows -Devs $both) "OK $t`: $m`: color profile AUS27FD.icm, $m2`: color profile AUS27FE.icm ($unsigned, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm ; DISPLAY\AUS27FE\1 AUS27FE.icm"
 Is '... one of them has changed: the other gets its own all the same, and it counts as failed' (Install $false 0 @($new, $row2) -Devs $both) "Failed $t`: $unsigned. $changed, $m2`: color profile AUS27FE.icm`npnputil: `nset by the app: DISPLAY\AUS27FE\1 AUS27FE.icm"
+$h = "$W\hdr"; [void][IO.Directory]::CreateDirectory($h); Set-Content -LiteralPath "$h\AUS27FD.inf" -Value (New-Inf 'AUS27FD' 'AUS27FD.icm').Replace('ICMProfile,', 'ICMProfileAC,') -Encoding ASCII; Copy-Item -LiteralPath "$d\AUS27FD.icm", "$d\m.cat" -Destination $h; [IO.Compression.ZipFile]::CreateFromDirectory($h, "$W\hdr.zip")
+Is 'only a color profile for HDR in it: nothing that could be added alone, and no failure' (Install $false 0 $row "$W\hdr.zip") "Skipped $t`: $unsigned. $m`: its color profile is only for HDR, that one needs the driver`npnputil: `nset by the app:"
 Remove-Item -LiteralPath "$d\AUS27FD.icm"; [IO.Compression.ZipFile]::CreateFromDirectory($d, "$W\bare.zip")
 Is 'no color profile in it' ((Install $false 0 $row "$W\bare.zip") -split "`n")[0] "Failed $t`: $unsigned. $m`: there is no color profile in the package"
 
