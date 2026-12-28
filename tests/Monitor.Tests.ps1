@@ -75,6 +75,7 @@ function Look { param($Devs, [switch]$Again) if (-not $Again) { $script:MonitorL
 $asus = Called (Mon 'AUS27FD') 'PG27AQDM' $wide; $sam = Called (Mon 'SAM1017') 'U28R55x' $srgb
 Is 'the package for a monitor' (Look $asus) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD'
 $two = @($asus, (Called (Mon 'AUS27FE') 'PG27AQDM' $wide), (Mon 'AUS27FD' -At '2')); $script:Infos[$two[2].PnpId] = @('PG27AQDM', $wide)
+$third = Mon 'AUS27FD' 'ASUS' '1.0.0.0' -At '3'; $script:Infos[$third.PnpId] = @('PG27AQDM', $wide)   # the same model, with its maker's driver already
 Is 'three monitors, one package' (Look $two) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD MONITOR\AUS27FE'
 Is '... which knows what is for which of them' ((@(Get-MonitorDriverItems -Devices $two -Cfg $cfg)[0].Monitors.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value.Inf)" } | Sort-Object) -join ' | ') 'DISPLAY\AUS27FD\1 AUS27FD.inf | DISPLAY\AUS27FD\2 AUS27FD.inf | DISPLAY\AUS27FE\1 AUS27FD.inf'
 Is '... and the list was read once' ($script:Asked -join ' ') 'https://lists/AUS.json'
@@ -102,8 +103,10 @@ Ok '... nor looked for in the Update Catalog, which has the same one' (-not (Tes
 Is '... which is said, and nobody is sent to look for it' "$($script:MonitorsFine.Values) | $(& $bare @($fine))" 'the driver Philips has for the Generic PnP Monitor PHL0001 has no color profile of its own and would also install a program |'
 
 # those nothing was found for, with the page of their maker
-$script:MonitorsCovered['DISPLAY\AUS27FD\1'] = $true
-Is 'without a driver: only monitors by a maker with a page, that none was found for' (& $bare @((Mon 'GBT2709'), (Mon 'AUS27FD'), (Mon 'BOE0A1B'), $none, (Mon 'GBT270D' 'Gigabyte' '1.0.0.0'))) 'Generic PnP Monitor GBT2709 Gigabyte https://gigabyte/'
+$devs = @((Mon 'GBT2709'), (Mon 'AUS27FD'), (Mon 'BOE0A1B'), $none, (Mon 'GBT270D' 'Gigabyte' '1.0.0.0')); $script:MonitorsLooked.Clear()
+Is 'a monitor nobody has looked for (it is only known since the graphics driver): not said that there was nothing' (& $bare $devs) ''
+[void](Look $devs); $script:MonitorsCovered['DISPLAY\AUS27FD\1'] = $true
+Is 'without a driver: only monitors by a maker with a page, that none was found for' (& $bare $devs) 'Generic PnP Monitor GBT2709 Gigabyte https://gigabyte/'
 $script:MonitorsCovered.Clear()
 $script:HasProfile = @('x.icm'); Is '... nor when its color profile is there' (& $bare @(Mon 'GBT2709')) ''; $script:HasProfile = @()
 
@@ -119,6 +122,8 @@ $pc = [pscustomobject]@{ CpuVendor = 'Other'; HasNvidia = $true; HasAmdGpu = $fa
 Is 'one ID, two models: to each its own color profile' (& $offer) 'AOC 24B2W1 (color profile only): DISPLAY\AOC2402\2 | AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
 $script:Lists.AOC = @($script:Lists.AOC[0]); $script:MonitorLists = @{}; Is '... only one of them is known: nothing for the other' (& $offer) 'AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
 $script:HasProfile = @('24G2.icm'); Is '... and not offered again when it is there' (& $offer) ''; $script:HasProfile = @()
+$script:Lists.AOC = @((Pack '24G2' 'AOC2402' 'https://aoc/1' -Says '24G2W1G4' -Profile '' -Sha '' -Colors @())); $script:MonitorLists = @{}; $script:MonitorsCovered.Clear()
+Is '... and only has a driver, no color profile: left out, and nobody is sent to look for it' "$(& $offer) $($script:MonitorsCovered.Keys)" 'DISPLAY\AOC2402\1'
 $cat = New-DriverItem -Title 'ASUS monitor' -Version '1.0.0.5' -Date ([datetime]'2025-01-01') -Url 'https://x/y.cab' -Source 'catalog' -Category 'Monitor'; $cat.HardwareIds = @('MONITOR\AUS27FD')
 Is 'a newer one in the catalog wins' (@(Select-MatchingDrivers -Items ($items + $cat) -Hw $hw 6>$null | ForEach-Object Source) -join ' ') 'catalog'
 
@@ -204,6 +209,7 @@ $known = Pack 'PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip' $false -Sha
 Is 'the list says already that Windows refuses it: not even tried' (Install $true 0 $known) "OK Driver: ASUS PG27AQDM (color profile only) 1.0.0.0: $m`: color profile AUS27FD.icm (Windows doesn't accept its driver, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 $other = $two[2]; $script:Infos[$other.PnpId] = @('VG249Q', $wide)
 Is 'another model with the same ID is connected: only the color profile, Windows would give the driver to both' (Install $true -Devs @($asus, $other)) "OK $($t.Replace(' + color profile', ' (color profile only)'))`: $m`: color profile AUS27FD.icm (Windows would give its driver to another model as well ($m), so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
+Is 'the same model is connected twice, one has its driver: the other gets it too' (Install $true -Devs @($asus, $third)) "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app:"
 $script:Refuses = '*'; Is 'Windows refuses the color profile' (Install $false) "Failed $t`: $unsigned. $m`: Windows didn't take it`npnputil: `nset by the app:"; $script:Refuses = ''
 # Two monitors in one package: each gets its own file, and the result speaks of both.
 $both = @($asus, (Called $two[1] 'PG27AQDP' $wide)); $rows = @($row, $row2)

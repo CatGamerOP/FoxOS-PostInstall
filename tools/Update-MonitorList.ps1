@@ -383,7 +383,8 @@ foreach ($m in $Maker) {
             $n++
             try {
                 $found = @(if ($x.Read) { $text = Get-Page $p.Url -From $x.From; if ($text) { & $x.Read $text $p } } elseif (Test-Address $p.Url) { $p })
-                if (-not $found -and -not $Fresh -and @($read[$p.Url].Packages | Where-Object { $_ }).Count) { throw 'nothing there any more, although there was something before (what was known stays, -Fresh drops it)' }
+                # A page without the packages it had: they stay as long as they are on the server. (It may only say "try again later".)
+                if (-not $found -and @($read[$p.Url].Packages | Where-Object { $_ -and (Test-Address $_.Url) }).Count) { throw 'nothing there any more, but the packages it had still are (they stay in the list)' }
                 $read[$p.Url] = [pscustomobject]@{ Read = (Get-Date).ToString('s'); Packages = @($found | ForEach-Object { [pscustomobject]@{ Model = $_.Model; Url = $_.Url } }) }
             } catch [UnauthorizedAccessException] { throw } catch { $lost++; Say "  $($p.Url): $($_.Exception.Message)" }
             if ($n % 25 -eq 0) { Save-Kept $read $pagesFile; Say "$m`: page $n of $($todo.Count)" }

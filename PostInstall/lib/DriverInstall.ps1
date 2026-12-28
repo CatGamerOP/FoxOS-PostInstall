@@ -512,7 +512,7 @@ function Install-DriverItem {
                         if ($Item.Monitors) {
                             if (-not $colorOnly -and -not @($Item.Monitors.Values | Where-Object Driver).Count) { $colorOnly = "Windows doesn't accept its driver" }   # (looked at when the list was made)
                             # Windows gives a driver to every monitor with its ID, also to one that is another model.
-                            $twin = $devices | Where-Object { $d = $_; $d.Category -eq 'Monitor' -and @($use | Where-Object { (Test-InfDrives -Inf $_ -Device $d) -and $Item.Monitors[$d.PnpId].Inf -ne (Split-Path $_.Path -Leaf) }).Count } | Select-Object -First 1
+                            $twin = $devices | Where-Object { $d = $_; $d.Category -eq 'Monitor' -and @($use | Where-Object { (Test-InfDrives -Inf $_ -Device $d) -and "$($Item.Peers[$d.PnpId].Url) $($Item.Peers[$d.PnpId].Inf)" -ne "$($Item.Url) $(Split-Path $_.Path -Leaf)" }).Count } | Select-Object -First 1
                             if (-not $colorOnly -and $twin) { $colorOnly = "Windows would give its driver to another model as well ($($twin.Name))" }
                         }
                         if ($colorOnly) { break }

@@ -18,6 +18,7 @@
 $script:MonitorLists = @{}        # maker (AUS) -> its packages, once read
 $script:MonitorListsDown = @{}    # maker -> why its list couldn't be read
 $script:MonitorsFine = @{}        # device path -> what to say about a monitor whose maker has a driver that is of no use
+$script:MonitorsLooked = @{}      # device path -> $true: its maker's list was asked
 $script:MonitorsCovered = @{}     # device path -> $true: a driver was found for it, whatever became of that
 $script:MonitorMakers = $null     # Monitors.Makers in config\settings.json
 # Makers that give one ID to several models (AOC a quarter of its IDs, MSI every 16th, the others hardly any): there the name decides alone,
@@ -164,20 +165,21 @@ function Get-MonitorFileName {
 }
 
 # The packages from the makers' websites for the monitors in -Devices that run on Windows' own driver. -Cfg: Monitors in config\settings.json.
-# Each item has Monitors: device path -> its entry in the list.
+# Each item has Monitors: device path -> its entry in the list. Peers: the same for all monitors, also those that have their maker's driver.
 function Get-MonitorDriverItems {
     param($Devices, [Parameter(Mandatory)]$Cfg)
     $items = [ordered]@{}; $script:MonitorMakers = $Cfg.Makers; $picks = @{}; $names = @{}
     $all = @($Devices | Where-Object { $_.Category -eq 'Monitor' -and (Get-MonitorId $_) })
-    foreach ($d in $all | Where-Object { $_.State -ne 'Vendor' }) {
-        $id = Get-MonitorId $d
+    foreach ($d in $all) {
+        $id = Get-MonitorId $d; $script:MonitorsLooked[$d.PnpId] = $true
         $fit = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Ids -contains $id })
         if (-not $fit) { continue }
         $info = Get-MonitorInfo $d.PnpId; $p = Select-MonitorPackage -Fit $fit -Id $id -Info $info
+        if (-not $p -and $d.State -eq 'Vendor') { continue }
         if (-not $p) { Write-Log "The list has drivers for $id, but not surely for this monitor ('$($info.Name)'): $(@($fit | ForEach-Object { @($_.Models)[0] } | Select-Object -Unique -First 5) -join ', ')"; continue }
         $picks[$d.PnpId] = $p; $names[$d.PnpId] = $info.Name
     }
-    foreach ($d in $all | Where-Object { $picks[$_.PnpId] }) {
+    foreach ($d in $all | Where-Object { $_.State -ne 'Vendor' -and $picks[$_.PnpId] }) {
         $id = Get-MonitorId $d; $p = $picks[$d.PnpId]; $maker = [string]$Cfg.Makers.($id.Substring(0, 3)).Name
         if (-not $p.Driver -and -not $p.Profile) {   # (all of ASUS' newest ones)
             $script:MonitorsFine[$d.PnpId] = "the driver $maker has for the $($d.Name -replace ' \(monitor\)$') has no color profile of its own and $(if ($p.Left -eq 'program') { 'would also install a program' } else { "isn't signed by Microsoft" })"
@@ -185,13 +187,14 @@ function Get-MonitorDriverItems {
         }
         # (Another model with the same ID is connected: Windows would give it this driver too, see Install-DriverItem.)
         $only = -not $p.Driver -or @($all | Where-Object { (Get-MonitorId $_) -eq $id -and "$($picks[$_.PnpId].Url) $($picks[$_.PnpId].Inf)" -ne "$($p.Url) $($p.Inf)" }).Count -gt 0
-        if ($only -and (-not $p.Profile -or (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile)) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
+        if ($only -and -not $p.Profile) { $script:MonitorsCovered[$d.PnpId] = $true; Write-Log "$($d.Name): its maker's driver is left out, Windows would give it to another model with the same ID as well"; continue }
+        if ($only -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) { Write-Log "$($d.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue }
         if (-not $items.Contains($p.Url)) {
             $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
             # What the monitor calls itself, with the maker once: "PHL 273V7" is a Philips 273V7, "LG HDR 4K" stays.
             $model = $names[$d.PnpId] -replace "^($maker|$($id.Substring(0, 3)))\s+"; if (-not $model) { $model = 'monitor' }
             $it = New-DriverItem -Title "$maker $model$(if ($only) { ' (color profile only)' } elseif ($p.Profile) { ' + color profile' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source $maker -Category 'Monitor'
-            $it | Add-Member -NotePropertyName Monitors -NotePropertyValue @{}
+            $it | Add-Member -NotePropertyMembers @{ Monitors = @{}; Peers = $picks }
             $items[$p.Url] = $it
         }
         $items[$p.Url].HardwareIds = @(@($items[$p.Url].HardwareIds) + "MONITOR\$id" | Select-Object -Unique)
@@ -201,10 +204,10 @@ function Get-MonitorDriverItems {
 }
 
 # The monitors nothing was found for, and the support page of their maker (-Cfg): Name, Maker, Url. (The panel of a laptop has no such page.)
-# Not those with a color profile, those that need nothing, and those whose list couldn't be read.
+# Not those with a color profile, those that need nothing, and those nobody has looked for or whose list couldn't be read.
 function Get-MonitorsWithoutDriver {
     param($Devices, [Parameter(Mandatory)]$Cfg)
-    foreach ($d in @($Devices | Where-Object { $_.Category -eq 'Monitor' -and $_.State -eq 'Generic' -and -not $script:MonitorsCovered[$_.PnpId] -and -not $script:MonitorsFine[$_.PnpId] })) {
+    foreach ($d in @($Devices | Where-Object { $_.Category -eq 'Monitor' -and $_.State -eq 'Generic' -and $script:MonitorsLooked[$_.PnpId] -and -not $script:MonitorsCovered[$_.PnpId] -and -not $script:MonitorsFine[$_.PnpId] })) {
         $id = Get-MonitorId $d
         $maker = if ($id -and -not $script:MonitorListsDown[$id.Substring(0, 3)]) { $Cfg.Makers.($id.Substring(0, 3)) }
         if ($maker -and -not (Get-MonitorColorProfile $d.PnpId).Names.Count) { [pscustomobject]@{ Name = ($d.Name -replace ' \(monitor\)$'); Maker = $maker.Name; Url = $maker.Url } }
