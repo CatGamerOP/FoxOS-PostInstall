@@ -1,3 +1,6 @@
 [
-  { "Name": "NVIDIA 621.35 (stripped by CatGamerOP).exe", "Id": "1ZTHm4R7N84YsIGDkxml_kVxoPqhKNGFg", "Size": 1008996551, "Sha256": "aedbccfe2e2c74eae2ac0873e69dd36ec82cef1ff1de2d0e9d50c73eff6351f7" }
+  { "Name": "NVIDIA 621.35 (stripped by CatGamerOP).exe", "Id": "1ZTHm4R7N84YsIGDkxml_kVxoPqhKNGFg", "Size": 1008996551, "Sha256": "aedbccfe2e2c74eae2ac0873e69dd36ec82cef1ff1de2d0e9d50c73eff6351f7" },
+  { "Name": "NVIDIA 617.42 Studio with NVIDIA APP (stripped by Cat).exe", "Id": "179Rng78qz46k6SluSHOyGEHl4ZC1Vtc3", "Size": 952983333, "Sha256": "8735abcb297b4e6a8be1236bf5841bb39f9e5aa6b36c52c9fc4e7cdd6830bf5a" },
+  { "Name": "NVIDIA 617.42 Studio (stripped by Cat).exe", "Id": "1__5ilPNzfE7wNTK-W1h74hKK9QWA-rJK", "Size": 792165166, "Sha256": "0b52a64ff4de497fd9202da477ae0bcc7520e9e7d4b85ab4b61e73fb7a5a46c6" },
+  { "Name": "NVIDIA 596.36 Studio (stripped by CatGamerOP).exe", "Id": "1rwRfyLwvNQNVj7OghevCmyjp2KGH3T7_", "Size": 774070717, "Sha256": "a19278cd10bd3dc122cd635906cf9915a7ce334439d947a9342e8f0c67c5d0c5" }
 ]

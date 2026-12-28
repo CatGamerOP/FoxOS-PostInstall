@@ -3,6 +3,7 @@
 . "$PSScriptRoot\lib\TestHelpers.ps1" -Name 'tools'
 $tool = "$script:Repo\tools\Update-KnownFiles.ps1"; $conf = "$script:Tmp\config"; $desk = "$script:Tmp\Desktop"; [void][IO.Directory]::CreateDirectory($conf)
 $settings = Read-JsonFile "$script:AppDir\config\settings.json"; $discord = $settings.AppTweaks.DiscordDebloat; $reg = @($settings.Browsers | Where-Object Key -eq 'chrome')[0].TweakScripts[0]
+function Get-ConfigState { return (@(Get-ChildItem -LiteralPath "$script:AppDir\config" -File | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join "`n") }; $state = Get-ConfigState
 foreach ($f in $discord, $reg) { [void][IO.Directory]::CreateDirectory((Split-Path "$desk\$f")); Set-Content -LiteralPath "$desk\$f" -Value 'first' }
 function Run-Tool { $o = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool -ConfigDir $conf -LocalOnly @args 2>&1 | ForEach-Object { "$_" }); $script:Code = $LASTEXITCODE; return ($o -join "`n") }
 function Get-List { return (Read-JsonFile "$conf\desktop-files.json") }
@@ -14,6 +15,6 @@ Is 'a changed script: both versions are known, older images have the first one' 
 Is 'the other one is as before' (Get-List).$reg $first
 Set-Content -LiteralPath "$script:Tmp\readme.txt" -Value 'x'; $out = Run-Tool "$script:Tmp\readme.txt"
 Ok 'something that is no driver: a plain sentence, nothing changed' ($script:Code -eq 1 -and $out.Trim() -eq 'That didn''t work: readme.txt is not a driver (.exe)' -and -not (Test-Path -LiteralPath "$conf\nvidia-drivers.json"))
-Is 'the project itself is untouched' $(if (Test-Path -LiteralPath "$script:Repo\.git") { @(& git.exe -C $script:Repo status --porcelain -- PostInstall/config) -join ', ' }) ''
+Is 'the project itself is untouched' (Get-ConfigState) $state
 
 Complete-Tests
