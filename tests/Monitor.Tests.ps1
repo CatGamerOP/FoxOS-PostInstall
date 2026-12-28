@@ -156,7 +156,8 @@ Set-Content -LiteralPath "$W\egg\in\a.inf" -Value "[Version]`r`nCatalogFile.NTam
 Ok 'signed? not without a catalog, and not with one that is no signature' (-not (Test-MicrosoftSignedInf "$W\egg\in\C27.inf") -and -not (Test-MicrosoftSignedInf "$W\egg\in\a.inf"))
 $realSigner = ${function:Get-FileSigner}; function Get-FileSigner { param($Path) return [pscustomobject]@{ Valid = $true; By = $script:By } }
 $got = foreach ($script:By in 'Samsung Electronics CO., LTD.', 'Microsoft Windows Hardware Compatibility Publisher') { Test-MicrosoftSignedInf "$W\egg\in\a.inf" }; Is 'signed: only by Microsoft''s hardware program counts, Windows asks about all others' "$got" 'False True'; ${function:Get-FileSigner} = $realSigner
-$real = Get-ChildItem "$env:windir\System32\CatRoot\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}" -Filter *.cat -ErrorAction SilentlyContinue | Where-Object { (Get-FileSigner $_.FullName).By -eq 'Microsoft Windows Hardware Compatibility Publisher' } | Select-Object -First 1
+# (Only those of drivers that were added: Windows' own are thousands, and none of them would do. A server may have no such driver.)
+$real = Get-ChildItem "$env:windir\System32\CatRoot\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}" -Filter oem*.cat -ErrorAction SilentlyContinue | Where-Object { (Get-FileSigner $_.FullName).By -eq 'Microsoft Windows Hardware Compatibility Publisher' } | Select-Object -First 1
 $signed = [bool]$real; if ($signed) { Copy-Item -LiteralPath $real.FullName -Destination "$W\egg\in\ASUS XG27.cat"; Set-Content -LiteralPath "$W\egg\in\b.inf" -Value "[Version]`r`nCatalogFile = ASUS XG27.cat   ; a name with a space"; Ok "signed by Microsoft's hardware program" (Test-MicrosoftSignedInf "$W\egg\in\b.inf") }
 
 # ---------------- what an .inf says: its color profile, and whether it brings a program along
