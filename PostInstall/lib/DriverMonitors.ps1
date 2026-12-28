@@ -250,11 +250,14 @@ function Select-ColorProfile {
     return [pscustomobject]@{ Names = $names; Name = $(if ($own.Count) { $own[-1] } elseif ($names.Count) { $names[-1] } else { '' }); ByHand = $own.Count -gt 0; Hdr = [string]($Hdr | Where-Object { $_ } | Select-Object -Last 1) }
 }
 
-# Is there another color profile with the name of this file already?
+# Is there another color profile with the name of this file already? -Also: others that will be there.
 function Test-ProfileNameTaken {
-    param([Parameter(Mandatory)][string]$File)
-    $there = Join-Path $script:ColorFolder (Split-Path $File -Leaf)
-    return (Test-Path -LiteralPath $there) -and (Get-FileHash -LiteralPath $there -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash
+    param([Parameter(Mandatory)][string]$File, [string[]]$Also = @())
+    $name = Split-Path $File -Leaf; $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash
+    foreach ($f in @(Join-Path $script:ColorFolder $name) + @($Also | Where-Object { $_ -and (Split-Path $_ -Leaf) -eq $name })) {
+        if ((Test-Path -LiteralPath $f) -and (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $hash) { return $true }
+    }
+    return $false
 }
 
 # Does a monitor have this very color profile (for everybody)? What counts is the content, not the name.
@@ -360,15 +363,19 @@ function Get-MonitorInfProblem {
 }
 
 # The .inf files of a monitor's package that are for the item's monitors, and for no other model: a package can hold those of many, even several
-# for one ID. The list names the right one. (From the Update Catalog there is only one.)
+# for one ID. The list names the right one. (From the Update Catalog there is only one.) A few packages have more than one with that name, for
+# older versions of Windows or another input of the monitor: then version and date tell which one the list means.
 function Select-MonitorInfs {
     param([Parameter(Mandatory)]$Item, $Infs, $Target)
-    foreach ($i in $Infs) {
-        foreach ($t in $(if ($Target) { $Target } else { @($Item.Targets) })) {
+    $take = @(foreach ($t in $(if ($Target) { $Target } else { @($Item.Targets) })) {
             $p = if ($Item.Monitors) { $Item.Monitors[$t.PnpId] }
-            if ((Test-InfDrives -Inf $i -Device $t) -and (-not $p -or $p.Inf -eq (Split-Path $i.Path -Leaf))) { $i; break }
-        }
-    }
+            $fit = @($Infs | Where-Object { (Test-InfDrives -Inf $_ -Device $t) -and (-not $p -or $p.Inf -eq (Split-Path $_.Path -Leaf)) })
+            if ($p -and $fit.Count -gt 1) {
+                $fit = $fit | Sort-Object @{ e = { "$($_.Version) $(if ($_.Date) { $_.Date.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) })" -eq "$($p.Version) $($p.Date)" }; Descending = $true }, @{ e = { $_.Date }; Descending = $true } | Select-Object -First 1
+            }
+            $fit | ForEach-Object Path
+        })
+    return @($Infs | Where-Object { $take -contains $_.Path })
 }
 
 # Only the color profile of a monitor's package. The .inf isn't installed then, so Windows doesn't check the profile either: it has to be the

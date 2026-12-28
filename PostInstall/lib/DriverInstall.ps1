@@ -515,7 +515,7 @@ function Install-DriverItem {
                             $twin = $devices | Where-Object { $d = $_; $d.Category -eq 'Monitor' -and @($use | Where-Object { (Test-InfDrives -Inf $_ -Device $d) -and "$($Item.Peers[$d.PnpId].Url) $($Item.Peers[$d.PnpId].Inf)" -ne "$($Item.Url) $(Split-Path $_.Path -Leaf)" }).Count } | Select-Object -First 1
                             if (-not $colorOnly -and $twin) { $colorOnly = "Windows would give its driver to another model as well ($($twin.Name))" }
                         }
-                        $taken = $use | ForEach-Object { Get-InfProfileFiles $_.Path } | Where-Object { Test-ProfileNameTaken $_ } | Select-Object -First 1
+                        $icms = @($use | ForEach-Object { Get-InfProfileFiles $_.Path }); $taken = $icms | Where-Object { Test-ProfileNameTaken $_ -Also $icms } | Select-Object -First 1
                         if (-not $colorOnly -and $taken) { $colorOnly = "its driver would replace another color profile that is called $(Split-Path $taken -Leaf) too" }
                         if ($colorOnly) { break }
                     }
