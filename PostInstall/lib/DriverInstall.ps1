@@ -41,7 +41,7 @@ function Expand-SelfExtractingExe {
     $tar = Join-Path $env:windir 'System32\tar.exe'
     if (Test-Path -LiteralPath $tar) { $tools.Add(@($tar, ('-xf "{0}" -C "{1}"' -f $Exe, $Destination))) }
     foreach ($z in @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe")) {
-        if (Test-Path -LiteralPath $z) { $tools.Add(@($z, ('x -y "-o{1}" "{0}"' -f $Exe, $Destination))); break }
+        if (Test-Path -LiteralPath $z) { $tools.Add(@($z, ('x -y -px "-o{1}" "{0}"' -f $Exe, $Destination))); break }   # (-px: some password, or it waits for one where nobody sees it)
     }
     foreach ($t in $tools) {
         if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue }

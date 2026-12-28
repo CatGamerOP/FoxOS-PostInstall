@@ -87,6 +87,7 @@ Is 'known by its colors: the title is what the monitor calls itself, with the ma
 Is '... which can be nothing' (Look (Called (Mon 'GSM5B7F') '' $wide)) 'LG monitor + color profile [LG] MONITOR\GSM5B7F'
 Is '... nothing that fits surely: nothing is offered' (Look (Called (Mon 'GSM5B7F') 'LG ULTRAGEAR' $nano)) ''
 Is 'the title: the maker once, and the name of this monitor' (Look (Called (Mon 'PHLC156') 'PHL 273V7' $srgb)) 'Philips 273V7 + color profile [Philips] MONITOR\PHLC156'
+Is '... and all of its name' (Look (Called (Mon 'GSM5B7F') 'LG HDR 4K' $wide)) 'LG HDR 4K + color profile [LG] MONITOR\GSM5B7F'
 Is 'entries that are not right are left out' (Look (Called (Mon 'HTT0001') 'Bad' $wide)) ''
 $script:Lists.XXX = @((Pack 'Model1' 'XXX0001' 'https://xxx/1.zip')); $x = Called (Mon 'XXX0001') 'Model1' $wide
 Is 'GitHub gives no answer: nothing is offered' (Look $x) ''
@@ -114,8 +115,9 @@ Is '... and remembered: nobody is told later that there was nothing' "$($script:
 $twins = @((Called (Mon 'AOC2402') '24G2W1G4' $srgb), (Mon 'AOC2402' -At '2')); $script:Infos[$twins[1].PnpId] = @('24B2W1', $srgb)
 $script:Lists.AOC = @((Pack '24G2' 'AOC2402' 'https://aoc/1' -Says '24G2W1G4' -Colors $srgb), (Pack '24B2' 'AOC2402' 'https://aoc/2' -Says '24B2W1' -Colors $srgb -Date '2025-01-01')); $script:MonitorLists = @{}
 $pc = [pscustomobject]@{ CpuVendor = 'Other'; HasNvidia = $true; HasAmdGpu = $false; Devices = $twins }; $offer = { @(Select-MatchingDrivers -Items @(Get-MonitorDriverItems -Devices $twins -Cfg $cfg 6>$null) -Hw $pc 6>$null | ForEach-Object { "$($_.Title): $(@($_.Targets | ForEach-Object PnpId) -join ' ')" } | Sort-Object) -join ' | ' }
-Is 'one ID, two models: two packages' (& $offer) 'AOC 24B2W1 + color profile: DISPLAY\AOC2402\2 | AOC 24G2W1G4 + color profile: DISPLAY\AOC2402\1'
-$script:Lists.AOC = @($script:Lists.AOC[0]); $script:MonitorLists = @{}; Is '... only one of them is known: nothing for the other' (& $offer) 'AOC 24G2W1G4 + color profile: DISPLAY\AOC2402\1'
+Is 'one ID, two models: to each its own color profile' (& $offer) 'AOC 24B2W1 (color profile only): DISPLAY\AOC2402\2 | AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
+$script:Lists.AOC = @($script:Lists.AOC[0]); $script:MonitorLists = @{}; Is '... only one of them is known: nothing for the other' (& $offer) 'AOC 24G2W1G4 (color profile only): DISPLAY\AOC2402\1'
+$script:HasProfile = @('24G2.icm'); Is '... and not offered again when it is there' (& $offer) ''; $script:HasProfile = @()
 $cat = New-DriverItem -Title 'ASUS monitor' -Version '1.0.0.5' -Date ([datetime]'2025-01-01') -Url 'https://x/y.cab' -Source 'catalog' -Category 'Monitor'; $cat.HardwareIds = @('MONITOR\AUS27FD')
 Is 'a newer one in the catalog wins' (@(Select-MatchingDrivers -Items ($items + $cat) -Hw $hw 6>$null | ForEach-Object Source) -join ' ') 'catalog'
 
@@ -200,7 +202,7 @@ Is 'the file for this monitor is gone: nothing, the others are for other models'
 $known = Pack 'PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip' $false -Sha $sha.AUS27FD
 Is 'the list says already that Windows refuses it: not even tried' (Install $true 0 $known) "OK Driver: ASUS PG27AQDM (color profile only) 1.0.0.0: $m`: color profile AUS27FD.icm (Windows doesn't accept its driver, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 $other = $two[2]; $script:Infos[$other.PnpId] = @('VG249Q', $wide)
-Is 'another model with the same ID is connected: only the color profile, Windows would give the driver to both' (Install $true -Devs @($asus, $other)) "OK $t`: $m`: color profile AUS27FD.icm (Windows would give its driver to another model as well ($m), so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
+Is 'another model with the same ID is connected: only the color profile, Windows would give the driver to both' (Install $true -Devs @($asus, $other)) "OK $($t.Replace(' + color profile', ' (color profile only)'))`: $m`: color profile AUS27FD.icm (Windows would give its driver to another model as well ($m), so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 $script:Refuses = '*'; Is 'Windows refuses the color profile' (Install $false) "Failed $t`: $unsigned. $m`: Windows didn't take it`npnputil: `nset by the app:"; $script:Refuses = ''
 # Two monitors in one package: each gets its own file, and the result speaks of both.
 $both = @($asus, (Called $two[1] 'PG27AQDP' $wide)); $rows = @($row, $row2)

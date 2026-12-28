@@ -42,7 +42,7 @@ $script:E=@(); Add 1 '' "$($y-9)-05-05" 1 @('MONITOR\AUS27FD') 'AMD64' $W10; Is 
 Is '... no update for one that has its driver' (Go (& $mon 'ASUS' '1.0.0.0' "$($y-9)-05-05")) '|up:1 none:0 open:0'
 # ... another model with the same ID: the catalog's names have to fit too
 $realInfo=${function:Get-MonitorInfo}; function Get-MonitorInfo { param($PnpId) return [pscustomobject]@{ Name='24B1W'; Colors=$null } }; $aoc=Dev 'Generic PnP Monitor' 'DISPLAY\AOC2401\1' @('MONITOR\AOC2401') @('*PNP09FF') -Prov 'Microsoft' -Ver '10.0.26100.1' -Date '2006-06-21' -Inf monitor.inf
-$look=${function:Get-WebTexts}; function Get-WebTexts { param([string[]]$Urls,[int]$AtOnce,[int]$TimeoutSec) $o=& $look -Urls $Urls; foreach($u in @($o.Keys)){ $o[$u].Text=$o[$u].Text -replace 'Made-up chip',$(if($u -match 'updateid=00000001'){'AOC 24G1WG4'}else{'AOC 24B1W1'}) }; return $o }
+$look=${function:Get-WebTexts}; function Get-WebTexts { param([string[]]$Urls,[int]$AtOnce,[int]$TimeoutSec) $o=& $look -Urls $Urls; foreach($u in @($o.Keys)){ $o[$u].Text=$o[$u].Text -replace 'Made-up chip',$(if($u -match 'updateid=00000001'){'AOC 24G1WG4'}else{'AOC 24B1W'}) }; return $o }
 $script:E=@(); Add 1 '1.0.0.0' "$($y-3)-05-05" 1 @('MONITOR\AOC2401'); Is 'monitor: another model''s driver, same ID' (Go $aoc) '|up:0 none:1 open:0'
 Add 2 '1.0.0.0' "$($y-5)-05-05" 2 @('MONITOR\AOC2401'); Is 'monitor: ... next to its own, which is older' "$(Go $aoc) $($script:Last.Items[0].Url)" '1.0.0.0|up:0 none:0 open:0 https://x/1.0.0.0-2.cab'
 Set-Item function:Get-WebTexts $look; Set-Item function:Get-MonitorInfo $realInfo
