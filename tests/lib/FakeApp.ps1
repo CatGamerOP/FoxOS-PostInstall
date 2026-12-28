@@ -79,7 +79,7 @@ function Start-App {
     $global:Trace = New-Object Collections.Generic.List[string]; $global:End = $null; $global:LeftOn = ''; $global:Autostart = @('mine')
     Get-ChildItem -LiteralPath $global:Desktop | Remove-Item -Force
     if ($OldPage) { Set-Content -LiteralPath "$global:Desktop\FoxOS - what is left.html" -Value 'last week' }
-    $all = @(& "$app\_$Kind.ps1" -NoUpdate @With *>&1); $script:Exit = $LASTEXITCODE; $script:Said = ($all | Out-String)
+    $all = @(& "$app\_$Kind.ps1" -NoUpdate @With *>&1); $script:Exit = $LASTEXITCODE; $script:Said = ($all | Out-String -Width 4096)   # (as wide as it takes: GitHub's console has 80 columns)
     $script:Errors = @($all | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_ $($_.InvocationInfo.PositionMessage)" }) -join "`n"
     $script:Forbidden = @($global:Trace | Where-Object { $_ -like 'FORBIDDEN*' }) -join "`n"
 }

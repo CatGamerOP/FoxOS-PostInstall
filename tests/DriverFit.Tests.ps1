@@ -65,13 +65,13 @@ function Get-ModelIds {
     $str = @{}
     foreach ($k in @($sec.Keys | Where-Object { $_ -eq 'strings' -or $_ -like 'strings.*' } | Sort-Object)) { foreach ($l in $sec[$k]) { $a, $b = $l.Split('=', 2); if ($b -and -not $str.ContainsKey($a.Trim().Trim('"'))) { $str[$a.Trim().Trim('"')] = [regex]::Match($b, '^\s*"?([^"]*)').Groups[1].Value.Trim() } } }
     $fill = { param($s) if ($s.Contains('%')) { [regex]::Replace($s, '%([^%\s]+)%', { param($m) if ($str.ContainsKey($m.Groups[1].Value)) { $str[$m.Groups[1].Value] } else { $m.Value } }) } else { $s } }
-    $build = [Environment]::OSVersion.Version.Build
+    $build = [Environment]::OSVersion.Version.Build; $kind = [int](Get-CimInstance Win32_OperatingSystem).ProductType   # 1: Windows for PCs, 2 and 3: Windows Server (GitHub's)
     foreach ($l in $sec['manufacturer']) {
         $p = @((& $fill $l.Substring($l.IndexOf('=') + 1)).Split(',') | ForEach-Object { $_.Trim().Trim('"') })
         $fits = @(foreach ($o in $p | Select-Object -Skip 1) {
                 $d = $o.Split('.'); if ($d[0] -ne "NT$me") { continue }
                 $v = @(foreach ($i in 1..5) { $x = 0; if ($d.Count -gt $i) { [void][int]::TryParse(($d[$i] -replace '^0x'), [ref]$x) }; $x })   # version, version, kind of Windows, edition, build
-                if ($v[0] * 1000 + $v[1] -gt 10000 -or $v[2] -gt 1 -or $v[4] -gt $build) { continue }
+                if ($v[0] * 1000 + $v[1] -gt 10000 -or $v[2] -notin 0, $kind -or $v[4] -gt $build) { continue }
                 [pscustomobject]@{ Name = "$($p[0]).$o"; Rank = '{0:D3}{1:D3}{2:D7}{3}' -f $v[0], $v[1], $v[4], $v[2] }
             })
         $n = if ($fits) { ($fits | Sort-Object Rank -Descending | Select-Object -First 1).Name } else { continue }
