@@ -101,7 +101,27 @@
   ],
 
   "Monitors": {
-    "ListUrl": "https://raw.githubusercontent.com/CatGamerOP/FoxOS-PostInstall/main/monitors/{0}.json"
+    "ListUrl": "https://raw.githubusercontent.com/CatGamerOP/FoxOS-PostInstall/main/monitors/{0}.json",
+    "Makers": {
+      "ACI": { "Name": "ASUS", "Url": "https://www.asus.com/support/download-center/" },
+      "ACR": { "Name": "Acer", "Url": "https://www.acer.com/us-en/support/drivers-and-manuals" },
+      "AOC": { "Name": "AOC", "Url": "https://www.aoc.com/us/drivers-downloads" },
+      "AOP": { "Name": "Acer", "Url": "https://www.acer.com/us-en/support/drivers-and-manuals" },
+      "AUS": { "Name": "ASUS", "Url": "https://www.asus.com/support/download-center/" },
+      "BNQ": { "Name": "BenQ", "Url": "https://www.benq.com/en-us/support/downloads-faq/download-search.html" },
+      "DEL": { "Name": "Dell", "Url": "https://www.dell.com/support/home/en-us" },
+      "ENC": { "Name": "EIZO", "Url": "https://www.eizo.com/support/" },
+      "GBT": { "Name": "Gigabyte", "Url": "https://www.gigabyte.com/Support" },
+      "GSM": { "Name": "LG", "Url": "https://www.lg.com/uk/support/product-support/" },
+      "HPN": { "Name": "HP", "Url": "https://support.hp.com/us-en/drivers" },
+      "HWP": { "Name": "HP", "Url": "https://support.hp.com/us-en/drivers" },
+      "IVM": { "Name": "iiyama", "Url": "https://iiyama.com/gl_en/support" },
+      "LEN": { "Name": "Lenovo", "Url": "https://support.lenovo.com/us/en" },
+      "MSI": { "Name": "MSI", "Url": "https://www.msi.com/support" },
+      "PHL": { "Name": "Philips", "Url": "https://www.usa.philips.com/c-s/support" },
+      "SAM": { "Name": "Samsung", "Url": "https://www.samsung.com/us/support/downloads/" },
+      "VSC": { "Name": "ViewSonic", "Url": "https://www.viewsonic.com/us/support" }
+    }
   },
 
   "Nvidia": {
@@ -195,12 +215,12 @@
     },
     { "Key": "step5", "Step": "5", "Title": "Update the remaining drivers (motherboard, monitor, Realtek audio)", "Url": "{BoardSupportUrl}",
       "Details": [
-        "The Drivers tab already installs the chipset driver and what it finds for your devices on the motherboard's site and in the Microsoft Update Catalog. What is left:",
+        "The Drivers tab already installs the chipset driver, what it finds for your devices on the motherboard's site and in the Microsoft Update Catalog, and your monitor's driver with its color profile. What is left:",
         "",
         "- On your motherboard's support page (the Open button) look for:",
         "    Intel boards: Management Engine, Serial IO and HID drivers, if a device still has none (a step of its own lists those devices)",
         "    AMD boards: USB ITE (your board may not have it)",
-        "- Get your monitor's driver from the monitor maker's website if it has one: it imports your monitor's color profile.",
+        "{Monitors}",
         "- If you plug headphones into the motherboard's minijack ports, update the Realtek Audio driver too."
       ]
     },

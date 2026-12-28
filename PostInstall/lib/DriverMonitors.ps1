@@ -69,12 +69,12 @@ function Get-ModelMatch {
 }
 
 # What to call a downloaded package: not every address ends in a file name. (Another address, another name, so that an older one isn't
-# taken for it. Only Samsung's are programs that unpack themselves.)
+# taken for it. Samsung's are programs that unpack themselves, some of BenQ's are .7z or .rar.)
 function Get-MonitorFileName {
     param([Parameter(Mandatory)]$Package)
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $tag = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$Package.Url)), 0, 4) -replace '-' } finally { $sha.Dispose() }
-    return "monitor-$(@($Package.Ids)[0])-$tag$(if (([uri]$Package.Url).AbsolutePath -match '\.exe$') { '.exe' } else { '.zip' })"
+    return "monitor-$(@($Package.Ids)[0])-$tag.$(if (([uri]$Package.Url).AbsolutePath -match '\.(exe|7z|rar)$') { $Matches[1].ToLowerInvariant() } else { 'zip' })"
 }
 
 # The packages from the makers' websites for the monitors in -Devices that run on Windows' own driver. -Cfg: Monitors in config\settings.json.
@@ -96,12 +96,23 @@ function Get-MonitorDriverItems {
         if ($items.Contains($p.Url)) { $items[$p.Url].HardwareIds += "MONITOR\$id"; continue }
         $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
         $title = if ($words) { "$(($p.Name -split ' ')[0]) $($name -replace '^\p{L}+\s+(?=\S*\d)')" } else { $p.Name }   # "PHL 273V7": Philips 273V7
-        $it = New-DriverItem -Title "$title$(if ($p.Driver) { if ($p.Profile) { ' with its color profile' } } else { ' color profile' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source ($p.Name -split ' ')[0] -Category 'Monitor'
+        $it = New-DriverItem -Title "$title$(if ($p.Driver) { if ($p.Profile) { ' + color profile' } } else { ' (color profile only)' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source ($p.Name -split ' ')[0] -Category 'Monitor'
         $it.HardwareIds = @("MONITOR\$id")
         $it | Add-Member -NotePropertyName Monitor -NotePropertyValue $p
         $items[$p.Url] = $it
     }
     return @($items.Values)
+}
+
+# The monitors that run on Windows' own driver and have no color profile, and the support page of their maker (-Cfg): Name, Maker, Url.
+# -Covered: PnpIds of those a driver was found for. (The panel of a laptop has no such page.)
+function Get-MonitorsWithoutDriver {
+    param($Devices, [string[]]$Covered = @(), [Parameter(Mandatory)]$Cfg)
+    foreach ($d in @($Devices | Where-Object { $_.Category -eq 'Monitor' -and $_.State -eq 'Generic' -and $Covered -notcontains $_.PnpId })) {
+        $id = Get-MonitorId $d
+        $maker = if ($id) { $Cfg.Makers.($id.Substring(0, 3)) }
+        if ($maker -and -not (Get-MonitorColorProfile $d.PnpId).Names.Count) { [pscustomobject]@{ Name = ($d.Name -replace ' \(monitor\)$'); Maker = $maker.Name; Url = $maker.Url } }
+    }
 }
 
 # ---------------------------------------------------------------- color profiles

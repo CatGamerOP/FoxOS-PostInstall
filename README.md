@@ -13,6 +13,8 @@ A script with a small window that does the FoxOS post-install guide (steps 3-14)
   outdated drivers (Intel ME, Serial IO, LAN, Wi-Fi, Bluetooth, sound, monitor...) are looked up by hardware ID on the
   motherboard's site and in the Microsoft Update Catalog, and only drivers newer than the installed ones are offered. After
   installing it scans again for devices that only show up then, until every new one has its driver
+- gives your monitor its maker's driver and color profile (ASUS, LG, Samsung, AOC, Philips, MSI and others). A color profile you have
+  picked yourself stays
 - installs a browser, the FoxOS stripped NVIDIA driver (downloaded from the FoxOS Google Drive folder) or NVCleanstall,
   NVIDIA Control Panel and the FoxOS Main driver profile. Only drivers that support your card are offered; GTX 900 and 10
   cards get NVIDIA's own newest driver for them

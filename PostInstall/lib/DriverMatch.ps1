@@ -167,7 +167,7 @@ function Test-UnaskedChange {
 function Get-DriverCatalog {
     param([Parameter(Mandatory)]$Hw, [Parameter(Mandatory)]$Monitors, [switch]$Offline)   # -Monitors: Monitors in config\settings.json
     $items = New-Object System.Collections.Generic.List[object]
-    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @(); NotNeeded = @{} }   # NotNeeded: address of a package -> why this PC doesn't need it
+    $status = [pscustomobject]@{ Ok = $false; Message = ''; SupportUrl = ''; Uncovered = @(); UpToDate = @(); Unchecked = @(); Monitors = @(); NotNeeded = @{} }   # NotNeeded: address of a package -> why this PC doesn't need it; Monitors: those nothing was found for
     $listed = 0
 
     if (-not $Offline -and $Hw.CpuVendor -eq 'AMD') {
@@ -221,6 +221,10 @@ function Get-DriverCatalog {
     }
 
     $matched = @(Select-MatchingDrivers -Items $items -Hw $Hw -Status $status)
+    if (-not $Offline) {
+        $status.Monitors = @(Get-MonitorsWithoutDriver -Devices $Hw.Devices -Covered @($matched | ForEach-Object { $_.Targets } | ForEach-Object { $_.PnpId }) -Cfg $Monitors)
+        if ($status.Monitors) { Write-Log "No driver found for: $(@($status.Monitors | ForEach-Object { "$($_.Name) (monitor by $($_.Maker))" }) -join ', ')" }
+    }
     if ($look -and $look.UpToDate) {
         $names = @($look.UpToDate | ForEach-Object { "$($_.Name) $($_.DriverVersion)" } | Select-Object -Unique | Where-Object { $status.UpToDate -notcontains $_ })
         if ($names) { Write-Log ('Up to date with the Update Catalog: ' + ($names -join ', ')) 'Ok' }

@@ -1,0 +1,4 @@
+# Packages of monitor makers whose websites refuse programs (Acer, Gigabyte, Dell, iiyama...), for tools\Update-MonitorList.ps1 -Maker ByHand.
+# One per line: maker and model, a tab, and the address behind the Download button of the monitor's driver on the maker's own website.
+Acer XB271HU	https://global-download.acer.com/GDFiles/Driver/Monitor/Monitor_Acer_1.0_W7x86W7x64W8x86W8x64_A.zip?acerid=635847991807540541&Step1=MONITOR&Step2=PREDATOR&Step3=XB271HU&OS=ALL&LC=en&BC=ACER&SC=PA_6
+Acer XV272U X	https://global-download.acer.com/GDFiles/Driver/Monitor/Monitor_Acer_1.0_W7x86W7x64W8x86W8x64W81x86W81x64W10x86W10x64_A.zip?acerid=637493098274594948&Step1=MONITOR&Step2=XV%20SERIES&Step3=XV272UX&OS=ALL&LC=en&BC=ACER&SC=PA_6

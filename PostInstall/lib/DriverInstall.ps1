@@ -16,9 +16,20 @@ function Expand-DriverArchive {
         if ($LASTEXITCODE -ne 0) { throw "expand.exe could not unpack $Zip (exit code $LASTEXITCODE)" }
         return $dest
     }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $dest)
+    Expand-ZipFile -Zip $Zip -Destination $dest
     return $dest
+}
+
+# .NET is strict about zips (Acer's have a folder with data in it); Windows' own tar.exe isn't.
+function Expand-ZipFile {
+    param([Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Destination)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    try { [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Destination) }
+    catch {
+        if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force }
+        [void][IO.Directory]::CreateDirectory($Destination)
+        if ((Invoke-Program -FilePath "$env:windir\System32\tar.exe" -Arguments ('-xf "{0}" -C "{1}"' -f $Zip, $Destination) -Hidden -TimeoutMinutes 5) -ne 0) { throw }
+    }
 }
 
 # Self-extracting installers (Realtek's Install_PCIE_Win11_*.exe is a 7-Zip archive around Setup.exe and
@@ -206,18 +217,24 @@ function Get-DriverInstallPlan {
         '.msi' { return [pscustomobject]@{ Kind = 'Msi'; Path = $File; Args = $(if ($Silent) { '/qn /norestart' } else { '/norestart' }); Folder = '' } }
         '.zip' { }
         '.cab' { }
+        { $_ -in '.7z', '.rar' } {
+            $dir = Expand-SelfExtractingExe -Exe $File -Destination (Join-Path $script:WorkRoot "Extract\$([IO.Path]::GetFileNameWithoutExtension($File) -replace '[^\w.\-]', '_')")
+            $folders = @(if ($dir) { Select-DriverInfFolders -Root $dir })
+            if ($folders) { return (New-InfPlan -Root $dir -Folders $folders) }
+            return [pscustomobject]@{ Kind = 'None'; Path = $File; Args = "couldn't take a driver out of $([IO.Path]::GetFileName($File))"; Folder = '' }
+        }
         default { return [pscustomobject]@{ Kind = 'None'; Path = $File; Args = "don't know how to install $ext files"; Folder = '' } }
     }
 
     $dir = Expand-DriverArchive -Zip $File
     $known = Find-KnownInstaller -Folder $dir
     $folders = @(Select-DriverInfFolders -Root $dir)
-    # A zip with only a self-extracting installer inside (Realtek's network drivers) or, for a monitor, another zip (ASUS): unpack that too.
+    # A zip with only a self-extracting installer inside (Realtek's network drivers) or, for a monitor, another archive (ASUS): unpack that too.
     if (-not $folders -and -not $known -and $script:PreferInfCategories -contains $Category) {
-        $inner = @(Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.exe' -or ($Category -eq 'Monitor' -and $_.Extension -eq '.zip') } | Sort-Object Length -Descending | Select-Object -First 3)
+        $inner = @(Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.exe' -or ($Category -eq 'Monitor' -and $_.Extension -in '.zip', '.7z', '.rar') } | Sort-Object Length -Descending | Select-Object -First 3)
         foreach ($e in $inner) {
             $to = Join-Path $e.DirectoryName ($e.BaseName + '_unpacked')
-            $sub = if ($e.Extension -eq '.zip') { try { [IO.Compression.ZipFile]::ExtractToDirectory($e.FullName, $to); $to } catch { Write-Log "$($e.Name) in the package couldn't be unpacked: $($_.Exception.Message)" 'Warn' } } else { Expand-SelfExtractingExe -Exe $e.FullName -Destination $to }
+            $sub = if ($e.Extension -eq '.zip') { try { Expand-ZipFile -Zip $e.FullName -Destination $to; $to } catch { Write-Log "$($e.Name) in the package couldn't be unpacked: $($_.Exception.Message)" 'Warn' } } else { Expand-SelfExtractingExe -Exe $e.FullName -Destination $to }
             if ($sub) { $folders = @(Select-DriverInfFolders -Root $sub); if ($folders) { $dir = $sub; break } }
         }
     }

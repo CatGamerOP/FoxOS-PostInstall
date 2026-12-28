@@ -216,6 +216,17 @@ Try-Source 'Microsoft Update Catalog' {
     if (-not @($r.Rows).Count) { throw 'found nothing for a common network chip' }
     "$($r.Total) drivers for a common network chip"
 }
+# Monitors: the lists on GitHub, and 30 packages of each maker, others every week. Makers rename a file now and then; when many are gone, the list
+# has to be made anew.
+foreach ($p in $settings.Monitors.Makers.PSObject.Properties) { $links[[string]$p.Value.Url] = "support page for $($p.Value.Name) monitors" }
+foreach ($f in Get-ChildItem -LiteralPath "$repo\monitors" -Filter *.json -ErrorAction SilentlyContinue) {
+    Try-Source "monitor drivers: the list $($f.Name) on GitHub" { $l = @(Get-WebJson -Url ($settings.Monitors.ListUrl -f $f.BaseName) | ForEach-Object { $_ }); if (-not $l.Count) { throw 'it is empty' }; "$($l.Count) packages" }
+    $all = @(Read-JsonFile $f.FullName | ForEach-Object { $_ } | ForEach-Object Url | Select-Object -Unique); $week = [int][math]::Floor((Get-Date).ToUniversalTime().Subtract([datetime]'2026-01-01').TotalDays / 7)
+    $some = @(for ($i = 0; $i -lt [math]::Min(30, $all.Count); $i++) { $all[($week * 30 + $i) % $all.Count] })
+    $a = Get-Answers -Urls $some; $lost = @($some | Where-Object { $a[$_].State -eq 'gone' }); $busy = @($some | Where-Object { $a[$_].State -in 'unclear', 'refused' })
+    $what = "monitor drivers of $($settings.Monitors.Makers.($f.BaseName).Name) ($($f.BaseName)): $($lost.Count) of $($some.Count) gone"
+    if ($lost.Count -gt $some.Count / 5) { Note $what 'gone' "make the list anew with tools\Update-MonitorList.ps1: $($lost[0])" } elseif ($busy.Count -gt $some.Count / 2) { Note $what 'unclear' "$($a[$busy[0]].Why): $($busy[0])" } else { Note $what 'ok' }
+}
 Try-Source 'time zone' { $z = Get-TimeZoneFromIp; if (-not $z) { throw 'neither service answered' }; $z.WindowsId }
 
 # ---------------- ask for all of these addresses

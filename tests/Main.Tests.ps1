@@ -76,6 +76,18 @@ $rtx = [pscustomobject]@{ Name = 'NVIDIA GeForce RTX 4070'; Vendor = 'NVIDIA'; P
 Start-App 'customer'; Ok 'a FoxOS driver that fits and is known' ($global:Trace -contains 'window: 1 FoxOS drivers, 0 unfit, 0 unknown, failed False, own ')
 $global:DriverUnknown = $true; Start-App 'customer'; Ok 'one whose SHA-256 is not known is not offered' ($global:Trace -contains 'window: 0 FoxOS drivers, 0 unfit, 1 unknown, failed False, own ' -and $script:Said -match "isn't on the list of FoxOS drivers yet: 621\.35 Game Ready\.exe"); $global:DriverUnknown = $false; $global:Hw.Gpus = @($gtx); $global:Official = $own
 
+# ---- a monitor nothing was found for: its maker's page is in step 5, and only then
+$step5 = { [string]($global:End.Steps | Where-Object Title -like 'Step 5:*').Details }
+Ok 'monitors: nothing about them when all have their driver' ((& $step5) -and (& $step5) -notmatch 'monitor \S+ runs on|\{Monitors\}')
+$global:BareMonitors = @([pscustomobject]@{ Name = 'G27QC'; Maker = 'Gigabyte'; Url = 'https://www.gigabyte.com/Support' }); Start-App 'customer'
+Ok 'monitors: the page of the maker' ((& $step5) -match "Your monitor G27QC runs on Windows' own driver\. Look for its driver on Gigabyte's website: https://www\.gigabyte\.com/Support"); $global:BareMonitors = @()
+
+# ---- AMD graphics: the customer installs that driver, and only then Windows knows the monitor
+$global:Choices.AmdDriverPage = $true; $amd = { [string]($global:End.Steps | Where-Object Title -like '*AMD Adrenalin*').Note }
+Start-App 'customer'; Ok 'AMD: start the app once more when the monitor is not known yet' ((& $amd) -match 'start FoxOS Post-Install once more')
+$global:Hw.Devices = @([pscustomobject]@{ PnpId = 'DISPLAY\AUS27FD\1'; Ids = @('MONITOR\AUS27FD'); Category = 'Monitor'; State = 'Vendor'; Name = 'PG27AQDM' }); Start-App 'customer'
+Ok 'AMD: ... not when it is' ((& $amd) -and (& $amd) -notmatch 'once more'); $global:Hw.Devices = @(); $global:Choices.AmdDriverPage = $false
+
 # ---- the restart that was asked for
 $global:Choices.Reboot = $true; $global:RestartNow = $true
 Start-App 'customer'; Ok 'restart: asked first, then without force, and no finish window' ($global:Trace -contains 'asked: Restart, by itself True' -and $script:Forbidden -eq 'FORBIDDEN shutdown.exe /r /t 0' -and -not $global:End)

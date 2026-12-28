@@ -39,6 +39,24 @@ Is 'FoxOS drivers: every name only once' (@($drivers | Group-Object Name | Where
 $files = Read-JsonFile "$script:AppDir\config\desktop-files.json"
 $runs = @($settings.Browsers | ForEach-Object { $_.TweakScripts }) + @($settings.AppTweaks.DiscordDebloat, $settings.AppTweaks.SpotifyDebloat, $settings.Nvidia.ProfileInspector) + @($settings.Nvidia.ProfileInspectorFiles | ForEach-Object { Join-Path (Split-Path $settings.Nvidia.ProfileInspector -Parent) $_ }) | Where-Object { $_ }
 Is 'every script and tool of the Desktop folders is known (tools\Update-KnownFiles.ps1)' (@($runs | Where-Object { @($files.$_ | Where-Object { $_ -match '^[0-9a-f]{64}$' }).Count -eq 0 }) -join ', ') ''
+# ---------------- the lists of monitor packages (tools\Update-MonitorList.ps1): only from the makers' own servers, and nothing half
+$servers = @{ AUS = 'dlcdnets.asus.com'; ACI = 'dlcdnets.asus.com'; GSM = 'gscs-b2c.lge.com'; SAM = 'downloadcenter.samsung.com'; AOC = 'www.aoc.com'; PHL = 'gz-dlsw.tpv-tech.com'; MSI = 'download.msi.com'; LEN = 'download.lenovo.com'; BNQ = 'esupportdownload.benq.com'; ACR = 'global-download.acer.com'; AOP = 'global-download.acer.com'; GBT = 'download.gigabyte.com'; DEL = 'dl.dell.com' }
+$lists = @(Get-ChildItem -LiteralPath "$script:Repo\monitors" -Filter *.json -ErrorAction SilentlyContinue)
+Ok "monitors: there are lists ($($lists.Count))" ($lists.Count -ge 5)
+foreach ($f in $lists) {
+    $m = $f.BaseName; $bad = @(); $e = $null
+    try { $e = @(Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) } catch { $bad += 'not JSON' }
+    foreach ($x in $e) {
+        $u = try { [uri]$x.Url } catch { $null }
+        if (-not $x.Name -or -not $u -or $u.Scheme -ne 'https' -or $u.Host -ne $servers[$m]) { $bad += "$($x.Name): $($x.Url)" }
+        if (-not @($x.Ids).Count -or @($x.Ids | Where-Object { $_ -cnotmatch '^[A-Z]{3}[0-9A-F]{4}$' }).Count -or -not @($x.Ids | Where-Object { $_.StartsWith($m) }).Count) { $bad += "$($x.Name): IDs $($x.Ids -join ' ')" }
+        if ($x.Driver -isnot [bool] -or (-not $x.Driver -and -not $x.Profile)) { $bad += "$($x.Name): neither a driver nor a color profile" }
+        if ($x.Profile -and ($x.Profile -match '[\\/:*?"<>|]' -or $x.ProfileSha256 -notmatch '^[0-9a-f]{64}$')) { $bad += "$($x.Name): color profile $($x.Profile) $($x.ProfileSha256)" }
+    }
+    Is "monitors: $($f.Name) ($(@($e).Count) packages)" (@($bad | Select-Object -First 5) -join "`n") ''
+}
+foreach ($p in $settings.Monitors.Makers.PSObject.Properties) { Ok "monitors: the maker $($p.Name) has a name and a page" ($p.Name -cmatch '^[A-Z]{3}$' -and $p.Value.Name -and $p.Value.Url -match '^https://') }
+Is 'monitors: every list is for a maker with a page' (@($lists.BaseName | Where-Object { -not $settings.Monitors.Makers.$_ }) -join ' ') ''
 Ok 'autostart pattern works' $(try { [void][regex]::new($settings.AutostartKeep); $true } catch { $false })
 foreach ($g in $settings.Guide) {
     foreach ($n in @($g.Apps)) { if ($n) { Ok "guide step '$($g.Title)' names a known app ($n)" ($apps.Name -contains $n) } }

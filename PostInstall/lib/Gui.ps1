@@ -529,6 +529,9 @@ function Show-PostInstallGui {
     if ($Catalog.Status.Uncovered.Count) {
         $missingText += "`r`nNo driver here fits: " + ($Catalog.Status.Uncovered -join ', ') + ' - check the support page.'
     }
+    if ($Catalog.Status.Monitors.Count) {
+        $missingText += "`r`nNo driver with a color profile found for your monitor: $(@($Catalog.Status.Monitors | ForEach-Object Name) -join ', '). It works without; its maker's page is in the checklist at the end (step 5)."
+    }
     $drvLayout.Controls.Add((New-Label -Text $missingText -MaxWidth (S $wide) -Color $(if ($Catalog.Status.Uncovered.Count) { Get-UiColor 'Bad' } else { Get-UiColor 'Dim' })), 0, 1)
 
     $lv = New-Object Windows.Forms.ListView

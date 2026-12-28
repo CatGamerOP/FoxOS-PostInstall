@@ -9,7 +9,9 @@
     Nothing is started or installed. It asks one page after the other, so the first time takes up to an hour for a maker; what it has read
     is kept (-Cache), so later it only looks at what is new. Start it for several makers at once in windows of their own.
     Afterwards: look at the changes in monitors\ (git diff), run tests\Run-Tests.ps1 -Only Config, and put them on GitHub.
-    Not in here, because their websites refuse programs: Gigabyte (AORUS) and Acer.
+    The websites of Gigabyte (AORUS), Acer, Dell and some others refuse programs. A package of theirs can be added by hand: open the
+    monitor's support page in a browser, copy the address behind its Download button into tools\monitor-addresses.txt, and run this with
+    -Maker ByHand.
 
 .PARAMETER Maker
     One or more of the makers below. Left out: all, one after the other.
@@ -44,17 +46,19 @@ function Say { param([string]$Text) Write-Host "$((Get-Date).ToString('HH:mm:ss'
 # ---------------------------------------------------------------- reading pages
 
 $handler = New-Object Net.Http.HttpClientHandler; $handler.AutomaticDecompression = 'GZip, Deflate'
-$script:Client = New-Object Net.Http.HttpClient($handler); $script:Client.Timeout = [TimeSpan]::FromSeconds(60)
+$script:Client = New-Object Net.Http.HttpClient($handler); $script:Client.Timeout = [TimeSpan]::FromSeconds(90)
 [void]$script:Client.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', $script:UA)
 [void]$script:Client.DefaultRequestHeaders.TryAddWithoutValidation('Accept-Language', 'en-US,en;q=0.9')
 $script:Refused = 0
 # The text of a page, '' when it isn't there. A site that refuses three times in a row doesn't want programs: that ends this maker.
+# -From: the page of the site that links it (some only answer then).
 function Get-Page {
-    param([Parameter(Mandatory)][string]$Url, [int]$PauseMs = 500)
+    param([Parameter(Mandatory)][string]$Url, [int]$PauseMs = 500, [string]$From)
     Start-Sleep -Milliseconds $PauseMs
     for ($try = 1; $try -le 3; $try++) {
         try {
-            $r = $script:Client.GetAsync($Url).GetAwaiter().GetResult(); $code = [int]$r.StatusCode
+            $q = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Get, $Url); if ($From) { $q.Headers.Referrer = [uri]$From }
+            $r = $script:Client.SendAsync($q).GetAwaiter().GetResult(); $code = [int]$r.StatusCode
             if ($r.IsSuccessStatusCode) { $script:Refused = 0; return $r.Content.ReadAsStringAsync().GetAwaiter().GetResult() }
             if ($code -in 401, 403, 429) { $script:Refused++; if ($script:Refused -ge 3) { throw [InvalidOperationException]"$(([uri]$Url).Host) refuses programs ($code)" }; Start-Sleep -Seconds 20; continue }
             if ($code -lt 500) { return '' }
@@ -67,7 +71,13 @@ function Get-Page {
 function Test-Address {
     param([Parameter(Mandatory)][string]$Url)
     Start-Sleep -Milliseconds 200
-    try { $q = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Head, $Url); $r = $script:Client.SendAsync($q).GetAwaiter().GetResult(); $ok = $r.IsSuccessStatusCode; $r.Dispose(); return $ok } catch { return $false }
+    try { $r = $script:Client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult(); $ok = $r.IsSuccessStatusCode; $r.Dispose(); return $ok } catch { return $false }
+}
+# What monitors call themselves, from a public collection (github.com/linuxhw/EDID): Id, Name and Inch of those that begin with -Letters.
+function Get-KnownMonitors {
+    param([Parameter(Mandatory)][string]$Letters)
+    if (-not $script:Collection) { $script:Collection = Get-Page 'https://raw.githubusercontent.com/linuxhw/EDID/master/DigitalDisplay.md' }
+    foreach ($m in [regex]::Matches($script:Collection, "(?m)^\|[^|]*\| ($Letters[0-9A-F]{4}) \| ([^|]*?) *\|[^|]*\| *([\d.]*) *\|")) { [pscustomobject]@{ Id = $m.Groups[1].Value; Name = $m.Groups[2].Value.Trim(); Inch = [double]("0$($m.Groups[3].Value)") } }
 }
 # A web address as a browser would write it: no spaces, tabs or line breaks, &amp; as &.
 function ConvertTo-CleanUrl { param([string]$Url) return ([Net.WebUtility]::HtmlDecode($Url) -replace '[\t\r\n]', '').Trim() -replace ' ', '%20' }
@@ -162,15 +172,53 @@ $makers = [ordered]@{
         }
     }
     MSI = @{
-        # Its website refuses programs, its download server doesn't, and the files are named after the monitor. The names: from a public
-        # collection of what monitors call themselves (github.com/linuxhw/EDID).
+        # Its website refuses programs, its download server doesn't, and the files are named after the monitor.
         Ids = , 'MSI'
         List = {
             $names = New-Object 'Collections.Generic.SortedSet[string]'
-            foreach ($m in [regex]::Matches((Get-Page 'https://raw.githubusercontent.com/linuxhw/EDID/master/DigitalDisplay.md'), '(?m)^\|[^|]*\| MSI[0-9A-F]{4} \| ([^|]+?) *\|')) { $n = $m.Groups[1].Value -replace '^(MSI|Optix)\s+' -replace '\s+', '-'; if ($n -match '\d') { [void]$names.Add($n) } }
+            foreach ($m in Get-KnownMonitors 'MSI') { $n = $m.Name -replace '^(MSI|Optix)\s+' -replace '\s+', '-'; if ($n -match '\d') { [void]$names.Add($n) } }
             foreach ($n in $names) { foreach ($f in "$n-INF", "${n}_INF", "$n-driver", "WHQL-$n", "${n}R-INF", "$n-QD-INF") { @{ Model = ($f -replace '[_-]INF$|-driver$|^WHQL-'); Url = "https://download.msi.com/dvr_exe/monitor/$f.zip" } } }
         }
         Read = $null   # each address is a package itself, or isn't there
+    }
+    BenQ = @{
+        # ZOWIE's monitors all call themselves "ZOWIE XL LCD", so their models are named here: add new ones.
+        Ids = , 'BNQ'
+        List = {
+            $names = New-Object 'Collections.Generic.SortedSet[string]'
+            foreach ($m in Get-KnownMonitors 'BNQ') { $n = $m.Name -replace '^BenQ\s+'; if ($n -match '\d') { [void]$names.Add($n) } }
+            foreach ($n in 'RL2455', 'RL2460', 'RL2755', 'XL2411', 'XL2411K', 'XL2411P', 'XL2411Z', 'XL2420G', 'XL2420T', 'XL2420Z', 'XL2430', 'XL2430T', 'XL2436K', 'XL2536', 'XL2536K', 'XL2540', 'XL2540K', 'XL2540KE', 'XL2540X', 'XL2540X+', 'XL2546', 'XL2546K', 'XL2546S', 'XL2546X', 'XL2546X+',
+                'XL2566K', 'XL2566X', 'XL2566X+', 'XL2586X', 'XL2586X+', 'XL2720', 'XL2720Z', 'XL2730', 'XL2730Z', 'XL2731', 'XL2731K', 'XL2735', 'XL2740', 'XL2746K', 'XL2746S', 'XL2746X', 'XQ2566X', 'XQ2766X') { [void]$names.Add($n) }
+            foreach ($n in $names) { @{ Model = $n; Url = "https://www.benq.com/api/esupport-tm/getFiles/en_gb/$([uri]::EscapeDataString($n))/en_gb,ge_ge" } }
+        }
+        From = 'https://www.benq.com/'
+        Read = { param($Text, $Page)
+            foreach ($d in @((ConvertFrom-Json $Text).response.list.detail | Where-Object { $_.type -eq 'Driver' -and "$($_.Description) $($_.Download)" -match 'whql|driver|dirver' -and $_.Description -notmatch 'Test program|FTDI' })) {
+                if ("$($d.Download)" -match '^https://esupportdownload\.benq\.com/.+\.(zip|7z|rar)$') { @{ Model = $Page.Model; Url = (ConvertTo-CleanUrl $d.Download) } }
+            }
+        }
+    }
+    ByHand = @{
+        # The addresses in monitor-addresses.txt, for makers whose websites refuse programs.
+        Ids = 'ACR', 'AOP', 'GBT', 'DEL', 'IVM', 'ENC', 'HPN', 'HWP', 'VSC'
+        List = {
+            foreach ($l in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'monitor-addresses.txt') -Encoding UTF8) { if ($l -match '^\s*([^#\t][^\t]*?)\s*\t\s*(https://\S+)\s*$') { @{ Model = $Matches[1]; Url = $Matches[2] } } }
+        }
+        Read = $null
+    }
+    Lenovo = @{
+        # The four digits of the ID are Lenovo's number for the kind of machine.
+        Ids = , 'LEN'
+        List = {
+            foreach ($g in Get-KnownMonitors 'LEN' | Where-Object { $_.Inch -ge 19 } | Group-Object Id) {
+                @{ Model = [string](@($g.Group | ForEach-Object { $_.Name -replace '^(LEN|Lenovo)\s+' } | Where-Object { $_ -match '\d' }) + $g.Name)[0]; Url = "https://pcsupport.lenovo.com/us/en/api/v4/mse/getproducts?productId=$($g.Name.Substring(3))" }
+            }
+        }
+        Read = { param($Text, $Page)
+            $id = @(ConvertFrom-Json $Text | ForEach-Object { $_ } | Where-Object { $_.Id -like 'MONITORS*' } | ForEach-Object Id)[0]; if (-not $id) { return }
+            $t = Get-Page "https://pcsupport.lenovo.com/us/en/api/v4/downloads/drivers?productId=$([uri]::EscapeDataString($id))" -From "https://pcsupport.lenovo.com/us/en/products/$($id.ToLowerInvariant())/downloads/driver-list"
+            if ($t) { foreach ($u in @((ConvertFrom-Json $t).body.DownloadItems | Where-Object { $_.Title -match 'driver' -and $_.Title -notmatch "$notDriver|LADM|Artery|USB|Ethernet" } | ForEach-Object { $_.Files } | ForEach-Object { [string]$_.URL } | Where-Object { $_ -match '^https://download\.lenovo\.com/.+\.zip$' })) { @{ Model = $Page.Model; Url = (ConvertTo-CleanUrl $u) } } }
+        }
     }
 }
 
@@ -210,7 +258,8 @@ function Read-Package {
         if ($r.Content.Headers.ContentLength -gt 60MB) { return }   # a program or a manual, no driver
         $bytes = $r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
     } finally { $r.Dispose() }
-    $file = Join-Path $dir $(if ($bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A) { 'package.exe' } else { 'package.zip' }); [IO.File]::WriteAllBytes($file, $bytes)
+    # (Named as the app will name it. If that isn't what it is, the app couldn't open it either.)
+    $file = Join-Path $dir (Get-MonitorFileName ([pscustomobject]@{ Url = $Url; Ids = @('X') })); [IO.File]::WriteAllBytes($file, $bytes)
     $plan = Get-DriverInstallPlan -File $file -Category 'Monitor' -PreferInf 6>$null
     if ($plan.Kind -ne 'Inf') { return }
     foreach ($inf in @(Read-InfFolders -Folders $plan.Folders)) {
@@ -243,7 +292,7 @@ foreach ($m in $Maker) {
         Say "$m`: $($list.Count) pages, $($todo.Count) to read"
         $n = 0
         foreach ($p in $todo) {
-            $n++; $found = @(if ($x.Read) { $text = Get-Page $p.Url; if ($text) { & $x.Read $text $p } } elseif (Test-Address $p.Url) { $p })
+            $n++; $found = @(if ($x.Read) { $text = Get-Page $p.Url -From $x.From; if ($text) { & $x.Read $text $p } } elseif (Test-Address $p.Url) { $p })
             $read[$p.Url] = [pscustomobject]@{ Read = (Get-Date).ToString('s'); Packages = @($found | ForEach-Object { [pscustomobject]@{ Model = $_.Model; Url = $_.Url } }) }
             if ($n % 25 -eq 0) { Save-Kept $read $pagesFile; Say "$m`: page $n of $($todo.Count)" }
         }
@@ -262,7 +311,7 @@ foreach ($m in $Maker) {
     Save-Kept $packs $packFile
 
     # The list: for each monitor the newest package of every model that uses its ID.
-    $all = foreach ($u in $models.Keys) { foreach ($e in @($packs[$u] | Where-Object { $_ })) { $e | Add-Member -NotePropertyName Name -NotePropertyValue "$m $(@($models[$u] | Select-Object -First 3) -join ' / ')" -Force -PassThru } }
+    $all = foreach ($u in $models.Keys) { foreach ($e in @($packs[$u] | Where-Object { $_ })) { $e | Add-Member -NotePropertyName Name -NotePropertyValue "$(if ($m -ne 'ByHand') { "$m " })$(@($models[$u] | Select-Object -First 3) -join ' / ')" -Force -PassThru } }
     foreach ($letters in $x.Ids) {
         $mine = @($all | Where-Object { @($_.Ids | Where-Object { $_.StartsWith($letters) }).Count } | Sort-Object @{ e = { $_.Driver }; Descending = $true }, @{ e = { $_.Date }; Descending = $true }, @{ e = { $_.Url } })
         $have = @{}; $keep = @(foreach ($e in $mine) {

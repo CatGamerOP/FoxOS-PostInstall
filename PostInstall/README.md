@@ -126,6 +126,7 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
      installed: the checklist then has the way to install it for the one device only (Device Manager). The next start goes by
      the package's own files, so the row names the other device if Windows would still change it. What you have unticked stays as
      it is as well.
+   - Monitors that run on Windows' own driver get their maker's: the name, the modes and the color profile, see "Monitors" below.
    - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
    - After installing, the script checks every device the package was picked for: does it use the version the package has for it
      (read from its .inf files), and does it work? OK means yes for all of them, or after a restart when Windows says so about
@@ -263,6 +264,32 @@ processor, download, install with pnputil.
 - **Intel Wi-Fi** entries are published for a few card models, but the package is Intel's whole driver: it's offered for the
   chip and checked against the .inf files before installing (if they don't list the card, the checklist links Intel's
   Wi-Fi driver page).
+- **Monitors**: entries for "Windows 10 and later" count on Windows 11 as well. A monitor's driver is the same for both.
+
+## Monitors
+
+A monitor works without its maker's driver. The driver tells Windows its name, its modes and its color profile, which browsers and
+photo programs go by; games mostly don't.
+
+- **Where it comes from**: from the maker's website. Windows only knows a monitor by an ID like `AUS27FD`, and no website can be asked for
+  that. So the packages on the makers' websites were read once: `monitors\AUS.json` in the repository says which address is for which
+  ID. The app reads the lists from GitHub, so they can grow without a new version, and downloads the package from the maker. If the
+  Microsoft Update Catalog has a newer one, that is taken.
+- **Which model**: some makers give one ID to several models. So the name the monitor gives itself (its EDID) has to fit as well: no driver
+  at all is better than another model's colors.
+- **What is installed**: the .inf file for this monitor, when Microsoft has signed it and it is nothing but a driver. Windows would ask
+  about one that only the maker has signed (many of Samsung's), it refuses one without a signature, and a few bring a program along
+  (ASUS' DisplayWidget Center, HP's app). Of those only the color profile is added, with Windows' own functions, and only when it is the
+  very file the list names. Installers in a package are never started.
+- **A color profile you have picked yourself** in Windows' color management stays, and the result says so.
+- **HDR**: some newer packages have a color profile only for HDR and "Automatically manage color for apps". The result says so too.
+- **A new PC without a graphics driver** doesn't know yet which monitor is connected. After the NVIDIA driver the script looks again.
+  (With AMD's driver, which you install yourself at the end: start the app once more.)
+- Nothing found? The window names the monitor, and step 5 of the checklist has its maker's support page. Gigabyte's and Acer's websites
+  refuse programs, so for their monitors there is only what the Update Catalog has.
+- **Making the lists**: `tools\Update-MonitorList.ps1` in the repository reads the makers' support pages, looks once into every package it
+  doesn't know yet and writes the lists. Look at the changes, run the tests, push them. For a maker whose website refuses programs, put the
+  address of a package (from the monitor's page in your browser) into `tools\monitor-addresses.txt` first.
 
 ## Options
 

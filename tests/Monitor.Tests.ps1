@@ -22,22 +22,28 @@ function Get-WebJson { param($Url, $TimeoutSec) $script:Asked += $Url; $m = [reg
 function Get-MonitorName { param($PnpId) return [string]$script:Names[$PnpId] }
 function Get-MonitorColorProfile { param($PnpId) return (Select-ColorProfile -All $script:HasProfile) }
 function Look { param($Devs) $script:MonitorLists = @{}; $script:Asked = @(); return (@(Get-MonitorDriverItems -Devices $Devs -Cfg $cfg 6>$null | ForEach-Object { "$($_.Title) [$($_.Source)] $($_.HardwareIds -join ' ')" }) -join ' | ') }
-Is 'the package for a monitor' (Look (Mon 'AUS27FD')) 'ASUS PG27AQDM with its color profile [ASUS] MONITOR\AUS27FD'
-Is 'two monitors, one package' (Look @((Mon 'AUS27FD'), (Mon 'AUS27FE'))) 'ASUS PG27AQDM with its color profile [ASUS] MONITOR\AUS27FD MONITOR\AUS27FE'
+Is 'the package for a monitor' (Look (Mon 'AUS27FD')) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD'
+Is 'two monitors, one package' (Look @((Mon 'AUS27FD'), (Mon 'AUS27FE'))) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD MONITOR\AUS27FE'
 Is '... and the list was read once' ($script:Asked -join ' ') 'https://lists/AUS.json'
-Is 'two makers' (Look @((Mon 'AUS27FD'), (Mon 'SAM1017'))) 'ASUS PG27AQDM with its color profile [ASUS] MONITOR\AUS27FD | Samsung LU28R55 color profile [Samsung] MONITOR\SAM1017'
+Is 'two makers' (Look @((Mon 'AUS27FD'), (Mon 'SAM1017'))) 'ASUS PG27AQDM + color profile [ASUS] MONITOR\AUS27FD | Samsung LU28R55 (color profile only) [Samsung] MONITOR\SAM1017'
 $script:HasProfile = @('Samsung LU28R55.icm'); Is 'only its color profile can be used, and it is there: not offered again' (Look (Mon 'SAM1017')) ''; $script:HasProfile = @()
 Is 'a monitor that has its driver' (Look (Mon 'AUS27FD' 'ASUS' '1.0.0.0')) ''
 Is 'not in the list; a maker without a list; the list cannot be read' "$(Look (Mon 'AUS0000'))$(Look (Mon 'BOE0001'))$(Look (Mon 'XXX0001'))" ''
 Is 'nothing is asked without a monitor' "$(Look @($none))$($script:Asked)" ''
-$acer = Mon 'ACR0001'; $script:Names[$acer.PnpId] = 'VG270'; Is 'one ID for several models: the one with the name of this monitor' (Look $acer) 'Acer VG270 with its color profile [Acer] MONITOR\ACR0001'
-$script:Names[$acer.PnpId] = 'Predator'; Is '... it only gives a family name: the newest that Windows installs' (Look $acer) 'Acer XV272U with its color profile [Acer] MONITOR\ACR0001'
+$acer = Mon 'ACR0001'; $script:Names[$acer.PnpId] = 'VG270'; Is 'one ID for several models: the one with the name of this monitor' (Look $acer) 'Acer VG270 + color profile [Acer] MONITOR\ACR0001'
+$script:Names[$acer.PnpId] = 'Predator'; Is '... it only gives a family name: the newest that Windows installs' (Look $acer) 'Acer XV272U + color profile [Acer] MONITOR\ACR0001'
 $script:Names[$acer.PnpId] = 'CB242Y'; Is '... it is none of them: nothing, a wrong color profile is worse than none' (Look $acer) ''
 foreach ($c in @('VG27A', 'ASUS VG27AQ', 5), @('ASUS VP228', 'ASUS VP228', 100), @('24B1W', 'AOC C24G1 AOC 24G1WG4', 2), @('24G2WG3-', 'AOC 24G2 AOC 24G2W1G4', 5), @('LC27G7xT', 'Samsung C27G75xT', 5), @('LS49AG95', 'Samsung S49AG950 S49AG95xN', 7), @('G50A', 'Samsung S27AG500 G50A_S27AG50xN', 100), @('PHL 273V7', 'Philips 273V7QSB Philips 273V7 (27inch Wide LCD MONITOR )', 100), @('MAG274QRF', 'MSI MAG274QRF-QD', 9)) {
     Is "name $($c[0]) and $($c[1])" (Get-ModelMatch (Get-ModelWords $c[0]) ([pscustomobject]@{ Name = $c[1]; Says = @() })) $c[2] }
 Is 'names without a model' ((Get-ModelWords 'LG ULTRAGEAR', 'Odyssey G5', 'LG HDR 4K', 'HDMI', '') -join ' ') ''
-$script:Lists.PHL = @((Pack 'Philips 273V7QSB / 273V7QDSB' 'PHLC156' 'https://gz-dlsw.tpv-tech.com/p.zip')); $phl = Mon 'PHLC156'; $script:Names[$phl.PnpId] = 'PHL 273V7'; Is 'the title: maker and the name of this monitor' (Look $phl) 'Philips 273V7 with its color profile [Philips] MONITOR\PHLC156'
+$script:Lists.PHL = @((Pack 'Philips 273V7QSB / 273V7QDSB' 'PHLC156' 'https://gz-dlsw.tpv-tech.com/p.zip')); $phl = Mon 'PHLC156'; $script:Names[$phl.PnpId] = 'PHL 273V7'; Is 'the title: maker and the name of this monitor' (Look $phl) 'Philips 273V7 + color profile [Philips] MONITOR\PHLC156'
 $script:Lists.HTT = @((Pack 'Bad' 'HTT0001' 'http://not-safe/x.zip'), [pscustomobject]@{ Name = 'No address'; Ids = @('HTT0001') }); Is 'entries that are not right are left out' (Look (Mon 'HTT0001')) ''
+
+# those nothing was found for, with the page of their maker
+$cfg | Add-Member -NotePropertyName Makers -NotePropertyValue ([pscustomobject]@{ GBT = [pscustomobject]@{ Name = 'Gigabyte'; Url = 'https://g/' }; AUS = [pscustomobject]@{ Name = 'ASUS'; Url = 'https://a/' } })
+$bare = { param($Devs, $Covered) @(Get-MonitorsWithoutDriver -Devices $Devs -Covered $Covered -Cfg $cfg | ForEach-Object { "$($_.Name) $($_.Maker) $($_.Url)" }) -join ' | ' }
+Is 'without a driver: only monitors by a maker with a page, that none was found for' (& $bare @((Mon 'GBT2709'), (Mon 'AUS27FD'), (Mon 'BOE0A1B'), $none, (Mon 'GBT270D' 'Gigabyte' '1.0.0.0')) @('DISPLAY\AUS27FD\1')) 'Generic PnP Monitor GBT2709 Gigabyte https://g/'
+$script:HasProfile = @('x.icm'); Is '... nor when its color profile is there' (& $bare @(Mon 'GBT2709')) ''; $script:HasProfile = @()
 
 # offered and ticked like any other driver, together with what Microsoft's catalog has
 $hw = [pscustomobject]@{ CpuVendor = 'Other'; HasNvidia = $true; HasAmdGpu = $false; Devices = @(Mon 'AUS27FD') }; $script:MonitorLists = @{}
@@ -110,7 +116,7 @@ function Install { param([bool]$Microsoft, $Exit = 0, $Sha = $icmSha, [string]$F
     $p = Pack 'ASUS PG27AQDM' 'AUS27FD' 'https://dlcdnets.asus.com/a.zip'; $p.ProfileSha256 = $Sha; $script:Lists.AUS = @($p); $script:MonitorLists = @{}; $script:From = if ($From) { $From } else { "$W\pack.zip" }
     $i = @(Select-MatchingDrivers -Items @(Get-MonitorDriverItems -Devices $hw.Devices -Cfg $cfg) -Hw $hw 6>$null)[0]; Install-DriverItem -Item $i -Silent 6>$null
     return "$(Get-ResultText)`npnputil: $($script:Ran -join ' ; ')`nset by the app: $($script:Set -join ' ; ')" }
-$t = 'Driver: ASUS PG27AQDM with its color profile 1.0.0.0'; $m = 'Generic PnP Monitor AUS27FD'
+$t = 'Driver: ASUS PG27AQDM + color profile 1.0.0.0'; $m = 'Generic PnP Monitor AUS27FD'
 Is 'signed by Microsoft: its driver, and of a package with many only the file for this monitor' (Install $true) "OK $t`: $m`: driver 1.0.0.0, color profile AUS27FD.icm`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app:"
 Is 'not signed by Microsoft: only the color profile, and Windows is not even asked' (Install $false) "OK $t`: $m`: color profile AUS27FD.icm (its driver isn't signed by Microsoft, so only the profile was added)`npnputil: `nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"
 Is 'Windows refuses the driver: the color profile all the same' (Install $true -536870325) "OK $t`: $m`: color profile AUS27FD.icm (Windows refused its driver (pnputil exit code -536870325), so only the profile was added)`npnputil: /add-driver `"~\Extract\pack\AUS27FD.inf`" /install`nset by the app: DISPLAY\AUS27FD\1 AUS27FD.icm"

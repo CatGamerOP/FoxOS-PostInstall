@@ -46,6 +46,7 @@ function Install-Browser { param($Browser, $Hw) Step "browser $($Browser.Key)"; 
 function Install-DriverItem { param($Item, [switch]$Silent) Step "driver $($Item.Title)"; $global:Autostart += 'driver'; Add-Result -Task "Driver: $($Item.Title)" -Status Failed -Detail 'made up' }
 function Install-NewDeviceDrivers { param($Hw, $Known, $Monitors, $Category, [switch]$Silent) Step "new devices$(if ($Category) { " ($Category, not $($Known -join ' '))" })" }
 function Get-DeviceInventory { param($Pnp) return [pscustomobject]@{ PnpId = 'DISPLAY\DEFAULT_MONITOR\1' } }
+function Get-MonitorsWithoutDriver { param($Devices, $Covered, $Cfg) return $global:BareMonitors }
 function Add-MissingDeviceStep { param($Declined, $SupportUrl) }
 function Invoke-NvidiaSetup { param($Options, $Settings, $Hw, $Official) $global:NvidiaOptions = $Options; Step "nvidia $($Options.DriverMethod)"; Add-Result -Task 'NVIDIA driver 582.78 (from nvidia.com)' -Status $global:NvidiaResult -Detail 'made up' }
 function Test-NvidiaDriver { return $global:NvidiaResult -eq 'OK' }

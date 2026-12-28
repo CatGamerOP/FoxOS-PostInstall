@@ -289,7 +289,9 @@ if ($hw.HasNvidia -and ($sel.Nvidia.DriverMethod -ne 'Skip' -or $sel.Nvidia.Cont
 # What the drivers have added (Realtek's sound service, say) stays on.
 if ($sel.NoAutostart) { $autostartBefore += @(Get-AutostartEntries | ForEach-Object Id | Where-Object { $autostartBrowsers -notcontains $_ }) }
 if ($sel.AmdDriverPage) {
-    Add-ManualStep -Title 'Install the AMD Adrenalin graphics driver' -Url $settings.AmdGpuDriverUrl -Note 'Radeon Software Slimmer and the AMD tweaks are in 2. Tweaking\GPU\AMD'
+    # (Without a graphics driver Windows doesn't know the monitor.)
+    $later = if (@($hw.Devices | Where-Object Category -eq 'Monitor' | Where-Object { Get-MonitorId $_ }).Count) { '' } else { '. Then start FoxOS Post-Install once more: only now Windows knows which monitor you have, and its driver and color profile can be found' }
+    Add-ManualStep -Title 'Install the AMD Adrenalin graphics driver' -Url $settings.AmdGpuDriverUrl -Note "Radeon Software Slimmer and the AMD tweaks are in 2. Tweaking\GPU\AMD$later"
 }
 
 if ($selectedApps.Count) {
@@ -349,6 +351,7 @@ foreach ($m in $script:Manual) { $checklist.Add($m) }
 if ($sel.ShowChecklist) {
     $nvidiaMissing = $hw.HasNvidia -and -not $script:IsDryRun -and -not (Test-NvidiaDriver)
     $haveApps = @(Get-InstalledApps -Apps $apps)   # read again: also counts what was just installed, wherever it went
+    $monitors = @(Get-MonitorsWithoutDriver -Devices (Get-DeviceInventory) -Cfg $settings.Monitors)
     foreach ($g in $settings.Guide) {
         if ($g.Only -eq 'nvidia' -and -not $hw.HasNvidia) { continue }
         if ($g.ShowAtEnd -eq $false -and -not ($g.Key -eq 'nvidia-driver' -and $nvidiaMissing)) { continue }
@@ -371,7 +374,11 @@ if ($sel.ShowChecklist) {
                 $title = "Install the NVIDIA driver $(if ($nvOfficial) { "$($nvOfficial.Version) " })from nvidia.com$(if ($nvUnfit) { " (the FoxOS drivers don't support this card)" })"
             }
         }
-        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $title"; Url = $url; Note = ''; Details = (@($g.Details) -join "`n") })
+        $details = @(foreach ($l in $g.Details) {
+                if ($l -ne '{Monitors}') { $l; continue }
+                foreach ($x in $monitors) { "- Your monitor $($x.Name) runs on Windows' own driver. Look for its driver on $($x.Maker)'s website: $($x.Url)"; '    It works without, but the driver brings a color profile along.' }
+            })
+        $checklist.Add([pscustomobject]@{ Title = "Step $($g.Step): $title"; Url = $url; Note = ''; Details = ($details -join "`n") })
     }
     if ($settings.PostInstallGuideUrl) { $checklist.Add([pscustomobject]@{ Title = 'FoxOS Post Install Guide (the full guide; its step numbers differ from the ones here)'; Url = $settings.PostInstallGuideUrl; Note = ''; Details = '' }) }
 }
