@@ -618,6 +618,7 @@ function Install-NewDeviceDrivers {
         $new = @($new | Where-Object { (Test-CatalogDevice $_) -and (-not $Category -or $_.Category -eq $Category) })
         if (-not $new) { Write-Log 'No new devices that need a driver.' 'Ok'; return }
         foreach ($d in $new) { Write-Log ('  [{0}] {1} - {2} ({3})' -f $d.Category, $d.Name, @(Get-DeviceSearchIds $d)[0], (Get-DeviceStateText $d)) }
+        $screens = @(Get-MonitorDriverItems -Devices $new -Cfg $Monitors)   # (before the catalog: it says which monitors need nothing)
         # A busy catalog is waited for once, for what is left of its break.
         for ($try = 1; $try -le 2; $try++) {
             $rest = if ($script:CatalogBusy) { [int][math]::Ceiling(200 - $script:CatalogBusy.Elapsed.TotalSeconds) } else { 0 }
@@ -636,7 +637,7 @@ function Install-NewDeviceDrivers {
         foreach ($d in $look.Unchecked) { $script:DeviceNotes[$d.PnpId] = "couldn't be looked up ($why)" }
         $pc = $Hw.PSObject.Copy()
         $pc.Devices = $all
-        $found = @(Select-MatchingDrivers -Items (@($look.Items) + @(Get-MonitorDriverItems -Devices $new -Cfg $Monitors)) -Hw $pc -Only @($new | ForEach-Object PnpId))
+        $found = @(Select-MatchingDrivers -Items (@($look.Items) + $screens) -Hw $pc -Only @($new | ForEach-Object PnpId))
         foreach ($it in $found | Where-Object { $_.AlsoChanges }) {
             foreach ($t in $it.Targets) { $script:DeviceNotes[$t.PnpId] = "a driver was found, but it would also change $($it.AlsoChanges -join ', '): start FoxOS Post-Install again and tick it on the Drivers tab if you want that" }
         }

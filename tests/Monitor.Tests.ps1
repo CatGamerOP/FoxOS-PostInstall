@@ -98,6 +98,7 @@ $script:Down = $false; Is '... and it is asked again later' "$(Look $x -Again) $
 # those that need nothing: their maker's driver brings a program along, and no color profile of its own
 $script:Lists.PHL += Pack 'XG27' 'PHL0001' 'https://phl/1' $false -Profile '' -Sha '' -Date '2026-01-01' -Colors @(); $script:Lists.PHL[-1] | Add-Member Left 'program'
 $fine = Called (Mon 'PHL0001') 'XG27' $srgb; Is 'a driver that is of no use is not offered' (Look $fine) ''
+Ok '... nor looked for in the Update Catalog, which has the same one' (-not (Test-CatalogDevice $fine))
 Is '... which is said, and nobody is sent to look for it' "$($script:MonitorsFine.Values) | $(& $bare @($fine))" 'the driver Philips has for the Generic PnP Monitor PHL0001 has no color profile of its own and would also install a program |'
 
 # those nothing was found for, with the page of their maker
