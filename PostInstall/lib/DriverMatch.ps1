@@ -227,7 +227,7 @@ function Get-DriverCatalog {
         $status.UpToDate = @($status.UpToDate) + $names
     }
     if ($status.Ok) {
-        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog' })
+        $fromSite = @($matched | Where-Object { $_.Source -notin 'amd.com', 'Desktop', 'catalog' -and -not $_.Monitor })
         $byChip = @($fromSite | Where-Object Match -eq 'chip maker').Count
         $status.Message = "{0} drivers on the {1} site for {2}; {3} of them fit this PC and are the newest{4}." -f $listed, $Hw.BoardVendor, $Hw.BoardProduct, $fromSite.Count,
             $(if ($byChip) { " ($byChip matched by chip maker: the package lists no hardware IDs or couldn't be read)" } else { '' })
@@ -267,7 +267,7 @@ function Get-DeviceStateText {
 
 function Test-ScannablePackage {
     param($Item)
-    if ($Item.Source -eq 'Desktop' -or $Item.Files -or $Item.Category -in 'Chipset', 'ME', 'Graphics') { return $false }   # (Files: what is in it is known)
+    if ($Item.Source -eq 'Desktop' -or $Item.Monitor -or $Item.Category -in 'Chipset', 'ME', 'Graphics') { return $false }   # (Monitor: from a list that says what is in it)
     try { return ([uri]$Item.Url).AbsolutePath -match '\.zip$' } catch { return $false }
 }
 

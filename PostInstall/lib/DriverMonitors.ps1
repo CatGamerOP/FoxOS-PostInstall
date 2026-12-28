@@ -6,7 +6,8 @@
 #   (AUS27FD). So the packages on those websites were read once, and lists say which one is for which monitor: monitors/AUS.json in
 #   this project on GitHub, made by tools\Update-MonitorList.ps1. The files themselves always come from the maker.
 # - Windows installs a package without a word when Microsoft has signed it. When only the maker has, it asks, and one without a
-#   signature it refuses. Of those only the color profile is used, with Windows' own functions for it.
+#   signature it refuses. And a few install a program along with it (ASUS' DisplayWidget Center, HP's app from the Store). Of all
+#   these only the color profile is used, with Windows' own functions for it.
 # - A color profile that somebody has picked for a screen by hand stays: Windows prefers it to the one that comes with a driver.
 # - Without a graphics driver Windows doesn't know what is connected (MONITOR\DEFAULT_MONITOR), so monitors are looked at again after it.
 
@@ -40,11 +41,40 @@ function Get-MonitorList {
     param([Parameter(Mandatory)][string]$Maker, [Parameter(Mandatory)][string]$Url)
     if (-not $script:MonitorLists.ContainsKey($Maker)) {
         $list = @()
-        try { $list = @(Get-WebJson -Url ($Url -f $Maker) -TimeoutSec 15 | ForEach-Object { $_ } | Where-Object { $_.Url -match '^https://' -and $_.Ids -and $_.Files }) }
+        try { $list = @(Get-WebJson -Url ($Url -f $Maker) -TimeoutSec 15 | ForEach-Object { $_ } | Where-Object { $_.Url -match '^https://' -and $_.Name -and $_.Ids }) }
         catch { if ("$($_.Exception.Message)" -notmatch '\(404\)') { Write-Log "Couldn't read the list of monitor drivers for $Maker on GitHub: $($_.Exception.Message)" 'Warn' } }   # 404: no list for this maker
         $script:MonitorLists[$Maker] = $list
     }
     return $script:MonitorLists[$Maker]
+}
+
+# The words in a name that can be a model: with a digit, and not too short ("LG ULTRAGEAR" and "Odyssey G5" have none, "PHL 273V7" has one).
+# (Samsung's monitors call themselves C27G5xT or LC27G5xT.)
+function Get-ModelWords {
+    param([string[]]$Name)
+    return @([regex]::Matches("$Name".ToUpperInvariant(), '[A-Z0-9+]+(?:-[A-Z0-9+]+)*') | ForEach-Object { $_.Value -replace '^L(?=[SCFU]\d\d)' } | Where-Object { $_.Length -ge 4 -and $_ -match '\d' } | Select-Object -Unique)
+}
+
+# How much of a monitor's model name (-Words) a package of the list names as well: the number of characters that are the same from the start,
+# 100 for the whole name. Some makers give one ID to several models (AOC2401 is their 24B1W and their C24G1), so the ID alone isn't enough.
+function Get-ModelMatch {
+    param([string[]]$Words, [Parameter(Mandatory)]$Package)
+    $best = 0
+    foreach ($w in $Words) { foreach ($p in Get-ModelWords (@($Package.Name) + @($Package.Says))) {
+            if ($w -eq $p) { return 100 }
+            $n = 0; while ($n -lt $w.Length -and $n -lt $p.Length -and $w[$n] -eq $p[$n]) { $n++ }
+            if ($n -gt $best) { $best = $n }
+        } }
+    return $best
+}
+
+# What to call a downloaded package: not every address ends in a file name. (Another address, another name, so that an older one isn't
+# taken for it. Only Samsung's are programs that unpack themselves.)
+function Get-MonitorFileName {
+    param([Parameter(Mandatory)]$Package)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $tag = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$Package.Url)), 0, 4) -replace '-' } finally { $sha.Dispose() }
+    return "monitor-$(@($Package.Ids)[0])-$tag$(if (([uri]$Package.Url).AbsolutePath -match '\.exe$') { '.exe' } else { '.zip' })"
 }
 
 # The packages from the makers' websites for the monitors in -Devices that run on Windows' own driver. -Cfg: Monitors in config\settings.json.
@@ -55,18 +85,20 @@ function Get-MonitorDriverItems {
         $id = Get-MonitorId $d
         if (-not $id) { continue }
         $fit = @(Get-MonitorList -Maker $id.Substring(0, 3) -Url $Cfg.ListUrl | Where-Object { $_.Ids -contains $id })
-        # Some makers use an ID for several models: then the one that is called like this monitor, then a package Windows installs, then the newest.
-        $name = Get-MonitorName $d.PnpId
-        $p = $fit | Sort-Object @{ e = { [bool]($name -and $_.Name -like "*$name*") }; Descending = $true }, @{ e = { [bool]$_.Signed }; Descending = $true }, @{ e = { [string]$_.Date }; Descending = $true } | Select-Object -First 1
-        if (-not $p) { continue }
-        if (-not $p.Signed -and $p.Profile -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) {
+        if (-not $fit) { continue }
+        # The one that is called like this monitor, then one with a driver, then the newest. None at all when it names another model.
+        $name = Get-MonitorName $d.PnpId; $words = @(Get-ModelWords $name)
+        $p = $fit | Sort-Object @{ e = { Get-ModelMatch $words $_ }; Descending = $true }, @{ e = { [bool]$_.Driver }; Descending = $true }, @{ e = { [string]$_.Date }; Descending = $true } | Select-Object -First 1
+        if ($words -and (Get-ModelMatch $words $p) -lt 4) { Write-Log "$name uses the same ID ($id) as $($p.Name), so its driver isn't used for it."; continue }
+        if (-not $p.Driver -and $p.Profile -and (Get-MonitorColorProfile $d.PnpId).Names -contains $p.Profile) {
             Write-Log "$($p.Name): its color profile is there already ($($p.Profile))" 'Ok'; continue
         }
         if ($items.Contains($p.Url)) { $items[$p.Url].HardwareIds += "MONITOR\$id"; continue }
         $date = $null; if ("$($p.Date)" -match '^(\d{4})-(\d\d)-(\d\d)$') { $date = New-Object datetime ([int]$Matches[1]), ([int]$Matches[2]), ([int]$Matches[3]) }
-        $it = New-DriverItem -Title "$($p.Name)$(if ($p.Signed) { if ($p.Profile) { ' with its color profile' } } else { ' color profile' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source (([uri]$p.Url).Host -replace '^.*?([^.]+\.(?:com?\.)?[^.]+)$', '$1') -Category 'Monitor'
+        $title = if ($words) { "$(($p.Name -split ' ')[0]) $($name -replace '^\p{L}+\s+(?=\S*\d)')" } else { $p.Name }   # "PHL 273V7": Philips 273V7
+        $it = New-DriverItem -Title "$title$(if ($p.Driver) { if ($p.Profile) { ' with its color profile' } } else { ' color profile' })" -Version ([string]$p.Version) -Date $date -Url $p.Url -Source ($p.Name -split ' ')[0] -Category 'Monitor'
         $it.HardwareIds = @("MONITOR\$id")
-        $it | Add-Member -NotePropertyMembers @{ Files = $p.Files; Profile = [string]$p.Profile; MonitorName = [string]$p.Name }
+        $it | Add-Member -NotePropertyName Monitor -NotePropertyValue $p
         $items[$p.Url] = $it
     }
     return @($items.Values)
@@ -83,7 +115,8 @@ function Get-DriverKey {
 }
 
 # The color profiles of a monitor: Names (all that are there for everybody; the last one counts), Name (what Windows uses, '' = none: then
-# it takes sRGB) and ByHand (the signed-in user has picked it in Windows' color management, so it goes before all others).
+# it takes sRGB), ByHand (the signed-in user has picked it in Windows' color management, so it goes before all others) and Hdr (the one for
+# HDR and "Automatically manage color for apps": newer packages often have only that).
 function Get-MonitorColorProfile {
     param([Parameter(Mandatory)][string]$PnpId)
     $driver = Get-DriverKey $PnpId
@@ -91,13 +124,14 @@ function Get-MonitorColorProfile {
     $read = { param($Hive, $Path, $Value) $k = $Hive.OpenSubKey($Path); if ($k) { @($k.GetValue($Value)); $k.Close() } }
     $user = "$(Get-ConsoleUserSid)\Software\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display\$driver"
     return (Select-ColorProfile -All @(& $read ([Microsoft.Win32.Registry]::LocalMachine) "SYSTEM\CurrentControlSet\Control\Class\$driver" 'ICMProfile') `
-            -Mine @(& $read ([Microsoft.Win32.Registry]::Users) $user 'ICMProfile') -UseMine ((& $read ([Microsoft.Win32.Registry]::Users) $user 'UsePerUserProfiles') -eq 1))
+            -Mine @(& $read ([Microsoft.Win32.Registry]::Users) $user 'ICMProfile') -UseMine ((& $read ([Microsoft.Win32.Registry]::Users) $user 'UsePerUserProfiles') -eq 1) `
+            -Hdr @(& $read ([Microsoft.Win32.Registry]::LocalMachine) "SYSTEM\CurrentControlSet\Control\Class\$driver" 'ICMProfileAC'))
 }
 # -All: the profiles for everybody, -Mine: those of the user, -UseMine: "Use my settings for this device" is ticked in Windows. The last of a list counts.
 function Select-ColorProfile {
-    param([string[]]$All = @(), [string[]]$Mine = @(), [bool]$UseMine)
+    param([string[]]$All = @(), [string[]]$Mine = @(), [bool]$UseMine, [string[]]$Hdr = @())
     $names = @($All | Where-Object { $_ }); $own = @(if ($UseMine) { $Mine | Where-Object { $_ } })
-    return [pscustomobject]@{ Names = $names; Name = $(if ($own.Count) { $own[-1] } elseif ($names.Count) { $names[-1] } else { '' }); ByHand = $own.Count -gt 0 }
+    return [pscustomobject]@{ Names = $names; Name = $(if ($own.Count) { $own[-1] } elseif ($names.Count) { $names[-1] } else { '' }); ByHand = $own.Count -gt 0; Hdr = [string]($Hdr | Where-Object { $_ } | Select-Object -Last 1) }
 }
 
 # Adds a color profile to a monitor and makes it the one Windows uses for everybody, as a driver would. Throws when Windows refuses.
@@ -125,6 +159,7 @@ function Get-MonitorColorText {
     $p = Get-MonitorColorProfile $PnpId
     if ($p.ByHand) { return "the color profile you have picked yourself stays ($($p.Name))" }
     if ($p.Name) { return "color profile $($p.Name)" }
+    if ($p.Hdr) { return "color profile $($p.Hdr), which Windows uses with HDR and automatic color management" }
     return ''
 }
 
@@ -133,19 +168,69 @@ function Get-MonitorColorText {
 # Does Windows install this .inf without asking? Then the catalog it names is there, with a valid signature of Microsoft's hardware program.
 function Test-MicrosoftSignedInf {
     param([Parameter(Mandatory)][string]$Path)
-    $cats = @([regex]::Matches((Get-Content -LiteralPath $Path -Raw), '(?im)^[ \t]*CatalogFile(?:\.\w+)?[ \t]*=[ \t]*"?([^\s";]+)') | ForEach-Object { Join-Path (Split-Path $Path -Parent) $_.Groups[1].Value } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Unique)
-    foreach ($c in $cats) { $s = Get-FileSigner -Path $c; if ($s.Valid -and $s.By -eq 'Microsoft Windows Hardware Compatibility Publisher') { return $true } }
+    $names = @((Read-InfSections -Path $Path)['version'] | Where-Object { $_ -match '^CatalogFile(\.\w+)?\s*=' } | ForEach-Object { ($_ -replace '^[^=]*=', '').Trim(' ', "`t", '"') } | Where-Object { $_ } | Select-Object -Unique)
+    foreach ($c in $names | ForEach-Object { Join-Path (Split-Path $Path -Parent) $_ } | Where-Object { Test-Path -LiteralPath $_ }) { $s = Get-FileSigner -Path $c; if ($s.Valid -and $s.By -eq 'Microsoft Windows Hardware Compatibility Publisher') { return $true } }
     return $false
 }
 
-# Only the color profile of a monitor's package, because Windows would ask about its .inf or refuse it. No signature vouches for the profile
-# then, so it has to be the very file that is in this project's list. Adds the result. -Why: what is wrong with the .inf.
+# The text of an .inf file by sections, as Windows reads it: without comments, long lines put together, %NAME% filled in.
+function Read-InfSections {
+    param([Parameter(Mandatory)][string]$Path)
+    $all = @{}; $now = $null
+    foreach ($raw in ((Get-Content -LiteralPath $Path -Raw) -replace '\\[ \t]*\r?\n', ' ') -split '\r?\n') {
+        $line = ([regex]::Match($raw, '^(?:[^;"]|"[^"]*"?)*').Value).Trim()   # (a semicolon in quotes is no comment)
+        if ($line -match '^\[([^\]]+)\]') { $k = $Matches[1].Trim().ToLowerInvariant(); if (-not $all.ContainsKey($k)) { $all[$k] = New-Object Collections.Generic.List[string] }; $now = $all[$k] }
+        elseif ($line -and $null -ne $now) { $now.Add($line) }
+    }
+    $names = @{}; foreach ($l in @($all['strings'] | Where-Object { $_ })) { if ($l -match '^([^=]+?)\s*=\s*"?(.*?)"?$') { $names[$Matches[1].Trim().ToLowerInvariant()] = $Matches[2] } }
+    $fill = [Text.RegularExpressions.MatchEvaluator] { param($m) $v = $names[$m.Groups[1].Value.ToLowerInvariant()]; if ($null -ne $v) { $v } else { $m.Value } }
+    foreach ($k in @($all.Keys)) { $all[$k] = @($all[$k] | ForEach-Object { [regex]::Replace($_, '%([^%]+)%', $fill) }) }
+    return $all
+}
+
+# The color profile an .inf gives to a monitor (MONITOR\...), '' if none. Of several, the last one counts in Windows. -Hdr: the one for HDR.
+function Get-InfColorProfile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$HardwareId, [switch]$Hdr)
+    $s = Read-InfSections -Path $Path; $value = if ($Hdr) { 'ICMProfileAC' } else { 'ICMProfile' }
+    foreach ($models in $s.Keys | Where-Object { $_ -notmatch '\.nt(x86|ia64|arm)' } | Sort-Object { $_ -notmatch '\.ntamd64' }) {
+        foreach ($line in $s[$models]) {
+            $f = @($line -replace '^[^=]*=', '' -split ',' | ForEach-Object { $_.Trim(' ', "`t", '"') })
+            if ($line -notmatch '=' -or $f.Count -lt 2 -or @($f | Select-Object -Skip 1) -notcontains $HardwareId) { continue }
+            foreach ($install in "$($f[0]).ntamd64", "$($f[0]).nt", $f[0]) {
+                if (-not $s.ContainsKey($install.ToLowerInvariant())) { continue }
+                $add = @($s[$install.ToLowerInvariant()] | Where-Object { $_ -match '^AddReg\s*=' } | ForEach-Object { ($_ -replace '^[^=]*=', '') -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+                $found = @($add | ForEach-Object { $s[$_] } | Where-Object { $_ -match ('^HKR\s*,\s*(?:"")?\s*,\s*"?' + $value + '"?\s*,') } | ForEach-Object { @($_ -split ',' | Select-Object -Skip 4 | ForEach-Object { $_.Trim(' ', "`t", '"') } | Where-Object { $_ }) })
+                return [string]($found | Select-Object -Last 1)
+            }
+        }
+    }
+    return ''
+}
+
+# Why Windows shouldn't install an .inf of a monitor's package ('' = it should): it would ask or refuse, or something else would come along.
+function Get-MonitorInfProblem {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-MicrosoftSignedInf $Path)) { return "its driver isn't signed by Microsoft" }
+    $lines = @((Read-InfSections -Path $Path).Values | ForEach-Object { $_ })
+    # (Windows' own service for monitors, monitor.sys, is named in many of them.)
+    $more = @($lines | Where-Object { $_ -match '^Add(Component|Software)\s*=' -or ($_ -match '^AddService\s*=\s*"?([^,"\s]+)' -and $Matches[1] -ne 'monitor') -or ($_ -match '\.(exe|dll|msi|sys|cmd|bat|ps1|vbs)\b' -and $_ -notmatch 'monitor\.sys') })
+    if ($more) { return 'its driver would also install a program' }
+    return ''
+}
+
+# Only the color profile of a monitor's package. The .inf isn't installed then, so Windows doesn't check the profile either: it has to be the
+# very file that is in this project's list, unless the package comes from Microsoft. Adds the result. -Why: what is wrong with the .inf.
 function Install-MonitorProfile {
-    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Folder, [string]$Why)
-    $file = Get-ChildItem -LiteralPath $Folder -Recurse -File | Where-Object { $Item.Profile -and $_.Name -eq $Item.Profile } | Select-Object -First 1
-    if (-not $file) { Add-Result -Task $Name -Status Failed -Detail "$Why, and it has no color profile"; return }
-    $want = [string]($Item.Files.PSObject.Properties | Where-Object Name -eq $file.Name | Select-Object -First 1).Value
-    if ($want -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) { Add-Result -Task $Name -Status Failed -Detail "$Why, and its color profile isn't the one this app knows: the maker has changed the package"; return }
-    $done = @(foreach ($t in @($Item.Targets)) { Set-MonitorColorProfile -PnpId $t.PnpId -File $file.FullName; "$($t.Name): $(Get-MonitorColorText $t.PnpId)" })
-    Add-Result -Task $Name -Status OK -Detail "$($done -join ', ') ($Why, so only the profile was added)"
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Infs, [string]$Why)
+    $done = @(foreach ($t in @($Item.Targets)) {
+            $inf = $Infs | Where-Object { Test-InfDrives -Inf $_ -Device $t } | Select-Object -First 1
+            $file = if ($inf) { Get-InfColorProfile -Path $inf.Path -HardwareId "MONITOR\$(Get-MonitorId $t)" }
+            $file = if ($file) { Join-Path (Split-Path $inf.Path -Parent) $file }
+            if (-not $file -or -not (Test-Path -LiteralPath $file)) { continue }
+            if ($Item.Source -ne 'catalog' -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Item.Monitor.ProfileSha256) { throw "$Why, and its color profile isn't the one this app knows: the maker has changed the package" }
+            Set-MonitorColorProfile -PnpId $t.PnpId -File $file
+            "$($t.Name): $(Get-MonitorColorText $t.PnpId)"
+        })
+    if ($done) { Add-Result -Task $Name -Status OK -Detail "$($done -join ', ') ($Why, so only the profile was added)" }
+    else { Add-Result -Task $Name -Status Failed -Detail "$Why, and it has no color profile" }
 }

@@ -212,11 +212,12 @@ function Get-DriverInstallPlan {
     $dir = Expand-DriverArchive -Zip $File
     $known = Find-KnownInstaller -Folder $dir
     $folders = @(Select-DriverInfFolders -Root $dir)
-    # A zip with only a self-extracting installer inside (Realtek's network drivers): unpack that too.
+    # A zip with only a self-extracting installer inside (Realtek's network drivers) or, for a monitor, another zip (ASUS): unpack that too.
     if (-not $folders -and -not $known -and $script:PreferInfCategories -contains $Category) {
-        $exes = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.exe -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 3)
-        foreach ($e in $exes) {
-            $sub = Expand-SelfExtractingExe -Exe $e.FullName -Destination (Join-Path $e.DirectoryName ($e.BaseName + '_unpacked'))
+        $inner = @(Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.exe' -or ($Category -eq 'Monitor' -and $_.Extension -eq '.zip') } | Sort-Object Length -Descending | Select-Object -First 3)
+        foreach ($e in $inner) {
+            $to = Join-Path $e.DirectoryName ($e.BaseName + '_unpacked')
+            $sub = if ($e.Extension -eq '.zip') { try { [IO.Compression.ZipFile]::ExtractToDirectory($e.FullName, $to); $to } catch { Write-Log "$($e.Name) in the package couldn't be unpacked: $($_.Exception.Message)" 'Warn' } } else { Expand-SelfExtractingExe -Exe $e.FullName -Destination $to }
             if ($sub) { $folders = @(Select-DriverInfFolders -Root $sub); if ($folders) { $dir = $sub; break } }
         }
     }
@@ -420,7 +421,7 @@ function Install-DriverItem {
         if ($Item.Source -eq 'Desktop') {
             $file = $Item.Url
         } else {
-            $fileName = Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath))
+            $fileName = if ($Item.Monitor) { Get-MonitorFileName $Item.Monitor } else { Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath)) }
             $file = Save-WebFile -Url $Item.Url -Destination (Join-Path $script:WorkRoot "Downloads\Drivers\$fileName") -Headers $Item.Headers
         }
         # Also when the package was downloaded before: a dry run unpacks nothing.
@@ -431,6 +432,7 @@ function Install-DriverItem {
         }
 
         $plan = Get-DriverInstallPlan -File $file -Category $Item.Category -Silent:$Silent -PreferInf:($Item.Source -eq 'catalog')
+        if ($Item.Category -eq 'Monitor' -and $plan.Kind -ne 'Inf') { throw 'no driver could be taken out of its package' }   # an installer in it isn't started
         # What the package really holds for this Windows, whatever its page says. (An installer: from the files next to it.)
         $infs = @(if (-not @($Item.Targets).Count) { } elseif ($plan.Kind -eq 'Inf') { Read-InfFolders -Folders $plan.Folders }
             elseif ($plan.Folder) { Read-InfFolders -Folders @(Select-DriverInfFolders -Root $plan.Folder) })
@@ -483,16 +485,18 @@ function Install-DriverItem {
                     $use = @($infs | Where-Object { $out -notcontains $_.Path })
                     $nothing = -not @($use | Where-Object { $i = $_; @($go | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count }).Count
                     if ($nothing) { Write-Log 'Nothing in it is to be installed.'; break }   # why: the check below says it for each device
-                    if ($Item.Files) {
-                        # From a monitor maker's website: its package can hold the files of all its models, and not every maker has them signed by Microsoft.
-                        $out += @($use | Where-Object { $i = $_; -not @($targets | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count } | ForEach-Object Path)
-                        $use = @($use | Where-Object { $out -notcontains $_.Path })
-                        if (@($use | Where-Object { -not (Test-MicrosoftSignedInf $_.Path) }).Count) { $colorOnly = "its driver isn't signed by Microsoft"; break }
+                    if ($Item.Category -eq 'Monitor') {
+                        # A maker's package can hold the files of all its models: only those for these monitors, and only when they are drivers and nothing else.
+                        $use = @($use | Where-Object { $i = $_; @($targets | Where-Object { Test-InfDrives -Inf $i -Device $_ }).Count })
+                        $out = @($infs | ForEach-Object Path | Where-Object { @($use | ForEach-Object Path) -notcontains $_ })
+                        $plan = New-InfPlan -Root $plan.Folder -Folders @($use | ForEach-Object { Split-Path $_.Path -Parent } | Select-Object -Unique)
+                        $colorOnly = [string]($use | ForEach-Object { Get-MonitorInfProblem $_.Path } | Where-Object { $_ } | Select-Object -First 1)
+                        if ($colorOnly) { break }
                     }
                 }
                 Write-Log "Installing the .inf files with pnputil: $($plan.Args)"
                 Install-InfFolders -Folders $plan.Folders -Name $name -Skip $out
-                if ($Item.Files -and $script:Results[$script:Results.Count - 1].Status -eq 'Failed') { $colorOnly = "Windows refused its driver ($($script:Results[$script:Results.Count - 1].Detail))"; $script:Results.RemoveAt($script:Results.Count - 1) }
+                if ($Item.Category -eq 'Monitor' -and $script:Results[$script:Results.Count - 1].Status -eq 'Failed') { $colorOnly = "Windows refused its driver ($($script:Results[$script:Results.Count - 1].Detail))"; $script:Results.RemoveAt($script:Results.Count - 1) }
             }
             'Exe' {
                 $code = Invoke-Program -FilePath $plan.Path -Arguments $plan.Args -TimeoutMinutes 20
@@ -523,7 +527,7 @@ function Install-DriverItem {
                 Add-Result -Task $name -Status Failed -Detail $plan.Args
             }
         }
-        if ($colorOnly) { Install-MonitorProfile -Item $Item -Name $name -Folder $plan.Folder -Why $colorOnly }
+        if ($colorOnly) { Install-MonitorProfile -Item $Item -Name $name -Infs $use -Why $colorOnly }
         $last = $script:Results.Count - 1
         $check = $null
         if ($colorOnly) { }   # (the driver is the same as before)
