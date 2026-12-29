@@ -26,6 +26,11 @@ function Set-MonitorColorProfile { param($PnpId, $File) $global:Trace.Add("FORBI
 function Get-WingetPath { if (-not $global:NoWinget) { return 'C:\nowhere\winget.exe' } }
 function Protect-WorkFolder { param($Path, [switch]$OnlyNew) $global:Trace.Add("work folder, only when new $OnlyNew"); return '' }
 function Get-ConsoleUserDesktop { return $global:Desktop }
+# Windows' services for Store apps: $global:Off names those that are switched off.
+function Get-OffServices { param($Names) return @($Names | Where-Object { $global:Off -contains $_ }) }
+function Get-AppServiceState { $off = @(Get-OffServices 'AppXSvc'); return [pscustomobject]@{ Problem = $(if ($off) { 'the Windows service AppXSvc is switched off' } else { '' }); Off = $off } }
+function Enable-OffServices { param($Names) $global:Trace.Add("switched on: $($Names -join ' ')") }
+function Get-StoreApps { param($Name) return @() }
 '@
 # For the run of a customer: every step that would install something only leaves its mark and a result.
 Set-Content -LiteralPath "$app\steps.ps1" -Encoding ASCII -Value @'
@@ -38,7 +43,7 @@ function Show-FinishWindow { param($Results, $ManualSteps, $RebootNeeded, $Title
 function Get-InstalledApps { param($Apps) return @() }
 function Get-RgbToolsInstalled { return [pscustomobject]@{ OpenRgb = $false; PawnIo = $false; OpenRgbServiceOn = $false } }
 function Remove-StalePortableShortcut { param($Apps) $global:Shortcuts++ }
-function Initialize-Winget { Step 'winget'; return $true }
+function Initialize-Winget { Step 'winget'; return -not (Get-AppServiceState).Problem }
 function Get-AutostartEntries { return @($global:Autostart | ForEach-Object { [pscustomobject]@{ Id = $_ } }) }
 function Set-SystemTimeZone { param($Id) Step "time zone $Id"; Add-Result -Task 'Time zone' -Status OK }
 function Sync-SystemClock { Step 'clock'; Add-Result -Task 'Clock sync' -Status OK }
@@ -78,8 +83,8 @@ $global:Choices = [pscustomobject]@{ Drivers = @('https://x/audio.zip'); Drivers
     Nvidia = [pscustomobject]@{ DriverMethod = 'Official'; DriveFileId = ''; DriveFileName = ''; OfficialVersion = '582.78'; OfficialUrl = 'https://us.download.nvidia.com/x.exe'; ControlPanel = $true; Profile = $true; App = $false }; AmdDriverPage = $false
     Apps = @('Discord', 'Battle.net', 'Razer Synapse 4', 'Steam'); TimeZoneId = 'W. Europe Standard Time'; SyncClock = $true; Rgb = $true; DiscordDebloat = $true; DiscordOverlay = $false; SpotifyDebloat = $true; AfterburnerSettings = $true; ExitLagService = $true; NoAutostart = $true; StoreUpdates = $true; DisableIndexing = $true; ShowChecklist = $true; Reboot = $false }
 function Start-App {
-    param([string]$Kind, [hashtable]$With = @{}, [switch]$OldPage)
-    $global:Trace = New-Object Collections.Generic.List[string]; $global:End = $null; $global:Shortcuts = 0; $global:LeftOn = ''; $global:Autostart = @('mine')
+    param([string]$Kind, [hashtable]$With = @{}, [switch]$OldPage, [string[]]$Off = @())
+    $global:Trace = New-Object Collections.Generic.List[string]; $global:End = $null; $global:Off = @($Off); $global:Shortcuts = 0; $global:LeftOn = ''; $global:Autostart = @('mine')
     Get-ChildItem -LiteralPath $global:Desktop | Remove-Item -Force
     if ($OldPage) { Set-Content -LiteralPath "$global:Desktop\FoxOS - what is left.html" -Value 'last week' }
     $all = @(& "$app\_$Kind.ps1" -NoUpdate @With *>&1); $script:Exit = $LASTEXITCODE; $script:Said = ($all | Out-String -Width 4096)   # (as wide as it takes: GitHub's console has 80 columns)

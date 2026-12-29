@@ -59,19 +59,24 @@ Ok '... and they are on the page on the Desktop' ((Get-Content -LiteralPath "$W\
 
 # ---------------- pictures only: never a start, never an installation
 $env:SystemDrive = "$W\drive"; $global:Choices.Apps = @('Steam')
-function Start-Preview { param([hashtable]$With = @{}) Start-App 'dry' (@{ SnapshotDir = "$W\pictures" } + $With) }
+function Start-Preview { param([hashtable]$With = @{}, [string[]]$Off = @()) Start-App 'dry' (@{ SnapshotDir = "$W\pictures" } + $With) -Off $Off }
 $gui = [IO.File]::ReadAllText("$app\lib\Gui.ps1")
 # What the window does by itself once it is there: it takes pictures of its pages and presses Cancel. Nothing in it presses Start.
 Ok 'no line of the window presses Start' ($gui -notmatch '\$start\.PerformClick')
 $shown = [regex]::Match($gui, '(?s)\$form\.Add_Shown\(\{\s+& \$placeButtons.*?\n    \}\)').Value; $i = $shown.IndexOf('if ($SnapshotDir) {'); $j = $shown.IndexOf('$cancel.PerformClick()')
 Ok 'for pictures it presses Cancel after the last page, and only then' ($i -gt 0 -and $j -gt $shown.IndexOf('Save-UiSnapshot') -and [regex]::Matches($gui, '\$cancel\.PerformClick').Count -eq 1)
-[IO.File]::WriteAllText("$app\lib\Gui.ps1", $gui.Replace("    [void]`$form.ShowDialog()`r`n    `$form.Dispose()`r`n    return `$state.Result", "    `$global:Shown = `$true; `$global:Note = `$noteLbl.Text; `$global:Tips = @(`$lv.Items | ForEach-Object ToolTipText) -join '|'; if (`$SnapshotDir) { `$cancel.PerformClick() } else { `$start.PerformClick() }; return `$state.Result"))
+[IO.File]::WriteAllText("$app\lib\Gui.ps1", $gui.Replace("    [void]`$form.ShowDialog()`r`n    `$form.Dispose()`r`n    return `$state.Result", "    `$global:Shown = `$true; `$global:Note = `$noteLbl.Text; `$global:Info = `$missingText; `$global:Store = [string]`$cbStore.Checked + ' ' + `$cbStore.Text; `$global:Tips = @(`$lv.Items | ForEach-Object ToolTipText) -join '|'; if (`$SnapshotDir) { `$cancel.PerformClick() } else { `$start.PerformClick() }; return `$state.Result"))
 Ok 'the window can be tried without showing it' ([IO.File]::ReadAllText("$app\lib\Gui.ps1") -ne $gui)
 Add-Content -LiteralPath "$app\fakes.ps1" -Value 'function Show-FinishWindow { param($Results, $ManualSteps, $RebootNeeded, $Title, $LogFile, $Credits, $Report, $StepsFile, $SnapshotDir) $global:End = @{ Results = $Results; Steps = $ManualSteps; Dir = $SnapshotDir }; return ''Close'' }' -Encoding ASCII
 $driver.AlsoChanges = @('Working NVMe (now 1.0)'); $global:Shown = $false; Start-Preview; $driver.AlsoChanges = @()
 Ok 'pictures are a dry run too, should anything ever go on' ($global:Note -eq 'DRY RUN: nothing will be downloaded or installed.')
 Ok 'the window names what else a driver would change' ($global:Tips -match 'Windows would also give it to: Working NVMe \(now 1\.0\)')
 Is 'pictures: no errors' $script:Errors ''
+Ok 'nothing is switched off: nothing is said about it' ($global:Info -notmatch 'switched off' -and $global:Store -eq 'True Update the Microsoft Store apps and open Library > Updates')
+$global:Hw | Add-Member NoteProperty SwitchedOff @(1..10 | ForEach-Object { "Device $_" }); Start-Preview -Off 'InstallService'; $global:Hw.PSObject.Properties.Remove('SwitchedOff')
+Ok 'devices that are switched off are named, not all of a long list' ($global:Info -match 'Not looked at, because they are switched off in Device Manager: Device 1, .*Device 8 and 2 more')
+Is 'the Store is switched off: its box says so and isn''t ticked' $global:Store 'False Update the Microsoft Store apps and open Library > Updates (the Store is switched off on this PC)'
+Start-Preview -Off 'AppXSvc'; Ok 'pictures: no question about switched-off services' ($script:Forbidden -eq '')
 Ok 'pictures: the window, then the finish window with made-up results' ($global:Shown -and $global:End.Dir -eq "$W\pictures" -and @($global:End.Results | ForEach-Object Status | Select-Object -Unique).Count -eq 4)
 Is 'pictures: nothing is started, nothing changed' $script:Forbidden ''
 Ok 'pictures: neither the work folder nor the last choices are touched' ($script:Exit -eq 0 -and -not ($global:Trace -like 'work folder*') -and $script:Said -notmatch 'would install|would run')

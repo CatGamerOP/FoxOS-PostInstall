@@ -23,6 +23,7 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | Nvidia | the right driver per card, only known FoxOS drivers, and an honest result: installer closed, another version installed, a card that reports an error |
 | Apps | results, time limit and order of the installs, browsers, RustDesk from GitHub |
 | Scripts, Discord | the FoxOS scripts from the Desktop folders: they never wait, their result is what they have changed; Discord's waits until Discord is ready |
+| SwitchedOff | "tweaked" Windows: services for Store apps or devices that are switched off. Installed apps are still found, nothing is tried that can't work, and the reason is named |
 | Autostart | which programs are kept from starting with Windows, which are left alone, and undoing it |
 | Main | the whole app from start to end with a made-up PC, the restart, `Install.ps1` for an image, and that every function that is called exists |
 | Modes, Choices | a dry run and pictures that must not change anything, runs with saved choices, files that are refused |

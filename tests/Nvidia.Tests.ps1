@@ -117,6 +117,14 @@ function Invoke-Program { param($FilePath, $Arguments, $TimeoutMinutes) $script:
 $settings.Nvidia | Add-Member NoteProperty ControlPanelPublisher 'CN=1'; $settings.Nvidia | Add-Member NoteProperty ControlPanelFolder 'x'; $settings.Nvidia | Add-Member NoteProperty ControlPanelFilter '*'; $settings.Nvidia | Add-Member NoteProperty ProfileInspector 'npi.exe'; $settings.Nvidia | Add-Member NoteProperty ProfileFile 'main.nip'; $settings.Nvidia | Add-Member NoteProperty ProfileInspectorFiles @('npi.exe.config')
 $script:Real = $true; Is 'the Control Panel''s package from the Desktop' ((Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }) -split ' \| ')[0] 'is it NVIDIACorp.NVIDIAControlPanel from CN=1, ADD'
 $script:Real = $false; Is '... not the real one: from the Store instead' ((Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }) -split ' \| ')[0] 'is it NVIDIACorp.NVIDIAControlPanel from CN=1, store NVIDIA Control Panel'
+$winget = ${function:Install-WingetPackage}; $problem = ${function:Get-StoreProblem}; $storeApps = ${function:Get-StoreApps}
+function Install-WingetPackage { param($Id, $Source, $Name) Add-Result -Task $Name -Status Failed -Detail 'x'; return $false }
+[void](Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }); Is '... that fails too: a step with the link' "$($script:Manual[0].Title) [$($script:Manual[0].Note)]" 'Install the NVIDIA Control Panel from the Microsoft Store []'
+function Get-StoreProblem { return 'the Windows service X is switched off' }
+[void](Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }); Is '... because the Store is switched off: the step says so' $script:Manual[0].Note "it can't install anything yet: the Windows service X is switched off"
+Set-Item function:Install-WingetPackage $winget; Set-Item function:Get-StoreProblem $problem
+function Get-StoreApps { param($Name) if ($Name -eq 'NVIDIACorp.NVIDIAControlPanel') { $Name } }
+Ok 'the Control Panel is there already' ((Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }) -like '*Skipped NVIDIA Control Panel: already installed*'); Set-Item function:Get-StoreApps $storeApps
 $script:DesktopDir = $script:Tmp; Set-Content -LiteralPath "$script:Tmp\npi.exe", "$script:Tmp\main.nip" -Value 'x'
 function Get-DesktopFileToRun { param($Path, $With) if ($script:Strange) { throw 'nobody knows npi.exe' }; return "C:\checked\$(Split-Path $Path -Leaf)" }
 Is 'Profile Inspector: the checked copy' (Setup @{ DriverMethod = 'Skip'; Profile = $true }) 'START npi.exe | OK NVIDIA profile import: main.nip | '

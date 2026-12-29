@@ -157,6 +157,14 @@ Write-Log 'Detecting hardware...' 'Step'
 $hw = Get-HardwareInfo
 Write-HardwareSummary -Hw $hw
 
+Initialize-Gui -Theme $(if ($Theme) { $Theme } else { $settings.Theme })
+# Better asked now than found out after an hour of failed installations.
+if (-not $preview -and (Request-AppServices -NvidiaCard:$hw.HasNvidia -NoAsking:([bool]$SelectionFile -or $DriversOnly))) {
+    Write-Log 'Restarting the PC...' 'Warn'
+    & shutdown.exe /r /t 0
+    exit 0
+}
+
 $catalog = Get-DriverCatalog -Hw $hw -Monitors $settings.Monitors -Offline:(-not $online)
 # NVIDIA drivers: those on the FoxOS Google Drive that support this card (and are known, see Get-KnownNvidiaDrivers), and NVIDIA's own
 # newest one for it.
@@ -185,7 +193,6 @@ if ($online) {
 
 # ---------------------------------------------------------------- choices
 
-Initialize-Gui -Theme $(if ($Theme) { $Theme } else { $settings.Theme })
 if ($SelectionFile) {
     $sel = if ($DriversOnly -or $saved.DriversOnly) { Select-DriverChoices -Choices $saved } else { $saved }
     Write-Log "Using saved choices from $SelectionFile"
@@ -237,7 +244,10 @@ $needsWinget = @($selectedApps | Where-Object Id).Count -or $selectedBrowsers.Co
 if ($online -and $needsWinget) {
     Invoke-Section 'Preparing winget' {
         if (Initialize-Winget) { Write-Log "winget: $(Get-WingetPath)" 'Ok' }
-        else { Add-Result -Task 'winget' -Status Failed -Detail 'App installs will fail - install "App Installer" from the Microsoft Store' }
+        else {
+            $off = (Get-AppServiceState).Problem
+            Add-Result -Task 'winget' -Status Failed -Detail $(if ($off) { "it can't install anything: $off" } else { 'App installs will fail - install "App Installer" from the Microsoft Store' })
+        }
     }
 }
 

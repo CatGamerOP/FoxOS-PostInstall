@@ -178,13 +178,15 @@ function Read-PnpDevices {
 
 # Every device in Device Manager that can need a driver, with its IDs and driver state. State: Missing (no driver, or it can't
 # start with the one it has), Generic (Windows' own driver) or Vendor.
+# Devices that somebody has switched off (disabled) in Device Manager are left out: Windows doesn't load their driver, so a newer one
+# changes nothing, and nobody could tell whether it works. -SwitchedOff: only those, to name them.
 function Get-DeviceInventory {
-    param($Pnp = (Read-PnpDevices))
+    param($Pnp = (Read-PnpDevices), [switch]$SwitchedOff)
     foreach ($d in $Pnp.Pnp) {
         $pnpId = [string]$d.PNPDeviceID
         if (-not $pnpId -or $pnpId -match $script:VirtualDeviceRx) { continue }
         $code = [int]$d.ConfigManagerErrorCode   # (a name instead of a number once the PnpDevice module is loaded)
-        if ($code -eq 22) { continue }   # disabled on purpose
+        if (($code -eq 22) -ne [bool]$SwitchedOff) { continue }
         $all = @($d.HardwareID) + @($d.CompatibleID)
         # Software devices: only the components drivers bring along (Intel ME, sound effects); displays: only monitors.
         if ($pnpId -match '^SWD\\' -and ($all -join ' ') -notmatch 'SWC\\') { continue }
@@ -328,6 +330,7 @@ function Get-HardwareInfo {
         NetDevices        = $net
         Devices           = $devices
         MissingDevices    = $missing
+        SwitchedOff       = @(Get-DeviceInventory -Pnp $read -SwitchedOff | ForEach-Object Name | Sort-Object -Unique)
         LogitechGMice     = $logiMice
         HasLogitechGMouse = $logiMice.Count -gt 0
         SamsungSsds       = $samsungSsds
@@ -350,4 +353,5 @@ function Write-HardwareSummary {
     } else {
         Write-Log 'All devices have drivers.' 'Ok'
     }
+    if ($Hw.SwitchedOff) { Write-Log "Switched off in Device Manager, so their drivers aren't looked at: $($Hw.SwitchedOff -join ', ')" }
 }

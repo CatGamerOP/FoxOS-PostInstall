@@ -533,6 +533,9 @@ function Show-PostInstallGui {
         $missingText += "`r`nNo driver with a color profile found for your monitor. It works without. If you want one, look here: $(@($Catalog.Status.Monitors | ForEach-Object { "$($_.Name) - $($_.Url)" }) -join ', ')"
     }
     foreach ($m in $Catalog.Status.MonitorsFine) { $missingText += "`r`nNothing to install for your monitor: $m." }
+    if ($Hw.SwitchedOff) {
+        $missingText += "`r`nNot looked at, because they are switched off in Device Manager: " + (@($Hw.SwitchedOff | Select-Object -First 8) -join ', ') + $(if (@($Hw.SwitchedOff).Count -gt 8) { " and $(@($Hw.SwitchedOff).Count - 8) more" } else { '' })
+    }
     if ($Catalog.Status.MonitorListDown) { $missingText += "`r`nThe list of monitor drivers couldn't be read. Start FoxOS Post-Install again later for your monitor's color profile." }
     $drvLayout.Controls.Add((New-Label -Text $missingText -MaxWidth (S $wide) -Color $(if ($Catalog.Status.Uncovered.Count) { Get-UiColor 'Bad' } else { Get-UiColor 'Dim' })), 0, 1)
 
@@ -649,7 +652,7 @@ function Show-PostInstallGui {
         $gpuFlow.Controls.Add($grp)
 
         $grp2, $in2 = New-Group -Text 'After the driver is installed' -Width ($wide - 20)
-        $nvcpInstalled = [bool](Get-AppxPackage -Name 'NVIDIACorp.NVIDIAControlPanel' -ErrorAction SilentlyContinue)
+        $nvcpInstalled = @(Get-StoreApps -Name 'NVIDIACorp.NVIDIAControlPanel').Count -gt 0
         $nv.Cp = New-CheckBox -Text ('Install NVIDIA Control Panel (Tweaking folder, else Microsoft Store) and enable its service' + $(if ($nvcpInstalled) { ' (already installed)' } else { '' })) -Checked (-not $nvcpInstalled)
         $nv.Profile = New-CheckBox -Text 'Import the "FoxOS Main" profile with NVIDIA Profile Inspector (the 3D settings of guide step 4.1)' -Checked $true
         $nv.App = New-CheckBox -Text 'Install the NVIDIA App (only if you clip/record with it - it adds background load)' -Checked $false
@@ -768,7 +771,8 @@ function Show-PostInstallGui {
     $sysFlow.Controls.Add($grpRgb)
 
     $grpWin, $inWin = New-Group -Text 'Windows (guide steps 10 and 11)' -Width ($wide - 20)
-    $cbStore = New-CheckBox -Text 'Update the Microsoft Store apps and open Library > Updates' -Checked $Online
+    $storeOff = Get-StoreProblem
+    $cbStore = New-CheckBox -Text "Update the Microsoft Store apps and open Library > Updates$(if ($storeOff) { ' (the Store is switched off on this PC)' })" -Checked ($Online -and -not $storeOff)
     $cbIndex = New-CheckBox -Text ("Turn off content indexing on {0} for every folder and file (takes a few minutes)" -f $env:SystemDrive) -Checked $true
     $inWin.Controls.AddRange(@($cbStore, $cbIndex))
     $sysFlow.Controls.Add($grpWin)

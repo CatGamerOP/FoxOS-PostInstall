@@ -7,6 +7,7 @@ $script:StepsFileName = 'FoxOS - what is left.html'   # (another one after "Only
 # Checklist entries for what failed or still waits for the customer, unless a step names that task already (Add-ManualStep -Task).
 function Get-ResultSteps {
     param([Parameter(Mandatory)][AllowEmptyCollection()]$Results, $ManualSteps = @(), [string]$SupportUrl, [string]$HelpUrl)
+    $appsOff = (Get-AppServiceState).Problem   # then the app asks at its next start whether to switch it on, see Request-AppServices
     foreach ($r in $Results) {
         if ($r.Status -notin 'Failed', 'Manual' -or @($ManualSteps | Where-Object { $_.Task -and $_.Task -eq $r.Task }).Count) { continue }
         if ($r.Status -eq 'Manual') { [pscustomobject]@{ Title = "$($r.Task): $($r.Detail)"; Url = $r.Url; Note = ''; Details = ''; Task = $r.Task }; continue }
@@ -15,7 +16,8 @@ function Get-ResultSteps {
         # What to tick, as the setup window calls it.
         $box = if ($isDriver) { 'tick the driver' } elseif ($r.Task -like '* tweak: *') { 'tick the browser' } elseif ($r.Tab -in 'Apps', 'Browser' -and $r.Task -notlike '*(guide step*') { 'tick "' + $r.Task + '"' } else { 'choose it' }
         $do = @(
-            if ($r.Task -eq 'winget') { 'Open the Microsoft Store, search for "App Installer" and install or update it. Then open FoxOS Post-Install again and press Start.' }
+            if ($appsOff -and ([string]$r.Detail).Contains($appsOff)) { "Open FoxOS Post-Install again and click ""Switch on and restart"" in the small window that comes first."; "After the restart open it once more$(if ($r.Task -ne 'winget') { ", $box$(if ($r.Tab) { " on the $($r.Tab) tab" })" }) and press Start." }
+            elseif ($r.Task -eq 'winget') { 'Open the Microsoft Store, search for "App Installer" and install or update it. Then open FoxOS Post-Install again and press Start.' }
             elseif ($r.Detail -like "*.inf files don't list*") { "Trying again won't help: this driver isn't made for your device after all." }
             elseif ($r.Detail -like '* was not started: *') { "It is only started when it's certain who made it, and this file didn't pass. Trying again only helps when the download was damaged." }
             else { "Open FoxOS Post-Install again$(if ($r.Tab) { ", $box once more on the $($r.Tab) tab" }), untick what you don't want to run again and press Start." }

@@ -93,6 +93,18 @@ Ok 'AMD: ... not when it is' ((& $amd) -and (& $amd) -notmatch 'once more'); $gl
 $global:Choices.Reboot = $true; $global:RestartNow = $true
 Start-App 'customer'; Ok 'restart: asked first, then without force, and no finish window' ($global:Trace -contains 'asked: Restart, by itself True' -and $script:Forbidden -eq 'FORBIDDEN shutdown.exe /r /t 0' -and -not $global:End)
 $global:RestartNow = $false; Start-App 'customer'; Ok '"Not now": the finish window comes' (-not $script:Forbidden -and $global:End)
+
+# ---- a tweak has switched off what winget needs: asked before anything else, and "yes" only does that and restarts
+$ask = 'asked: A Windows service is off, by itself False'
+$global:RestartNow = $true; Start-App 'customer' -Off 'AppXSvc', 'ClipSVC'
+Is 'services for apps are off, "Switch on and restart": that, a restart without force, and nothing else' ($global:Trace -join "`n") (@('work folder, only when new False', $ask, 'switched on: AppXSvc ClipSVC', 'FORBIDDEN shutdown.exe /r /t 0') -join "`n")
+$global:Choices.Reboot = $false; $global:RestartNow = $false; Start-App 'customer' -Off 'AppXSvc'
+Is '"Go on without it": no errors' ($script:Errors + $script:Forbidden) ''
+Ok '... asked once, nothing switched on, and all other steps are done' (@($global:Trace -eq $ask).Count -eq 1 -and -not ($global:Trace -like 'switched on*') -and $global:Trace -contains 'driver Realtek Audio [Drivers]' -and $global:Trace -contains 'indexing [System & Tweaks]')
+Is '... the last page has the reason and the way out first' "$($global:End.Steps[0].Title): $($global:End.Steps[0].Note) $([bool]($global:End.Steps[0].Details -match 'Switch on and restart'))" "winget didn't work: it can't install anything: the Windows service AppXSvc is switched off True"
+Start-App 'customer' -Off 'InstallService', 'LicenseManager', 'StorSvc', 'DoSvc'; Ok 'only the Store is off: no question' (-not ($global:Trace -like 'asked*'))
+Start-App 'customer' @{ DriversOnly = $true } -Off 'AppXSvc'; Ok 'only drivers: no question either, they don''t need it' (-not ($global:Trace -like 'asked*') -and $script:Said -match 'AppXSvc is switched off')
+$global:Choices.Reboot = $true
 $global:RestartNow = $true; $global:StillOpen = @('Razer Synapse 4'); Start-App 'customer'
 Ok 'something is still being installed: no restart, a step instead' (-not $script:Forbidden -and -not ($global:Trace -like 'asked*') -and @($global:End.Steps | Where-Object { $_.Title -eq 'Restart the PC when everything is closed' -and $_.Note -like '*Razer Synapse 4*' }).Count -eq 1)
 $global:StillOpen = @(); $global:Choices.Reboot = $false

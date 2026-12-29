@@ -91,7 +91,8 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
 
 ## What it does
 
-1. Detects motherboard, CPU, GPU, network adapters and devices without drivers.
+1. Detects motherboard, CPU, GPU, network adapters and devices without drivers, and Windows services that are switched off
+   although the app needs them (see "Tweaked Windows" below).
 2. Looks up drivers:
    - AMD boards: latest AMD Chipset Software from amd.com (the link for your Windows version; today Windows 10
      and 11 get the same file, which installs the W11x64 drivers on Windows 11).
@@ -127,6 +128,8 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
      installed: the checklist then has the way to install it for the one device only (Device Manager). The next start goes by
      the package's own files, so the row names the other device if Windows would still change it. What you have unticked stays as
      it is as well.
+   - Devices that are switched off (disabled) in Device Manager are left out on purpose: Windows doesn't load their driver, so a newer
+     one changes nothing. The Drivers tab and the log name them. After switching one on again, just open the app once more.
    - Monitors that run on Windows' own driver get their maker's: the name, the modes and the color profile, see "Monitors" below.
    - After a LAN or Wi-Fi driver the script waits up to a minute for the connection to come back before it goes on.
    - After installing, the script checks every device the package was picked for: does it use the version the package has for it
@@ -300,6 +303,26 @@ photo programs go by; games mostly don't.
   doesn't know yet and writes the lists. Look at the changes, run the tests, push them. What it has read stays in `tools\cache`; `-Fresh`
   reads all of it again. For a maker whose website refuses programs, put the address of a package (from the monitor's page in your browser)
   into `tools\monitor-addresses.txt` first.
+
+## Tweaked Windows
+
+Tweaks often switch off Windows services that winget and Store apps need. The app checks that at the start, never installs into a
+dead end, and names the service by the name it has in Windows' list of services.
+
+- **AppX Deployment Service (AppXSVC)** or **State Repository Service** is off: winget can't install anything then, so nearly every app
+  would fail, and neither can Windows install the NVIDIA Control Panel. A small window asks before the setup window comes. **Switch on and
+  restart** sets the service back to "Manual" (Windows starts it only when needed) and restarts the PC, because Windows lets no
+  administrator change these services while it runs. Open the app again after that. **Go on without it** does everything else: drivers,
+  Spotify, ExitLag, Medal, Wootility, RustDesk, the settings. The apps that need winget are on the last page, with their download links.
+- **Client License Service (ClipSVC)** is off: Store apps can't be installed and don't start. With an NVIDIA card the same window asks,
+  because of the NVIDIA Control Panel.
+- **Only the Microsoft Store** is off (Microsoft Store Install Service, Windows License Manager Service, Storage Service, Delivery
+  Optimization): winget works, so there is no question. "Update the Microsoft Store apps" isn't ticked, and when the NVIDIA Control Panel
+  is missing, the last page says which services have to be on for it. The app doesn't switch these on, not even for a moment: Windows
+  then turns Windows Update on again by itself, which somebody may have switched off on purpose.
+- Without the service Windows can't list the installed Store apps either (until 1.5.2 that was a red `Get-AppxPackage` error in the black
+  window). The app reads them from Windows' registry then.
+- With `-SelectionFile` or `-DriversOnly` nobody is asked; the log says what is off.
 
 ## Options
 

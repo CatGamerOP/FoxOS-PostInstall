@@ -499,6 +499,85 @@ function Find-DesktopFile {
     return $null
 }
 
+# ---------------------------------------------------------------- Store apps
+
+# Windows services that "tweaked" Windows often have switched off, by what doesn't work without them.
+# Without the first two Windows can neither install nor list Store apps. winget is one itself: it can't install anything then.
+$script:AppServices = 'AppXSvc', 'StateRepository'
+# Without one of these the Microsoft Store can't install anything: winget gives an error, or waits for it forever (ClipSVC). They are not
+# switched on for a moment either: Windows then turns Windows Update on again by itself, which the owner may have switched off on purpose.
+$script:StoreServices = 'ClipSVC', 'InstallService', 'LicenseManager', 'StorSvc', 'DoSvc'
+$script:AppServiceState = $null   # what Get-AppServiceState found, once per run
+
+# Which of these services are switched off? (4: disabled)
+function Get-OffServices {
+    param([Parameter(Mandatory)][string[]]$Names)
+    return @($Names | Where-Object { (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$_" -ErrorAction SilentlyContinue).Start -eq 4 })
+}
+
+# "the Windows service Windows Update (wuauserv) is switched off": with the names that Windows' list of services shows.
+function Get-OffText {
+    param([Parameter(Mandatory)][string[]]$Names)
+    $all = @(foreach ($n in $Names) {
+            $title = [string](Get-Service -Name $n -ErrorAction SilentlyContinue).DisplayName
+            if (-not $title) { $n } elseif ($title -match [regex]::Escape($n)) { $title } else { "$title ($n)" }
+        })
+    return $(if ($all.Count -eq 1) { "the Windows service $($all[0]) is switched off" } else { "these Windows services are switched off: $($all -join ', ')" })
+}
+
+# Can Windows install and list Store apps, and with that: does winget work? Problem: '' or why not. Off: the services that are switched
+# off. (None although there is a problem: they are on again, but that only counts after a restart.)
+function Get-AppServiceState {
+    if ($script:AppServiceState) { return $script:AppServiceState }
+    $state = [pscustomobject]@{ Problem = ''; Off = @() }
+    # -ErrorAction SilentlyContinue doesn't help here: with the service off the command stops with an error whatever it is told.
+    try { [void](Get-AppxPackage -Name 'Microsoft.WindowsStore' -ErrorAction Stop) }
+    catch {
+        if ('{0:X8}' -f $_.Exception.HResult -eq '80070422') {   # "the service cannot be started, because it is disabled"
+            $state.Off = @(Get-OffServices $script:AppServices)
+            $state.Problem = if ($state.Off) { Get-OffText $state.Off } else { 'a Windows service for apps (AppXSVC) only starts again after a restart of the PC' }
+        }
+    }
+    $script:AppServiceState = $state
+    return $state
+}
+
+# Can the Microsoft Store install apps? '' or why not.
+function Get-StoreProblem {
+    $problem = (Get-AppServiceState).Problem
+    if ($problem) { return $problem }
+    $off = @(Get-OffServices $script:StoreServices)
+    return $(if ($off) { Get-OffText $off } else { '' })
+}
+
+# Switches services on again (3: Windows starts them when it needs them). It takes a restart: Windows lets no administrator change these
+# while it runs, so they are changed in the registry, where it only looks when it starts. Throws when that didn't work.
+function Enable-OffServices {
+    param([Parameter(Mandatory)][string[]]$Names)
+    foreach ($n in $Names) {
+        Set-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$n" -Name 'Start' -Value 3 -Type DWord -ErrorAction Stop
+        if (Get-OffServices $n) { throw "$n is still switched off" }
+        Write-Log "The Windows service $n is on again after the restart" 'Ok'
+    }
+}
+
+# The names of the Store apps this Windows account has. When Windows can't list them, from its registry: the same apps are in there,
+# but also what updates and removals have left behind, so only those whose folder is still there count. (Only the names, and only to
+# recognize an app: every program of the account can write there, so nothing may be started from a folder that is named there.)
+function Get-StoreApps {
+    param([string]$Name = '*')
+    if (-not (Get-AppServiceState).Problem) {
+        try { return @(Get-AppxPackage -Name $Name -ErrorAction Stop | ForEach-Object { [string]$_.Name }) }
+        catch { }   # broken in another way: the registry may still know them
+    }
+    $list = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
+    return @(foreach ($k in @(Get-ChildItem -LiteralPath $list -ErrorAction SilentlyContinue)) {
+            $n = ($k.PSChildName -split '_')[0]   # Microsoft.DesktopAppInstaller_1.29.380.0_x64__8wekyb3d8bbwe
+            $folder = [string]$k.GetValue('PackageRootFolder')
+            if ($n -like $Name -and $folder -and (Test-Path -LiteralPath $folder)) { $n }
+        })
+}
+
 # ---------------------------------------------------------------- winget
 
 $script:WingetExe = $null
@@ -509,7 +588,7 @@ function Get-WingetPath {
     if ($c) { $script:WingetExe = $c.Source; return $script:WingetExe }
     $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
     if (Test-Path -LiteralPath $alias) { $script:WingetExe = $alias; return $alias }
-    $pkg = Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1
+    $pkg = try { Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -ErrorAction Stop | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 } catch { $null }
     if ($pkg) {
         $exe = Join-Path $pkg.InstallLocation 'winget.exe'
         if (Test-Path -LiteralPath $exe) { $script:WingetExe = $exe; return $exe }
@@ -517,8 +596,9 @@ function Get-WingetPath {
     return $null
 }
 
-# Makes sure winget exists. Tries re-registering App Installer first, then installs it from GitHub.
+# Makes sure winget exists and can work. Tries re-registering App Installer first, then installs it from GitHub.
 function Initialize-Winget {
+    if ((Get-AppServiceState).Problem) { return $false }   # it may be there, but it couldn't install anything
     if (Get-WingetPath) { return $true }
     if ($script:IsDryRun) { Write-Log "winget not found - would register Windows' App Installer, or install it from GitHub" 'Dry'; return $true }
     Write-Log 'winget not found - trying to register App Installer...' 'Warn'
@@ -571,6 +651,7 @@ function Test-WingetInstalled {
 
 # winget's exit codes in plain words, with what to do about it. For all others winget explains itself.
 $script:WingetErrorText = @{
+    '80070422' = 'a Windows service it needs is switched off'
     '8A150006' = "its installer didn't start - restart the PC and try again"
     '8A150008' = "the download didn't work - check the internet connection and try again"
     '8A15000F' = "winget couldn't load its list of apps - restart the PC and try again"
@@ -638,6 +719,13 @@ function Install-WingetPackage {
         [double]$TimeoutMinutes = 30
     )
     $url = if ($App) { [string]$App.Url } else { '' }
+    # Not even tried when it can't work. (From the Microsoft Store, IDs with a 9 are Store apps and the others ordinary installers.)
+    $problem = if ($Source -eq 'msstore' -and $Id -like '9*') { Get-StoreProblem } else { (Get-AppServiceState).Problem }
+    if ($problem) {
+        if ($App -and @(Get-InstalledApps -Apps @($App)).Count) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
+        Add-Result -Task $Name -Status Failed -Detail "winget can't install it: $problem" -Url $url
+        return $false
+    }
     $w = Get-WingetPath
     if (-not $w -and -not $script:IsDryRun) { Add-Result -Task $Name -Status Failed -Detail 'winget is not available' -Url $url; return $false }   # (a dry run would have installed it: Initialize-Winget)
     # An app that has to have a certain version (MinVersion) isn't there yet when it is older: winget updates it then.

@@ -20,6 +20,32 @@ function Get-DesktopPath {
     return (Join-Path $script:DesktopDir $Relative)
 }
 
+# ---------------------------------------------------------------- switched-off Windows services
+
+# winget and Store apps can't work without some Windows services, and tweaks like to switch those off. Asks whether to switch them on
+# again. $true: they are, and the PC has to be restarted now. -NoAsking: nobody is there to answer, so it only goes into the log.
+function Request-AppServices {
+    param([switch]$NvidiaCard, [switch]$NoAsking)
+    $apps = Get-AppServiceState
+    $license = @(Get-OffServices 'ClipSVC')   # without it Store apps don't even start: only worth a question for the NVIDIA Control Panel
+    if (-not $apps.Problem -and -not ($license -and $NvidiaCard)) { return $false }
+    $off = @($apps.Off) + $license
+    $why = if ($off) { Get-OffText $off } else { $apps.Problem }
+    $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1)
+    $it = if ($off.Count -gt 1) { 'them' } else { 'it' }
+    $effect = if ($apps.Problem) { "winget can't install any app, and the NVIDIA Control Panel and other Store apps can't be installed" } else { "the NVIDIA Control Panel and other Store apps can't be installed and don't start" }
+    Write-Log "$why. Without $it, $effect." 'Warn'
+    if ($NoAsking) { return $false }
+    if ($script:IsDryRun) { Write-Log "would ask whether to switch $it on again and restart the PC" 'Dry'; return $false }
+    $yes = Show-WaitWindow -Title 'A Windows service is off' -Ok $(if ($off) { 'Switch on and restart' } else { 'Restart now' }) -Skip "Go on without $it" -Minutes 10 -Text (
+        "$why$(if ($off) { ', probably by a tweak' }). Without $it, $effect. Drivers work.`r`n`r`n" +
+        $(if ($off) { "Switch $it on again? Windows then starts $it only when needed. The PC has to restart for that, so save your work first. " } else { 'Save your work before you restart. ' }) +
+        'After the restart, open FoxOS Post-Install again.')
+    if (-not $yes) { Write-Log "Going on without $it."; return $false }
+    try { if ($off) { Enable-OffServices $off }; return $true }
+    catch { Write-Log "Couldn't switch $it on: $($_.Exception.Message)" 'Error'; return $false }
+}
+
 # ---------------------------------------------------------------- time zone
 
 function Convert-IanaToWindowsTimeZone {
@@ -582,7 +608,7 @@ function Invoke-NvidiaSetup {
 
     if ($Options.ControlPanel) {
         Write-Log 'NVIDIA Control Panel' 'Step'
-        if (Get-AppxPackage -Name 'NVIDIACorp.NVIDIAControlPanel' -ErrorAction SilentlyContinue) {
+        if (@(Get-StoreApps -Name 'NVIDIACorp.NVIDIAControlPanel').Count) {
             Add-Result -Task 'NVIDIA Control Panel' -Status Skipped -Detail 'already installed'
         } else {
             # The appx in the Tweaking folder, else the same app from the Microsoft Store.
@@ -597,7 +623,8 @@ function Invoke-NvidiaSetup {
             if (-not $done) {
                 if (-not $appx) { Write-Log 'No NVIDIA Control Panel appx in the Tweaking folder - installing it from the Microsoft Store.' }
                 if (-not (Install-WingetPackage -Id $cfg.ControlPanelStoreId -Source 'msstore' -Name 'NVIDIA Control Panel')) {
-                    Add-ManualStep -Title 'Install the NVIDIA Control Panel from the Microsoft Store' -Task 'NVIDIA Control Panel' -Url $cfg.ControlPanelStoreUrl
+                    $off = Get-StoreProblem
+                    Add-ManualStep -Title 'Install the NVIDIA Control Panel from the Microsoft Store' -Task 'NVIDIA Control Panel' -Url $cfg.ControlPanelStoreUrl -Note $(if ($off) { "it can't install anything yet: $off" })
                 }
             }
         }
@@ -692,7 +719,7 @@ function Get-InstalledApps {
         }
         $hit = $hits.Count -gt 0
         if (-not $hit -and $a.Appx) {
-            if ($null -eq $appx) { $appx = @(Get-AppxPackage -ErrorAction SilentlyContinue | ForEach-Object Name) }
+            if ($null -eq $appx) { $appx = @(Get-StoreApps) }
             $hit = @($appx -match $a.Appx).Count -gt 0
         }
         if (-not $hit -and $a.Detect) { $hit = Test-AnyPath $a.Detect }
@@ -1333,6 +1360,8 @@ function Set-AfterburnerSettings {
 # Guide step 10: ask the Microsoft Store to look for and install app updates, then open its update page.
 function Update-StoreApps {
     $task = 'Microsoft Store app updates (guide step 10)'
+    $off = Get-StoreProblem
+    if ($off) { Add-Result -Task $task -Status Skipped -Detail "the Microsoft Store can't install anything on this PC: $off"; return }
     if ($script:IsDryRun) { Write-Log 'would start a Microsoft Store update scan and open Library > Updates' 'Dry'; Add-Result -Task $task -Status OK; return }
     try {
         $mdm = Get-CimInstance -Namespace 'root\cimv2\mdm\dmmap' -ClassName 'MDM_EnterpriseModernAppManagement_AppManagement01' -ErrorAction Stop
