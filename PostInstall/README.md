@@ -307,8 +307,8 @@ photo programs go by; games mostly don't.
 
 ## Tweaked Windows
 
-Tweaks often switch off Windows services that winget and Store apps need. The app checks that at the start, never installs into a
-dead end, and names the service by the name it has in Windows' list of services.
+Tweaks often switch off Windows services that winget and Store apps need. The app checks that at the start, doesn't wait for what can't
+come, and names the services as Windows' list of services does.
 
 - **AppX Deployment Service (AppXSVC)** or **State Repository Service** is off: winget can't install anything then, so nearly every app
   would fail, and neither can Windows install the NVIDIA Control Panel. A small window asks before the setup window comes. **Switch on and

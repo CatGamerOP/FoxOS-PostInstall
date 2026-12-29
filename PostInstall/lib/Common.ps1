@@ -504,8 +504,9 @@ function Find-DesktopFile {
 # Windows services that "tweaked" Windows often have switched off, by what doesn't work without them.
 # Without the first two Windows can neither install nor list Store apps. winget is one itself: it can't install anything then.
 $script:AppServices = 'AppXSvc', 'StateRepository'
-# Without one of these the Microsoft Store can't install anything: winget gives an error, or waits for it forever (ClipSVC). They are not
-# switched on for a moment either: Windows then turns Windows Update on again by itself, which the owner may have switched off on purpose.
+# Without one of these the Microsoft Store can't install anything (measured one by one on Windows 11, build 26300): winget gives an error,
+# or waits for it forever (ClipSVC). They are not switched on for a moment either: Windows then turns Windows Update on again by itself,
+# which the owner may have switched off on purpose.
 $script:StoreServices = 'ClipSVC', 'InstallService', 'LicenseManager', 'StorSvc', 'DoSvc'
 $script:AppServiceState = $null   # what Get-AppServiceState found, once per run
 
@@ -525,17 +526,18 @@ function Get-OffText {
     return $(if ($all.Count -eq 1) { "the Windows service $($all[0]) is switched off" } else { "these Windows services are switched off: $($all -join ', ')" })
 }
 
-# Can Windows install and list Store apps, and with that: does winget work? Problem: '' or why not. Off: the services that are switched
-# off. (None although there is a problem: they are on again, but that only counts after a restart.)
+# Can Windows install and list Store apps, and with that: does winget work? Problem: '' or why not. Off: which of the services are switched
+# off. None of them although there is a problem: they are on again, but that only counts after a restart. Some without a problem: a tweak
+# has only just been run, and the service still works until it stops by itself or the PC restarts.
 function Get-AppServiceState {
     if ($script:AppServiceState) { return $script:AppServiceState }
-    $state = [pscustomobject]@{ Problem = ''; Off = @() }
+    $state = [pscustomobject]@{ Problem = ''; Off = @(Get-OffServices $script:AppServices) }
     # -ErrorAction SilentlyContinue doesn't help here: with the service off the command stops with an error whatever it is told.
     try { [void](Get-AppxPackage -Name 'Microsoft.WindowsStore' -ErrorAction Stop) }
     catch {
-        if ('{0:X8}' -f $_.Exception.HResult -eq '80070422') {   # "the service cannot be started, because it is disabled"
-            $state.Off = @(Get-OffServices $script:AppServices)
-            $state.Problem = if ($state.Off) { Get-OffText $state.Off } else { 'a Windows service for apps (AppXSVC) only starts again after a restart of the PC' }
+        if ($state.Off) { $state.Problem = Get-OffText $state.Off }
+        elseif ('{0:X8}' -f $_.Exception.HResult -in '80070422', '8007042C') {   # "the service is disabled", "a service it depends on can't start"
+            $state.Problem = 'a Windows service for apps (AppXSVC) only starts again after a restart of the PC'
         }
     }
     $script:AppServiceState = $state
@@ -652,6 +654,7 @@ function Test-WingetInstalled {
 # winget's exit codes in plain words, with what to do about it. For all others winget explains itself.
 $script:WingetErrorText = @{
     '80070422' = 'a Windows service it needs is switched off'
+    '80073CFC' = "Windows couldn't start winget - a Windows service it needs may be switched off"
     '8A150006' = "its installer didn't start - restart the PC and try again"
     '8A150008' = "the download didn't work - check the internet connection and try again"
     '8A15000F' = "winget couldn't load its list of apps - restart the PC and try again"
@@ -719,8 +722,10 @@ function Install-WingetPackage {
         [double]$TimeoutMinutes = 30
     )
     $url = if ($App) { [string]$App.Url } else { '' }
-    # Not even tried when it can't work. (From the Microsoft Store, IDs with a 9 are Store apps and the others ordinary installers.)
-    $problem = if ($Source -eq 'msstore' -and $Id -like '9*') { Get-StoreProblem } else { (Get-AppServiceState).Problem }
+    # Not even tried when winget can't work, or when it would wait forever for the Store's license service. (From the Microsoft Store, IDs
+    # with a 9 are Store apps, the others ordinary installers.)
+    $storeApp = $Source -eq 'msstore' -and $Id -like '9*'
+    $problem = if ($storeApp -and @(Get-OffServices 'ClipSVC').Count) { Get-StoreProblem } else { (Get-AppServiceState).Problem }
     if ($problem) {
         if ($App -and @(Get-InstalledApps -Apps @($App)).Count) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
         Add-Result -Task $Name -Status Failed -Detail "winget can't install it: $problem" -Url $url
@@ -772,6 +777,7 @@ function Install-WingetPackage {
     if ($min -and $have -and $script:WingetAlreadyInstalled -contains $code) { Add-Result -Task $Name -Status Failed -Detail "an older version is installed and winget has nothing newer: version $min or later is needed" -Url $url; return $false }
     if ($script:WingetAlreadyInstalled -contains $code) { Add-Result -Task $Name -Status Skipped -Detail 'already installed'; return $true }
     if ($script:WingetRebootCodes -contains $code) { $script:RebootNeeded = $true; Add-Result -Task $Name -Status OK -Detail 'reboot required'; return $true }
-    Add-Result -Task $Name -Status Failed -Detail (Get-WingetErrorText -Code $code) -Url $url
+    $off = if ($storeApp) { Get-StoreProblem } else { '' }
+    Add-Result -Task $Name -Status Failed -Detail $(if ($off) { "winget can't install it: $off" } else { Get-WingetErrorText -Code $code }) -Url $url
     return $false
 }

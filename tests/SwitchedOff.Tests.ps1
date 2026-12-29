@@ -34,8 +34,11 @@ State; Is 'all on' "$((Get-AppServiceState).Problem)|$(Get-StoreProblem)" '|'
 [void](Get-AppServiceState); Is 'looked at once, not at every question' $script:Asked 1
 State 'AppXSvc' $false; Is 'the service for app packages is off' "$((Get-AppServiceState).Problem) [$((Get-AppServiceState).Off)]" "$appx [AppXSvc]"
 Is '... so the Store can''t install anything either' (Get-StoreProblem) $appx
+State 'StateRepository' $false 0x8007042C; Is 'only the one it depends on is off: Windows calls the error something else' (Get-AppServiceState).Problem 'the Windows service State Repository Service (StateRepository) is switched off'
+State 'AppXSvc'; Is 'off, but it still runs because the PC was not restarted yet' "$((Get-AppServiceState).Problem)|$((Get-AppServiceState).Off)" '|AppXSvc'
 State 'AppXSvc', 'StateRepository' $false; Is 'both are off' (Get-AppServiceState).Problem 'these Windows services are switched off: AppX Deployment Service (AppXSVC), State Repository Service (StateRepository)'
 State @() $false; Is 'on again, but not restarted since' "$((Get-AppServiceState).Problem) [$((Get-AppServiceState).Off)]" 'a Windows service for apps (AppXSVC) only starts again after a restart of the PC []'
+State @() $false 0x8007042C; Ok '... the one it depends on' ((Get-AppServiceState).Problem -like '*only starts again after a restart*')
 State @() $false 0x80073CF9; Is 'another error is no switched-off service' (Get-AppServiceState).Problem ''
 State 'InstallService', 'LicenseManager'; Is 'only the Store is off: winget works' "$((Get-AppServiceState).Problem)|$(Get-StoreProblem)" '|these Windows services are switched off: Microsoft Store Install Service (InstallService), LicenseManager'
 State 'wuauserv', 'BITS', 'UsoSvc'; Is 'Windows Update off: the Store works all the same' (Get-StoreProblem) ''
@@ -67,11 +70,15 @@ State 'AppXSvc' $false
 Is 'winget can''t install a normal app' (Install 'Steam') "False  Failed Steam: winget can't install it: $appx https://x/"
 Is '... one that is there is no failure' (Install 'Here') 'True  Skipped Here: already installed'
 Ok 'winget is not prepared, downloaded or repaired either' (-not (Initialize-Winget))
+State 'AppXSvc'; Is 'off, but it still runs: winget works for now' "$(Initialize-Winget) $(Install 'Steam')" 'True started list,START'
 State 'InstallService'
 Is 'the Store is off: a normal app is installed' (Install 'Steam') 'started list,START'
 Is '... an ordinary installer that the Store lists as well' (Install 'Magician' 'msstore' 'XPDDT99J9GKB5C') 'started list,START'
-Is '... a Store app is not even tried' (Install 'NVIDIA Control Panel' 'msstore' '9NF8H0H7WMLT') "False  Failed NVIDIA Control Panel: winget can't install it: the Windows service Microsoft Store Install Service (InstallService) is switched off https://x/"
+Is '... a Store app is tried: on another Windows it may work' (Install 'NVIDIA Control Panel' 'msstore' '9NF8H0H7WMLT') 'started list,START'
 Ok 'winget itself is fine' (Initialize-Winget)
+State 'ClipSVC'; Is 'the license service is off: winget would wait forever, so a Store app is not even tried' (Install 'NVIDIA Control Panel' 'msstore' '9NF8H0H7WMLT') "False  Failed NVIDIA Control Panel: winget can't install it: the Windows service Client License Service (ClipSVC) is switched off https://x/"
+Is '... everything else is' (Install 'Steam') 'started list,START'
+State 'InstallService'
 Clear-Results; Update-StoreApps 6>$null; Is 'Store updates: left out, with the reason' (Get-ResultText) "Skipped Microsoft Store app updates (guide step 10): the Microsoft Store can't install anything on this PC: the Windows service Microsoft Store Install Service (InstallService) is switched off"
 
 # ---------------- the question at the start
@@ -82,6 +89,7 @@ State; Is 'nothing is off: no question' (Ask) 'False []'
 State 'InstallService', 'wuauserv'; Is 'only the Store is off: the owner''s choice, no question' (Ask -With @{ NvidiaCard = $true }) 'False []'
 State 'AppXSvc' $false; Is 'yes: switched on, and the PC has to be restarted' (Ask) 'True [Switch on and restart / Go on without it] AppXSvc Start=3 DWord'
 Ok '... the window names the service, what doesn''t work and what happens' ($script:Text -like "The Windows service AppX Deployment Service (AppXSVC) is switched off, probably by a tweak. Without it, winget can't install any app, and the NVIDIA Control Panel*Switch it on again?*restart*open FoxOS Post-Install again.")
+State 'AppXSvc'; Is 'off, but it still runs: asked now, not found out in the middle of the run' (Ask) 'True [Switch on and restart / Go on without it] AppXSvc Start=3 DWord'
 State 'AppXSvc', 'ClipSVC' $false; Is 'the license service along with it' (Ask) 'True [Switch on and restart / Go on without them] AppXSvc Start=3 DWord, ClipSVC Start=3 DWord'
 State 'AppXSvc' $false; Is 'no: nothing is changed' (Ask $false) 'False [Switch on and restart / Go on without it]'
 Is '... the log says what is off' ($script:Log -like "*``[!``] The Windows service AppX Deployment Service (AppXSVC) is switched off. Without it, winget can't install any app*") $true

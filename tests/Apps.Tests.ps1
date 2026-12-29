@@ -14,6 +14,8 @@ if "%id:~0,5%"=="sleep" (ping -n %id:~5% 127.0.0.1 >nul& exit /b 0)
 exit /b %id:~4%
 '@
 function Get-WingetPath { return $fake }
+$script:AppServiceState = [pscustomobject]@{ Problem = ''; Off = @() }   # whatever is switched off on the PC this runs on (see SwitchedOff.Tests.ps1)
+$script:Off = @(); function Get-OffServices { param($Names) return @($Names | Where-Object { $script:Off -contains $_ }) }
 $script:Have = @()   # apps that "are installed" after winget ran
 function Get-InstalledApps { param($Apps) return @($Apps | ForEach-Object Name | Where-Object { $script:Have -contains $_ }) }
 $script:RealConfirm = ${function:Confirm-AppInstalled}
@@ -28,6 +30,9 @@ Is 'winget says OK, but the app is not there' (Install (App 'Lost' 'exit0')) "Ma
 Is 'known error' (Install (App 'Bnet' 'exit-1978335137')) 'Failed Bnet: winget has to be told an install folder for it (winget 0x8A15005F) [0 step]'
 Is 'error explained by winget' (Install (App 'Odd' 'exit-1978335200')) 'Failed Odd: Text from winget itself (winget 0x8A150020) [0 step]'
 Is 'a failure keeps the website for the checklist' $script:Results[0].Url 'https://example.com/Odd'
+$script:Off = @('InstallService'); Clear-Results; [void](Install-WingetPackage -Id '9xit-2147023838' -Name 'Panel' -Source 'msstore' 6>$null)
+Ok 'a Store app fails because the Store is switched off: the services are named, not a number' ((Get-ResultText) -like "Failed Panel: winget can't install it: the Windows service *InstallService* is switched off")
+$script:Off = @(); Clear-Results; [void](Install-WingetPackage -Id '9xit-1978335224' -Name 'Panel' -Source 'msstore' 6>$null); Is '... it is on: what winget says' (Get-ResultText) "Failed Panel: the download didn't work - check the internet connection and try again (winget 0x8A150008)"
 Is 'already there' (Install (App 'Old' 'exit-1978335135')) 'Skipped Old: already installed [0 step]'
 Is 'needs a restart' (Install (App 'Boot' 'exit3010')) 'OK Boot: reboot required [0 step]'
 $sw = [Diagnostics.Stopwatch]::StartNew()

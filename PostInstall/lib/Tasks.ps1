@@ -28,17 +28,18 @@ function Request-AppServices {
     param([switch]$NvidiaCard, [switch]$NoAsking)
     $apps = Get-AppServiceState
     $license = @(Get-OffServices 'ClipSVC')   # without it Store apps don't even start: only worth a question for the NVIDIA Control Panel
-    if (-not $apps.Problem -and -not ($license -and $NvidiaCard)) { return $false }
+    $noWinget = $apps.Problem -or $apps.Off
+    if (-not $noWinget -and -not ($license -and $NvidiaCard)) { return $false }
     $off = @($apps.Off) + $license
     $why = if ($off) { Get-OffText $off } else { $apps.Problem }
     $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1)
     $it = if ($off.Count -gt 1) { 'them' } else { 'it' }
-    $effect = if ($apps.Problem) { "winget can't install any app, and the NVIDIA Control Panel and other Store apps can't be installed" } else { "the NVIDIA Control Panel and other Store apps can't be installed and don't start" }
+    $effect = if ($noWinget) { "winget can't install any app, and the NVIDIA Control Panel and other Store apps can't be installed" } else { "the NVIDIA Control Panel and other Store apps can't be installed and don't start" }
     Write-Log "$why. Without $it, $effect." 'Warn'
     if ($NoAsking) { return $false }
     if ($script:IsDryRun) { Write-Log "would ask whether to switch $it on again and restart the PC" 'Dry'; return $false }
     $yes = Show-WaitWindow -Title 'A Windows service is off' -Ok $(if ($off) { 'Switch on and restart' } else { 'Restart now' }) -Skip "Go on without $it" -Minutes 10 -Text (
-        "$why$(if ($off) { ', probably by a tweak' }). Without $it, $effect. Drivers work.`r`n`r`n" +
+        "$why$(if ($off) { ', probably by a tweak' }). Without $it, $effect. Drivers don't need $it.`r`n`r`n" +
         $(if ($off) { "Switch $it on again? Windows then starts $it only when needed. The PC has to restart for that, so save your work first. " } else { 'Save your work before you restart. ' }) +
         'After the restart, open FoxOS Post-Install again.')
     if (-not $yes) { Write-Log "Going on without $it."; return $false }

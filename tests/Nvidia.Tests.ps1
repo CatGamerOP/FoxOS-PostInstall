@@ -119,6 +119,7 @@ $script:Real = $true; Is 'the Control Panel''s package from the Desktop' ((Setup
 $script:Real = $false; Is '... not the real one: from the Store instead' ((Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }) -split ' \| ')[0] 'is it NVIDIACorp.NVIDIAControlPanel from CN=1, store NVIDIA Control Panel'
 $winget = ${function:Install-WingetPackage}; $problem = ${function:Get-StoreProblem}; $storeApps = ${function:Get-StoreApps}
 function Install-WingetPackage { param($Id, $Source, $Name) Add-Result -Task $Name -Status Failed -Detail 'x'; return $false }
+function Get-StoreProblem { return '' }
 [void](Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }); Is '... that fails too: a step with the link' "$($script:Manual[0].Title) [$($script:Manual[0].Note)]" 'Install the NVIDIA Control Panel from the Microsoft Store []'
 function Get-StoreProblem { return 'the Windows service X is switched off' }
 [void](Setup @{ DriverMethod = 'Skip'; ControlPanel = $true }); Is '... because the Store is switched off: the step says so' $script:Manual[0].Note "it can't install anything yet: the Windows service X is switched off"

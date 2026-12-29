@@ -27,7 +27,7 @@ Is 'nothing of that is left' (@(Get-Traces "$W\new\app.lnk") -join ', ') ''
 Is 'it starts the same as before' (Get-Says "$W\new\app.lnk") (Get-Says "$W\windows.lnk")
 Ok '... the app, as administrator' ((Get-Says "$W\new\app.lnk") -like "*\powershell.exe | *-File `"$dir\PostInstall.ps1`" | $dir | $dir\FoxOS.ico,0 | *" -and ([IO.File]::ReadAllBytes("$W\new\app.lnk")[0x15] -band 0x20))
 $h = Get-Hash "$W\new\app.lnk"; Remove-ShortcutTraces "$W\new\app.lnk"; Is 'a second time changes nothing' (Get-Hash "$W\new\app.lnk") $h
-$s = $ws.CreateShortcut("$W\new\app.lnk"); $s.Description = 'saved by Windows once more'; $s.Save()
+$s = $ws.CreateShortcut("$W\new\app.lnk"); $s.TargetPath = "$env:windir\notepad.exe"; $s.Save()   # (only with another target it would)
 Ok 'Windows does not note the drive and the PC again when it saves it' (-not (@(Get-Traces "$W\new\app.lnk") -match 'link info|tracker'))
 
 # ---------------- other shortcuts: with a key, minimized, to a folder, to a file next to it, without arguments
@@ -45,6 +45,13 @@ function Test-Refused { param([byte[]]$Bytes) [IO.File]::WriteAllBytes($f, $Byte
 $lengths = @(0, 1, 19, 20, 75, 76, 77, 78, 79, 80) + @(1..60 | ForEach-Object { [int]($all.Length * $_ / 61) }) + @(($all.Length - 4)..($all.Length - 1))
 Is "cut off: refused and unchanged ($($lengths.Count) lengths)" (@($lengths | Where-Object { -not (Test-Refused @($all | Select-Object -First $_)) }) -join ' ') ''
 Ok 'something behind its end' (Test-Refused ($all + [byte[]](1, 2)))
+# Without a try around the call an error in the middle must end it just the same: neither go on for ever nor write what the caller has in variables.
+foreach ($n in 300, 1000) {
+    [IO.File]::WriteAllBytes($f, @($all | Select-Object -First $n)); $was = Get-Hash $f; $ps = [powershell]::Create()
+    [void]$ps.AddScript("`$ErrorActionPreference = 'Continue'; function Remove-ShortcutTraces { $clean }; `$b = `$clean = `$out = `$keep = [byte[]](1, 2, 3); Remove-ShortcutTraces '$f'")
+    $ended = $ps.BeginInvoke().AsyncWaitHandle.WaitOne(10000); if (-not $ended) { [void]$ps.BeginStop($null, $null) }
+    Ok "cut off at $n, called without try: it ends, and the file is unchanged" ($ended -and (Get-Hash $f) -eq $was)
+}
 Ok 'another kind of file' (Test-Refused ([Text.Encoding]::ASCII.GetBytes('x' * 500)))
 $b = [byte[]]$all.Clone(); $b[20] = $b[20] -band 0x7F; Ok 'texts that are not Unicode' (Test-Refused $b)
 $at = 78 + [BitConverter]::ToUInt16($all, 76)   # where the link info starts

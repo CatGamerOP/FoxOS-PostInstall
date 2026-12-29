@@ -50,7 +50,10 @@ function Get-SupportReport {
         $these = @($Results | Where-Object Status -eq $kind[0])
         if (-not $these) { continue }
         $lines.Add("$($kind[1]):")
-        foreach ($r in $these) { $lines.Add("- $($r.Task): $($r.Detail)") }
+        # What has the same reason on one line: twenty apps that winget can't install would take the place of everything else.
+        $why = [ordered]@{}
+        foreach ($r in $these) { $d = [string]$r.Detail; if ($why.Contains($d)) { $why[$d] += ", $($r.Task)" } else { $why[$d] = [string]$r.Task } }
+        foreach ($d in $why.Keys) { $lines.Add("- $($why[$d]): $d") }
     }
     $lines.Add("$(@($Results | Where-Object Status -eq 'OK').Count) steps OK, $(@($Results | Where-Object Status -eq 'Skipped').Count) skipped")
     # Warnings from the log that aren't in the list above. Devices without a driver only from after the drivers were installed.

@@ -26,6 +26,11 @@ Ok 'browser script: tick the browser' ((Step 'Google Chrome tweak: x.reg' -Tab '
 $no = (Step 'Driver: Y' "the package's .inf files don't list Y (PCI\VEN_1) - not installed" -Tab 'Drivers').Details
 Ok "a driver that doesn't fit: no advice to try again" ($no -match "Trying again won't help" -and $no -match '2\. Look for one here: https://support' -and $no -notmatch 'once more')
 
+# Twenty apps that fail for one reason must not push everything else out of the report (2000 characters is all Discord takes).
+$many = @(1..20 | ForEach-Object { [pscustomobject]@{ Task = "Application number $_"; Status = 'Failed'; Detail = "winget can't install it: " + 'a long reason ' * 6; Url = ''; Tab = 'Apps' } }) + @([pscustomobject]@{ Task = 'Driver: Z'; Status = 'Failed'; Detail = 'another reason'; Url = ''; Tab = 'Drivers' })
+$r = Get-SupportReport -Hw $hw -Results $many -Version '1.0' -Elapsed ([timespan]::FromMinutes(3))
+Ok 'the report names every app, the reason once, and still the rest' ($r -match 'Application number 1, Application number 2, .*Application number 20: winget can' -and [regex]::Matches($r, "winget can't install it").Count -eq 1 -and $r -match '- Driver: Z: another reason' -and $r -notmatch 'more in the log')
+
 $env:USERPROFILE = 'C:\Users\Eva Beispiel'
 foreach ($c in @('in C:\Users\Max Mustermann\AppData\x', 'in C:\Users\...\AppData\x'), @('"C:\Users\max\a b"', '"C:\Users\...\a b"'), @('C:\Users\Eva Beispiel\Desktop', '%USERPROFILE%\Desktop'), @('see C:\Users\max', 'see C:\Users\...'), @('D:\Games', 'D:\Games'), @("path 'C:\Users\Max Mustermann' is denied", "path 'C:\Users\...' is denied")) { Is "no names: $($c[0])" (Hide-UserName $c[0]) $c[1] }
 $rep = Get-SupportReport -Hw $hw -Results $script:Results -Version '1.4.0' -Elapsed ([timespan]::FromMinutes(8.3)) -LogFile $script:LogFile
