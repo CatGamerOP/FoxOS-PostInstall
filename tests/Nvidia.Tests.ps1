@@ -102,11 +102,11 @@ Set-Item function:Open-Url $opens; Set-Item function:Show-WaitWindow $waits
 
 # ---------------- the tools next to the driver: NVCleanstall, the Control Panel's package, Profile Inspector
 $before = @{}; foreach ($f in 'Find-NVCleanstall', 'Find-DesktopFile', 'Get-FileSigner', 'Test-NvidiaDriver', 'Install-WingetPackage', 'Test-AppxIdentity', 'Invoke-Program', 'Get-DesktopFileToRun', 'Open-Url', 'Show-WaitWindow') { $before[$f] = (Get-Item "function:$f").ScriptBlock }
-$script:Signed = 'TechPowerUp LLC'
+$script:Signed = 'TechPowerUp LLC'; $account = ${function:Test-AlwaysAdmin}; function Test-AlwaysAdmin { return $true }   # as on FoxOS (a normal account: Traps.Tests.ps1)
 function Find-DesktopFile { param($Folder, $Filter) return $script:OnDesktop }
 function Get-FileSigner { param($Path) return [pscustomobject]@{ Valid = [bool]$script:Signed; By = $script:Signed; Status = '' } }
 $script:OnDesktop = "$script:Tmp\x"; Is 'NVCleanstall on the Desktop, signed by its maker' (Find-NVCleanstall -Signer '^TechPowerUp') "$script:Tmp\x"
-$script:Signed = 'Somebody'; $r = Find-NVCleanstall -Signer '^TechPowerUp' 6>$null; Ok '... by somebody else: not used' ($r -ne "$script:Tmp\x")
+$script:Signed = 'Somebody'; $r = Find-NVCleanstall -Signer '^TechPowerUp' 6>$null; Ok '... by somebody else: not used' ($r -ne "$script:Tmp\x"); Set-Item function:Test-AlwaysAdmin $account
 function Test-NvidiaDriver { return $true }
 function Get-AppxPackage { param($Name, $ErrorAction) }
 function Add-AppxPackage { param($Path, $ErrorAction) $script:Steps += 'ADD' }

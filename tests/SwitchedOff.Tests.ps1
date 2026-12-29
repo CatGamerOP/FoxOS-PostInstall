@@ -54,10 +54,12 @@ State 'AppXSvc' $false
 function Get-UninstallEntries { return @() }
 Is 'installed apps are still recognized' (@(Get-InstalledApps -Apps @(@('Spotify', '^SpotifyAB\.SpotifyMusic$'), @('Viber', 'Viber'), @('NanaZip', 'NanaZip') | ForEach-Object { [pscustomobject]@{ Name = $_[0]; Appx = $_[1] } })) -join ' ') 'Spotify'
 $local = $env:LOCALAPPDATA; $env:LOCALAPPDATA = "$script:Tmp\nobody"; function Get-Command { param($Name, $ErrorAction) }
+$account = ${function:Test-AlwaysAdmin}; function Test-AlwaysAdmin { return $true }   # (a normal account: Traps.Tests.ps1)
 $script:WingetExe = $null; Is 'winget is never started from a folder the registry names: every program of the account can write there' (Get-WingetPath) ''
 State; $real = ${function:Get-AppxPackage}
 function Get-AppxPackage { param($Name, $ErrorAction) foreach ($v in '1.9.1.0', '1.29.380.0', '1.3.0.0') { [pscustomobject]@{ Name = $Name; Version = $v; InstallLocation = $(if ($v -eq '1.29.380.0') { $there } else { "$script:Tmp\old" }) } } }
 Is '... from the one Windows names: the newest version' (Get-WingetPath) "$there\winget.exe"; $script:WingetExe = $null; Set-Item function:Get-AppxPackage $real
+Set-Item function:Test-AlwaysAdmin $account
 $env:LOCALAPPDATA = $local; Remove-Item function:Get-Command
 
 # ---------------- installing: not even tried when it can't work, and the reason is named

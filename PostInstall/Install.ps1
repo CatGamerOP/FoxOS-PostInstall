@@ -26,8 +26,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Where PowerShell finds its commands: only in Windows' own folders. Otherwise the account's Documents folder comes first, and on a normal account
+# any program could have put a command there, which would then run with administrator rights. (Before the first command, they all come from there.)
+$env:PSModulePath = "$([Environment]::GetFolderPath('ProgramFiles'))\WindowsPowerShell\Modules;$PSHOME\Modules"
 $here = $PSScriptRoot
 foreach ($lib in 'Common', 'Setup') { . (Join-Path $here "lib\$lib.ps1") }
+Reset-WindowsVariables
 $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
 $final = Join-Path $programFiles $script:AppFolderName
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

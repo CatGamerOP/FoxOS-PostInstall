@@ -120,7 +120,39 @@ function Protect-WorkFolder {
     return "The work folder can only be changed by administrators from now on. Earlier downloads in it are fetched again when needed.$(if ($busy) { " (Still in use, so not removed: $($busy -join ', '))" })"
 }
 
+# Gives Windows' variables for its folders and its command interpreter the values Windows itself has for them. The account can have its own ones,
+# and those count more, even in a process with administrator rights: on a normal account any program could name a folder of its own there, and
+# this app would keep its downloads in it and start programs from it. (windir, SystemRoot and SystemDrive can't be changed like that.)
+function Reset-WindowsVariables {
+    $dirs = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion'
+    $all = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+    foreach ($v in @('ProgramFiles', $dirs, 'ProgramFilesDir'), @('ProgramFiles(x86)', $dirs, 'ProgramFilesDir (x86)'), @('ProgramW6432', $dirs, 'ProgramW6432Dir'),
+        @('CommonProgramFiles', $dirs, 'CommonFilesDir'), @('CommonProgramFiles(x86)', $dirs, 'CommonFilesDir (x86)'), @('CommonProgramW6432', $dirs, 'CommonW6432Dir'),
+        @('ProgramData', $all, 'ProgramData'), @('ALLUSERSPROFILE', $all, 'ProgramData'), @('PUBLIC', $all, 'Public')) {
+        $real = [string][Microsoft.Win32.Registry]::GetValue($v[1], $v[2], '')
+        if ($real) { [Environment]::SetEnvironmentVariable($v[0], $real) }
+    }
+    [Environment]::SetEnvironmentVariable('ComSpec', "$([Environment]::SystemDirectory)\cmd.exe")
+}
+
 # ---------------------------------------------------------------- scripts and tools in the Desktop folders
+
+# An installer in a folder that every program of the account can write to (the Desktop), to be checked and started: on a normal account a copy in
+# the work folder. There nobody can exchange it after the check, or put a file next to it that it would load. Where every program is an
+# administrator anyway (FoxOS), and for a program in Program Files, that is the file itself.
+function Get-SafeCopy {
+    param([Parameter(Mandatory)][string]$Path)
+    $full = [IO.Path]::GetFullPath($Path)   # (C:\Program Files\..\somewhere isn't in Program Files)
+    $safe = @($env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { $_ -and $full.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count
+    if ($safe -or $script:IsDryRun -or (Test-AlwaysAdmin)) { return $Path }
+    $copy = Join-Path $script:WorkRoot "Desktop\$([IO.Path]::GetFileName($full))"
+    [void][IO.Directory]::CreateDirectory((Split-Path $copy -Parent))
+    # The same one is there from an earlier run, and may still be open: used again.
+    if (-not (Test-Path -LiteralPath $copy) -or (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash) {
+        Copy-Item -LiteralPath $full -Destination $copy -Force -ErrorAction Stop
+    }
+    return $copy
+}
 
 # The file to run for a script or unsigned tool in the FoxOS folders on the Desktop, or an error that says why not. Where every
 # program is an administrator anyway (FoxOS), that is the file itself. Everywhere else any program could have changed it to get

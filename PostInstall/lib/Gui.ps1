@@ -278,7 +278,7 @@ function New-CreditBar {
         $ll.VisitedLinkColor = $script:Accent
         $ll.ActiveLinkColor = $script:AccentHot
         $ll.Margin = New-Object Windows.Forms.Padding((S 5), (S 4), (S 5), (S 4))
-        $ll.Add_LinkClicked({ if ($this.Tag) { try { Start-Process $this.Tag } catch {} } })
+        $ll.Add_LinkClicked({ if ($this.Tag) { try { Open-ForUser $this.Tag } catch {} } })
         $flow.Controls.Add($ll)
     }
     return $flow
@@ -575,7 +575,7 @@ function Show-PostInstallGui {
     $bNone.Add_Click({ foreach ($i in $lv.Items) { $i.Checked = $false } })
     $bSupport = New-Button -Text 'Open support page' -Width 150
     $bSupport.Tag = $Catalog.Status.SupportUrl
-    $bSupport.Add_Click({ if ($this.Tag) { Start-Process $this.Tag } })
+    $bSupport.Add_Click({ if ($this.Tag) { try { Open-ForUser $this.Tag } catch {} } })
     $cbSilent = New-CheckBox -Text 'Install silently where possible' -Checked $true
     $cbSilent.Margin = New-Object Windows.Forms.Padding((S 12), (S 8), (S 3), (S 3))
     $cbSupport = New-CheckBox -Text 'Open the support page at the end' -Checked (-not $Catalog.Status.Ok)
@@ -1061,7 +1061,7 @@ function Show-FinishWindow {
         $btn = New-Button -Text 'Open' -Width 70
         $btn.Tag = $m.Url
         $btn.Enabled = [bool]$m.Url
-        $btn.Add_Click({ if ($this.Tag) { try { Start-Process $this.Tag } catch {} } })
+        $btn.Add_Click({ if ($this.Tag) { try { Open-ForUser $this.Tag } catch {} } })
         $how = New-Button -Text 'How' -Width 60
         $how.Tag = @{ Title = $m.Title; Text = $m.Details }
         $how.Enabled = [bool]$m.Details
@@ -1087,7 +1087,7 @@ function Show-FinishWindow {
         $saved.VisitedLinkColor = $script:Accent
         $saved.Margin = New-Object Windows.Forms.Padding((S 3), (S 6), (S 3), (S 2))
         $saved.Tag = $StepsFile
-        $saved.Add_LinkClicked({ try { Start-Process $this.Tag } catch {} })
+        $saved.Add_LinkClicked({ try { Open-ForUser $this.Tag } catch {} })
         $layout.Controls.Add($saved, 0, 4)
     }
 
@@ -1100,7 +1100,7 @@ function Show-FinishWindow {
     $bRestart.Add_Click({ $state.Action = 'Restart'; $form.Close() })
     $bLog = New-Button -Text 'Open log' -Width 100
     $bLog.Tag = $LogFile
-    $bLog.Add_Click({ if ($this.Tag -and (Test-Path -LiteralPath $this.Tag)) { Start-Process notepad.exe -ArgumentList ('"{0}"' -f $this.Tag) } })
+    $bLog.Add_Click({ if ($this.Tag -and (Test-Path -LiteralPath $this.Tag)) { if (Test-AlwaysAdmin) { Start-Process notepad.exe -ArgumentList ('"{0}"' -f $this.Tag) } else { Open-ForUser $this.Tag } } })
     $bReport = New-Button -Text 'Copy report' -Width 120
     $bReport.Tag = $Report
     $bReport.Enabled = [bool]$Report

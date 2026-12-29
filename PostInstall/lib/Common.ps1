@@ -428,10 +428,17 @@ function Invoke-AsLoggedOnUser {
     }
 }
 
+# Opens a web page, a folder or a file with the program this account has for it. Started from here, that program would get administrator rights, and
+# on a normal account any program can change which one it is. So there Windows Explorer opens it, as if the customer had clicked on it.
+function Open-ForUser {
+    param([Parameter(Mandatory)][string]$What)
+    if (Test-AlwaysAdmin) { Start-Process $What } else { Start-Process -FilePath "$env:windir\explorer.exe" -ArgumentList ('"{0}"' -f $What) }
+}
+
 function Open-Url {
     param([Parameter(Mandatory)][string]$Url)
     if ($script:IsDryRun) { Write-Log "would open $Url" 'Dry'; return }
-    try { Start-Process $Url } catch { Write-Log "Could not open $Url : $($_.Exception.Message)" 'Warn' }
+    try { Open-ForUser $Url } catch { Write-Log "Could not open $Url : $($_.Exception.Message)" 'Warn' }
 }
 
 # ---------------------------------------------------------------- desktop folder
@@ -584,16 +591,23 @@ function Get-StoreApps {
 
 $script:WingetExe = $null
 
+# On a normal account, winget is only started from the folder of its package, which nobody but Windows can change. The winget.exe that the search path
+# finds lies in the account's own AppData folder: any program could put another one there, which would get administrator rights from this app.
+# Where every program has those anyway (FoxOS), that one is as good as any. (Windows is asked for the folder each time, in 10 ms: the Store
+# likes to update winget soon after Windows was installed, so in the middle of a run, and then the folder is another one.)
 function Get-WingetPath {
-    if ($script:WingetExe -and (Test-Path -LiteralPath $script:WingetExe)) { return $script:WingetExe }
-    $c = Get-Command winget.exe -ErrorAction SilentlyContinue
-    if ($c) { $script:WingetExe = $c.Source; return $script:WingetExe }
-    $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
-    if (Test-Path -LiteralPath $alias) { $script:WingetExe = $alias; return $alias }
+    $always = Test-AlwaysAdmin
+    if ($always) {
+        if ($script:WingetExe -and (Test-Path -LiteralPath $script:WingetExe)) { return $script:WingetExe }
+        $c = Get-Command winget.exe -ErrorAction SilentlyContinue
+        if ($c) { $script:WingetExe = $c.Source; return $script:WingetExe }
+        $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+        if (Test-Path -LiteralPath $alias) { $script:WingetExe = $alias; return $alias }
+    }
     $pkg = try { Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -ErrorAction Stop | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 } catch { $null }
-    if ($pkg) {
+    if ($pkg -and $pkg.InstallLocation) {
         $exe = Join-Path $pkg.InstallLocation 'winget.exe'
-        if (Test-Path -LiteralPath $exe) { $script:WingetExe = $exe; return $exe }
+        if ((Test-Path -LiteralPath $exe) -and ($always -or (Test-AdminOnlyFolder -Path $pkg.InstallLocation))) { if ($always) { $script:WingetExe = $exe }; return $exe }
     }
     return $null
 }

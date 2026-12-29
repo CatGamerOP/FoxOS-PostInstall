@@ -15,6 +15,7 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | --- | --- |
 | Config | no syntax errors, the app list and settings are complete, what older copies need for updating is there |
 | Trust | what may run as administrator: signatures, fingerprints, the work folder that only administrators can change |
+| Traps | what a program without those rights could prepare on a normal account: PowerShell commands, folder variables, another winget or browser, a file next to an installer. The traps are laid, and none may go off |
 | Drivers, Catalog | which devices are looked up, which driver is newer, what is offered and ticked (made-up devices) |
 | DriverFit | a package that fits a device is never refused, and one that doesn't is: small examples, then the packages Windows keeps on this PC (`-All` for every one) and the drivers in use |
 | DriverInstall | packages and single driver files that would change other devices too, which installer of a package is started, which version is the right one, and the result for every device |

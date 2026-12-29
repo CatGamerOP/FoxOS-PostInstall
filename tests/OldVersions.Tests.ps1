@@ -16,6 +16,7 @@ $env:ProgramFiles = "$W\PF"; $env:ProgramW6432 = "$W\PF"; $env:ProgramData = "$W
 # What the old versions ask for, made up. Their lock against two updates at once gets another name, so that tests can run side by side.
 Set-Content -LiteralPath "$W\fakes.ps1" -Encoding ASCII -Value @"
 function New-Object { param([string]`$TypeName, `$ArgumentList) if (`$TypeName -eq 'Threading.Mutex') { `$ArgumentList = `$false, 'Local\FoxOS-test-$PID' }; return , (Microsoft.PowerShell.Utility\New-Object -TypeName `$TypeName -ArgumentList `$ArgumentList) }
+function Reset-WindowsVariables { }   # (the real one would lead the new version out of this test's folder)
 function Test-IsAdmin { return `$true }
 function Test-Internet { return `$true }
 function Get-WebJson { param(`$Url, `$Headers, `$TimeoutSec) return [pscustomobject]@{ tag_name = 'v9.9.9'; assets = @([pscustomobject]@{ name = 'FoxOS-PostInstall.zip'; digest = 'sha256:$((Get-FileHash -LiteralPath "$W\new.zip").Hash.ToLower())'; browser_download_url = 'https://example.com/x.zip' }) } }
@@ -73,4 +74,5 @@ $bad = foreach ($way in 'forward', 'back') {
     }
 }
 Is "$Version cut off after each of $($files.Count) files, both ways: the next start repairs it" (@($bad) -join "`n") ''
+Is 'everything stayed in the folder of this test' "$env:ProgramFiles $env:ProgramData" "$W\PF $W\PD"
 Complete-Tests

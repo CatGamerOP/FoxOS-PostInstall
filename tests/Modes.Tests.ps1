@@ -37,7 +37,7 @@ foreach ($c in @('not there', $null, 'there is no file'), @('cut off', '{ "Apps"
     Ok "saved choices, $($c[0]): refused, exit code 2, nothing done" ($script:Exit -eq 2 -and $script:Said.Contains($c[2]) -and -not $global:Trace.Count)
 }
 [IO.File]::WriteAllText("$W\few.json", '{ "Apps": [ "Steam" ], "DriversSilent": true }'); Start-App 'customer' @{ SelectionFile = "$W\few.json" }
-Is 'saved choices: only what they name is done, without a window' ($global:Trace -join "`n") (@('work folder, only when new False', 'winget []', 'app Steam [Apps]') -join "`n")
+Is 'saved choices: only what they name is done, without a window' ($global:Trace -join "`n") (@('Windows'' own folders', 'work folder, only when new False', 'winget []', 'app Steam [Apps]') -join "`n")
 Ok '... exit code 0, and no scan for new devices without a word about it' ($script:Exit -eq 0 -and -not $script:Errors)
 [IO.File]::WriteAllText("$W\few.json", '{ "Apps": [ "Steam", "Gone App" ], "Drivers": [ "https://x/old-audio.zip" ], "RescanDevices": true }'); Start-App 'customer' @{ SelectionFile = "$W\few.json" }
 Ok 'saved choices that cannot all be found: the rest is done, exit code 1' ($script:Exit -eq 1 -and $global:Trace -contains 'app Steam [Apps]' -and $script:Said -match 'Failed +Gone App' -and $script:Said -match 'Failed +Driver: old-audio\.zip')

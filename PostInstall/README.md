@@ -90,6 +90,19 @@ it is. If it isn't, it is deleted (a download) or left alone (a file on the Desk
 - **An installed copy** of the app lies in Program Files, where only administrators can change it. A copy in any other folder can
   be changed by every program of the account, so on a PC that isn't FoxOS better install it.
 
+With an account that isn't always an administrator (so not on FoxOS), a program without those rights could also prepare something
+that this app then starts with them. So with such an account:
+
+- **winget** is started from the folder of its package in `C:\Program Files\WindowsApps`, which only Windows can change, not by the
+  name `winget.exe`: that one lies in the account's own AppData folder.
+- **Installers from the Desktop** (browsers, NVCleanstall, the Intel Wi-Fi driver) run from a copy in the work folder. There nobody can
+  exchange them after the check or put a file next to them that they would load.
+- **Links, and the files the last page opens**, are opened by Windows Explorer, so the browser doesn't get administrator rights.
+
+And with every account, PowerShell finds its commands only in Windows' own folders, not in `Documents\WindowsPowerShell`, and folders
+such as `%ProgramData%` are the ones Windows itself knows, whatever the account's environment variables say. (What nobody can fix in here: Windows
+has ways of its own for a program to get administrator rights with such an account. Microsoft doesn't call User Account Control a security boundary.)
+
 ## What it does
 
 1. Detects motherboard, CPU, GPU, network adapters and devices without drivers, and Windows services that are switched off

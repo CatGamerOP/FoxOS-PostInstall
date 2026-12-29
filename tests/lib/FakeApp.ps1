@@ -24,6 +24,7 @@ function Test-WingetInstalled { param($Id) return $false }
 function Show-WaitWindow { param($Title) $global:Trace.Add("FORBIDDEN window $Title"); return $false }
 function Set-MonitorColorProfile { param($PnpId, $File) $global:Trace.Add("FORBIDDEN color profile $File") }
 function Get-WingetPath { if (-not $global:NoWinget) { return 'C:\nowhere\winget.exe' } }
+function Reset-WindowsVariables { $global:Trace.Add('Windows'' own folders') }   # (the real one would lead the app out of this test's folder)
 function Protect-WorkFolder { param($Path, [switch]$OnlyNew) $global:Trace.Add("work folder, only when new $OnlyNew"); return '' }
 function Get-ConsoleUserDesktop { return $global:Desktop }
 # Windows' services for Store apps: $global:Off names those that are switched off.
@@ -89,5 +90,6 @@ function Start-App {
     if ($OldPage) { Set-Content -LiteralPath "$global:Desktop\FoxOS - what is left.html" -Value 'last week' }
     $all = @(& "$app\_$Kind.ps1" -NoUpdate @With *>&1); $script:Exit = $LASTEXITCODE; $script:Said = ($all | Out-String -Width 4096)   # (as wide as it takes: GitHub's console has 80 columns)
     $script:Errors = @($all | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_ $($_.InvocationInfo.PositionMessage)" }) -join "`n"
+    if ($env:ProgramData -ne "$W\data") { $global:Trace.Add("FORBIDDEN work folder in $env:ProgramData") }
     $script:Forbidden = @($global:Trace | Where-Object { $_ -like 'FORBIDDEN*' }) -join "`n"
 }

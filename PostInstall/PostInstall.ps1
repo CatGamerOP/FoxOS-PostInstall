@@ -57,6 +57,9 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+# Where PowerShell finds its commands: only in Windows' own folders. Otherwise the account's Documents folder comes first, and on a normal account
+# any program could have put a command there, which would then run with administrator rights. (Before the first command, they all come from there.)
+$env:PSModulePath = "$([Environment]::GetFolderPath('ProgramFiles'))\WindowsPowerShell\Modules;$PSHOME\Modules"
 $here = $PSScriptRoot
 foreach ($lib in 'Common', 'Hardware', 'Drivers', 'Tasks', 'Gui', 'Setup', 'Report', 'Choices') { . (Join-Path $here "lib\$lib.ps1") }
 
@@ -101,6 +104,7 @@ if ($needAdmin -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'ST
 
 # ---------------------------------------------------------------- setup
 
+try { Reset-WindowsVariables } catch { }   # (an update that was cut off can have left an older lib\Trust.ps1, without it)
 $settings = Read-JsonFile (Join-Path $here 'config\settings.json')
 $apps = @(Read-JsonFile (Join-Path $here 'config\apps.json'))
 $script:IsDryRun = [bool]$DryRun

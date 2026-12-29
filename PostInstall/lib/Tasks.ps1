@@ -114,12 +114,12 @@ function Install-Browser {
     if ($Browser.WingetIdNoAvx2 -and -not $Hw.CpuHasAvx2) { $wingetId = $Browser.WingetIdNoAvx2 }
     $local = if ($Browser.LocalFilter) { Find-DesktopFile -Folder 'Browsers' -Filter $Browser.LocalFilter } else { $null }
     if ($local) {
-        try { Assert-FileSignedBy -Path $local -Signer $Browser.Signer -Keep }
+        try { $found = $local; $local = Get-SafeCopy -Path $found; Assert-FileSignedBy -Path $local -Signer $Browser.Signer -Keep:($local -eq $found) }
         catch { Write-Log "$($_.Exception.Message) - using winget instead." 'Warn'; $local = $null }
     }
 
     if ($local -and -not $Browser.PreferWinget) {
-        Write-Log "Using installer from the Browsers folder: $local"
+        Write-Log "Using installer from the Browsers folder: $found"
         $code = Invoke-Program -FilePath $local -Arguments $Browser.LocalArgs -TimeoutMinutes 15
         if ($script:IsDryRun) { Add-Result -Task $name -Status OK -Detail 'dry run (Browsers folder)'; return $true }
         for ($i = 0; $i -lt 15 -and -not (Test-AnyPath $Browser.DetectPaths); $i++) { Start-Sleep -Seconds 2 }
@@ -381,12 +381,12 @@ function Save-GoogleDriveFile {
 }
 
 # NVCleanstall.exe: the copy on the Desktop, else the installed one (Programs and Features, then the default folder). -Signer: only one
-# that this maker has signed.
+# that this maker has signed. Returns the file to start (see Get-SafeCopy).
 function Find-NVCleanstall {
     param([string]$Signer)
-    $good = { param($File) $s = Get-FileSigner -Path $File; if ($s.Valid -and $s.By -match $Signer) { return $true }; Write-Log "$File isn't used: it has no valid signature of its maker." 'Warn'; return $false }
+    $good = { param($File) $use = Get-SafeCopy -Path $File; $s = Get-FileSigner -Path $use; if ($s.Valid -and $s.By -match $Signer) { return $use }; Write-Log "$File isn't used: it has no valid signature of its maker." 'Warn' }
     $exe = Find-DesktopFile -Filter 'NVCleanstall*.exe'
-    if ($exe -and (& $good $exe)) { return $exe }
+    if ($exe -and ($use = & $good $exe)) { return $use }
     $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
@@ -395,7 +395,7 @@ function Find-NVCleanstall {
     foreach ($d in $dirs) {
         if (-not $d.Trim('" ')) { continue }
         $p = Join-Path $d.Trim('" ') 'NVCleanstall.exe'
-        if ((Test-Path -LiteralPath $p) -and (& $good $p)) { return $p }
+        if ((Test-Path -LiteralPath $p) -and ($use = & $good $p)) { return $use }
     }
     return $null
 }
@@ -1374,7 +1374,7 @@ function Update-StoreApps {
     } catch {
         Add-Result -Task $task -Status Manual -Detail "couldn't start it automatically: $($_.Exception.Message)"
     }
-    try { Start-Process 'ms-windows-store://downloadsandupdates' } catch {}
+    try { Open-ForUser 'ms-windows-store://downloadsandupdates' } catch {}
 }
 
 # Guide step 11: untick "Allow files on this drive to have contents indexed" for the drive, its folders and files.

@@ -51,7 +51,7 @@ $global:NvidiaResult = 'Failed'; $global:DiscordLate = $true; $global:DriveFails
 Start-App 'customer'
 Is 'customer: no errors' $script:Errors ''
 Is 'customer: nothing is done behind the back of this test' $script:Forbidden ''
-Is 'customer: every step once and in order, with the tab its box is on' ($global:Trace -join "`n") (@('work folder, only when new False', 'window: 0 FoxOS drivers, 1 unfit, 0 unknown, failed False, own 582.78', 'winget []', 'time zone W. Europe Standard Time [System & Tweaks]', 'clock [System & Tweaks]', 'browser chrome [Browser]', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]',
+Is 'customer: every step once and in order, with the tab its box is on' ($global:Trace -join "`n") (@('Windows'' own folders', 'work folder, only when new False', 'window: 0 FoxOS drivers, 1 unfit, 0 unknown, failed False, own 582.78', 'winget []', 'time zone W. Europe Standard Time [System & Tweaks]', 'clock [System & Tweaks]', 'browser chrome [Browser]', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]',
         'app Discord [Apps]', 'discord script, just installed True [System & Tweaks]', 'app Steam [Apps]', 'app Battle.net [Apps]', 'app Razer Synapse 4 [Apps]', 'rgb [System & Tweaks]', 'browser tweaks chrome [Browser]', 'discord script, just installed False [System & Tweaks]', 'spotify script [System & Tweaks]',
         'afterburner [System & Tweaks]', 'exitlag [System & Tweaks]', 'autostart of Discord, Steam, Battle.net, Razer Synapse 4, Google Chrome [System & Tweaks]', 'store [System & Tweaks]', 'indexing [System & Tweaks]') -join "`n")
 Is 'customer: what drivers start with Windows stays on, what browser and apps start does not' $global:LeftOn 'driver, mine'
@@ -97,7 +97,7 @@ $global:RestartNow = $false; Start-App 'customer'; Ok '"Not now": the finish win
 # ---- a tweak has switched off what winget needs: asked before anything else, and "yes" only does that and restarts
 $ask = 'asked: A Windows service is off, by itself False'
 $global:RestartNow = $true; Start-App 'customer' -Off 'AppXSvc', 'ClipSVC'
-Is 'services for apps are off, "Switch on and restart": that, a restart without force, and nothing else' ($global:Trace -join "`n") (@('work folder, only when new False', $ask, 'switched on: AppXSvc ClipSVC', 'FORBIDDEN shutdown.exe /r /t 0') -join "`n")
+Is 'services for apps are off, "Switch on and restart": that, a restart without force, and nothing else' ($global:Trace -join "`n") (@('Windows'' own folders', 'work folder, only when new False', $ask, 'switched on: AppXSvc ClipSVC', 'FORBIDDEN shutdown.exe /r /t 0') -join "`n")
 $global:Choices.Reboot = $false; $global:RestartNow = $false; Start-App 'customer' -Off 'AppXSvc'
 Is '"Go on without it": no errors' ($script:Errors + $script:Forbidden) ''
 Ok '... asked once, nothing switched on, and all other steps are done' (@($global:Trace -eq $ask).Count -eq 1 -and -not ($global:Trace -like 'switched on*') -and $global:Trace -contains 'driver Realtek Audio [Drivers]' -and $global:Trace -contains 'indexing [System & Tweaks]')
@@ -129,7 +129,7 @@ $global:Choices = $all
 $global:Choices.Nvidia.DriverMethod = 'Official'; $global:Choices.Reboot = $true; $global:NvidiaResult = 'OK'
 $global:Choices | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$W\all.json" -Encoding UTF8; $global:BareMonitors = @([pscustomobject]@{ Name = 'G27QC'; Maker = 'Gigabyte'; Url = 'https://www.gigabyte.com/Support' })
 Start-App 'customer' @{ SelectionFile = "$W\all.json"; DriversOnly = $true }; $global:Choices.Reboot = $false
-Is 'only drivers: these steps and no others' ($script:Errors + ($global:Trace -join "`n")) (@('work folder, only when new False', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]', 'new devices (Monitor, not DISPLAY\DEFAULT_MONITOR\1) [Drivers]') -join "`n")
+Is 'only drivers: these steps and no others' ($script:Errors + ($global:Trace -join "`n")) (@('Windows'' own folders', 'work folder, only when new False', 'driver Realtek Audio [Drivers]', 'new devices [Drivers]', 'nvidia Official [GPU]', 'new devices (Monitor, not DISPLAY\DEFAULT_MONITOR\1) [Drivers]') -join "`n")
 Is 'only drivers: old shortcuts are left alone' $global:Shortcuts 0
 Ok 'only drivers: no Control Panel, profile or NVIDIA App' (-not ($global:NvidiaOptions.ControlPanel -or $global:NvidiaOptions.Profile -or $global:NvidiaOptions.App))
 Ok 'only drivers: and it says so' ($script:Said -match 'Only the drivers: nothing else is installed or changed')

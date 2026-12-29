@@ -436,7 +436,7 @@ function Install-DriverItem {
             return
         }
         if ($Item.Source -eq 'Desktop') {
-            $file = $Item.Url
+            $file = Get-SafeCopy -Path $Item.Url
         } else {
             $fileName = if ($Item.Monitors) { Get-MonitorFileName $Item.Url } else { Get-SafeFileName -Name ([IO.Path]::GetFileName(([Uri]$Item.Url).AbsolutePath)) }
             $file = Save-WebFile -Url $Item.Url -Destination (Join-Path $script:WorkRoot "Downloads\Drivers\$fileName") -Headers $Item.Headers

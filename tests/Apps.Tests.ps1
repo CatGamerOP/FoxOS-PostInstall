@@ -72,7 +72,8 @@ $fox = [pscustomobject]@{ Name = 'Firefox'; WingetId = 'exit1603'; LocalFilter =
 function Confirm-AppInstalled { param($App, $Tries) return (Test-AnyPath $App.Detect) }
 function Find-DesktopFile { return $script:Local }
 function Start-Sleep { }
-$signed = ${function:Assert-FileSignedBy}
+$signed = ${function:Assert-FileSignedBy}; $account = ${function:Test-AlwaysAdmin}
+function Test-AlwaysAdmin { return $true }   # as on FoxOS (a normal account: Traps.Tests.ps1)
 function Assert-FileSignedBy { param($Path, $Signer, [switch]$Keep) if (-not $Keep) { throw 'a file of the customer would be deleted' }; if ($script:NotSigned) { throw "$(Split-Path $Path -Leaf) was not started: it has no digital signature" } }
 function Invoke-Program { param($FilePath, $Arguments, $TimeoutMinutes, [switch]$Hidden) if ($script:Installs) { Set-Content -LiteralPath $exe -Value 'x' }; return $script:Code }
 function Browser { param($Id, $Local, [bool]$Installs, $Code = 0) Clear-Results; Remove-Item -LiteralPath $exe -ErrorAction SilentlyContinue; $fox.WingetId = $Id; $script:Local = $Local; $script:Installs = $Installs; $script:Code = $Code; $r = Install-Browser -Browser $fox -Hw ([pscustomobject]@{ CpuHasAvx2 = $true }) 6>$null; return "$r $(Get-ResultText -Last 9) [$(@($script:Manual | ForEach-Object Title) -join ', ')]" }
@@ -83,7 +84,7 @@ Is 'winget says OK, but there is no browser: one step' (Browser 'exit0' $null $f
 $script:NotSigned = $true; Is 'an installer on the Desktop that nobody has signed is not started, winget comes instead' (Browser 'exit1603' 'C:\Firefox Installer.exe' $true) 'False Failed Firefox: Text from winget itself (winget 0x00000643) []'; $script:NotSigned = $false
 Is 'winget fails' (Browser 'exit1603' $null $false) 'False Failed Firefox: Text from winget itself (winget 0x00000643) []'
 Is '... its website is there for the checklist' $script:Results[0].Url 'https://x/firefox'
-Remove-Item function:Start-Sleep; Set-Item function:Assert-FileSignedBy $signed
+Remove-Item function:Start-Sleep; Set-Item function:Assert-FileSignedBy $signed; Set-Item function:Test-AlwaysAdmin $account
 
 # ---------------- an app that has to have a certain version (the guide needs Afterburner 4.6.7)
 function Test-WingetInstalled { param($Id) return $true }   # winget knows an older one
