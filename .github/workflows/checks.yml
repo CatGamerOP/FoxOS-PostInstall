@@ -14,7 +14,7 @@ jobs:
   tests:
     name: Tests
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 40   # it takes 5, but now and then GitHub's machine is several times slower (2026-12-29: cut off after 15, without a fault)
     steps:
       - uses: actions/checkout@v7
         with:
