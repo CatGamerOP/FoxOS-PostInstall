@@ -35,6 +35,8 @@ function Request-AppServices {
     $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1)
     $it = if ($off.Count -gt 1) { 'them' } else { 'it' }
     $effect = if ($noWinget) { "winget can't install any app, and the NVIDIA Control Panel and other Store apps can't be installed" } else { "the NVIDIA Control Panel and other Store apps can't be installed and don't start" }
+    # Windows 11 itself needs this one. It still runs until the restart, after that no desktop comes up (seen on build 26300).
+    if (-not $apps.Problem -and $off -contains 'StateRepository') { $effect += '. After the next restart, Windows may even show only a black screen' }
     Write-Log "$why. Without $it, $effect." 'Warn'
     if ($NoAsking) { return $false }
     if ($script:IsDryRun) { Write-Log "would ask whether to switch $it on again and restart the PC" 'Dry'; return $false }

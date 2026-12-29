@@ -315,6 +315,8 @@ come, and names the services as Windows' list of services does.
   restart** sets the service back to "Manual" (Windows starts it only when needed) and restarts the PC, because Windows lets no
   administrator change these services while it runs. Open the app again after that. **Go on without it** does everything else: drivers,
   Spotify, ExitLag, Medal, Wootility, RustDesk, the settings. The apps that need winget are on the last page, with their download links.
+  Windows 11 itself needs the State Repository Service: when a tweak has just switched it off, no desktop comes up after the next restart,
+  only a black screen (seen on build 26300). The window warns of that; **Switch on and restart** prevents it.
 - **Client License Service (ClipSVC)** is off: Store apps can't be installed and don't start. With an NVIDIA card the same window asks,
   because of the NVIDIA Control Panel.
 - **Only the Microsoft Store** is off (Microsoft Store Install Service, Windows License Manager Service, Storage Service, Delivery

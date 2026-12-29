@@ -90,6 +90,11 @@ State 'InstallService', 'wuauserv'; Is 'only the Store is off: the owner''s choi
 State 'AppXSvc' $false; Is 'yes: switched on, and the PC has to be restarted' (Ask) 'True [Switch on and restart / Go on without it] AppXSvc Start=3 DWord'
 Ok '... the window names the service, what doesn''t work and what happens' ($script:Text -like "The Windows service AppX Deployment Service (AppXSVC) is switched off, probably by a tweak. Without it, winget can't install any app, and the NVIDIA Control Panel*Switch it on again?*restart*open FoxOS Post-Install again.")
 State 'AppXSvc'; Is 'off, but it still runs: asked now, not found out in the middle of the run' (Ask) 'True [Switch on and restart / Go on without it] AppXSvc Start=3 DWord'
+Ok '... no word of a black screen: Windows starts without it' ($script:Text -notmatch 'black screen')
+State 'StateRepository'; Is 'the one Windows itself needs, right after the tweak' (Ask) 'True [Switch on and restart / Go on without it] StateRepository Start=3 DWord'
+Ok '... the window warns before the restart, and says it in a proper sentence' ($script:Text -like "*other Store apps can't be installed. After the next restart, Windows may even show only a black screen. Drivers don't need it.*Switch it on again?*")
+State 'AppXSvc', 'StateRepository'; [void](Ask -With @{ NoAsking = $true }); Ok '... the log does it when nobody is asked' ($script:Log -match '\[!\] These Windows services are switched off: .*Without them, .*black screen\.')
+State 'StateRepository' $false 0x8007042C; [void](Ask); Ok '... but not when Windows has started without it' ($script:Text -notmatch 'black screen')
 State 'AppXSvc', 'ClipSVC' $false; Is 'the license service along with it' (Ask) 'True [Switch on and restart / Go on without them] AppXSvc Start=3 DWord, ClipSVC Start=3 DWord'
 State 'AppXSvc' $false; Is 'no: nothing is changed' (Ask $false) 'False [Switch on and restart / Go on without it]'
 Is '... the log says what is off' ($script:Log -like "*``[!``] The Windows service AppX Deployment Service (AppXSVC) is switched off. Without it, winget can't install any app*") $true
