@@ -131,7 +131,9 @@ function Get-DesktopFileToRun {
     if (Test-AlwaysAdmin) { return $Path }
     $known = Read-JsonFile (Join-Path (Split-Path $PSScriptRoot -Parent) 'config\desktop-files.json')
     foreach ($file in @($Path) + @($With | Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path $Path -Parent) $_ } | Where-Object { Test-Path -LiteralPath $_ })) {
-        $rel = $file.Substring($script:DesktopDir.TrimEnd('\').Length + 1)
+        $root = Get-DesktopRoots | Where-Object { $file.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+        if (-not $root) { throw "$(Split-Path $file -Leaf) isn't in the FoxOS Desktop folders, so FoxOS Post-Install doesn't start it as administrator" }
+        $rel = $file.Substring($root.TrimEnd('\').Length + 1)
         $use = $file
         if (-not $script:IsDryRun) {
             $use = Join-Path $script:WorkRoot "Desktop\$rel"

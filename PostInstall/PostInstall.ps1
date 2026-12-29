@@ -112,6 +112,7 @@ if (-not $preview) {
 }
 Initialize-Environment -WorkRoot $workRoot
 $script:DesktopDir = Resolve-DesktopRoot -ScriptRoot $here -Override $DesktopRoot
+$script:DesktopSpare = if ($DesktopRoot) { '' } else { Join-Path $env:SystemDrive 'Users\Default\Desktop' }   # for what was deleted from the Desktop
 try { $Host.UI.RawUI.WindowTitle = $settings.Title } catch {}
 
 Write-Log $settings.Title 'Title'

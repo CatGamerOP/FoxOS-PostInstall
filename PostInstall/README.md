@@ -24,7 +24,8 @@ Both update themselves when they are opened (see "Updates" below).
 
 Wherever it runs from, the script finds the FoxOS Desktop folder (`Browsers`, `1. Drivers`, `2. Tweaking`) by itself:
 next to its own folder, the user's Desktop (also the signed-in user's when elevated with another admin account), the
-Public Desktop or `C:\Users\Default\Desktop`.
+Public Desktop or `C:\Users\Default\Desktop`. A file that was deleted from that folder (all of `2. Tweaking`, say) is taken from
+`C:\Users\Default\Desktop`, where FoxOS has the same folders for new users - except with `-DesktopRoot`.
 
 ### Updates
 

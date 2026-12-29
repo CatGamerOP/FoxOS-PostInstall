@@ -481,14 +481,21 @@ function Resolve-DesktopRoot {
     return [Environment]::GetFolderPath('Desktop')
 }
 
+# FoxOS keeps the folders a second time: in C:\Users\Default\Desktop, which every new user's Desktop is made from. PostInstall.ps1 puts
+# that folder in here, and what somebody has deleted from the Desktop folder ("2. Tweaking", say) is then taken from there.
+$script:DesktopSpare = ''
+function Get-DesktopRoots { return @($script:DesktopDir, $script:DesktopSpare | Where-Object { $_ } | Select-Object -Unique) }
+
 # Returns the first file under <DesktopRoot>\<Folder> matching -Filter (wildcards allowed in Filter only).
 function Find-DesktopFile {
     param([string]$Folder = '', [Parameter(Mandatory)][string]$Filter, [switch]$Recurse)
-    $dir = if ($Folder) { Join-Path $script:DesktopDir $Folder } else { $script:DesktopDir }
-    if (-not (Test-Path -LiteralPath $dir)) { return $null }
-    $f = Get-ChildItem -LiteralPath $dir -Filter $Filter -File -Recurse:$Recurse -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($f) { return $f.FullName }
+    foreach ($root in Get-DesktopRoots) {
+        $dir = if ($Folder) { Join-Path $root $Folder } else { $root }
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        $f = Get-ChildItem -LiteralPath $dir -Filter $Filter -File -Recurse:$Recurse -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($f) { return $f.FullName }
+    }
     return $null
 }
 

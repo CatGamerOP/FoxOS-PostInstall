@@ -12,9 +12,11 @@ function Test-AnyPath {
     return $false
 }
 
+# Where a file of the FoxOS Desktop folders is: on the Desktop, or in the spare copy when it was deleted there.
 function Get-DesktopPath {
     param([string]$Relative)
     if (-not $Relative) { return $null }
+    foreach ($root in Get-DesktopRoots) { $path = Join-Path $root $Relative; if (Test-Path -LiteralPath $path) { return $path } }
     return (Join-Path $script:DesktopDir $Relative)
 }
 

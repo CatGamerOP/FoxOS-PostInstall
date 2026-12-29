@@ -51,6 +51,25 @@ Add-Content -LiteralPath $file -Value 'format c:'; Is 'a script that was changed
 $script:IsDryRun = $true; Is 'a dry run says the same and copies nothing' "$(Run-File $file) $(Test-Path -LiteralPath "$script:WorkRoot\Desktop\$known")" "refused: good one.bat isn't one of the files FoxOS Post-Install knows, so it doesn't start it as administrator False"; $script:IsDryRun = $false
 function Test-AlwaysAdmin { return $true }
 Is 'on FoxOS, where every program is an administrator, it runs as it is' (Run-File $file) $file
-Set-Item function:Read-JsonFile $realRead; $script:DesktopDir = $script:Tmp
+
+# ---------------- a customer deleted "2. Tweaking" (or a file in it) from the Desktop: FoxOS has the same folders for new users
+$script:DesktopDir = Join-Path $script:Tmp 'Desk2'; $spare = Join-Path $script:Tmp 'Default desk'
+foreach ($d in "$script:DesktopDir\1. Drivers", "$spare\Tweaks", "$spare\Browsers") { [void][IO.Directory]::CreateDirectory($d) }
+Set-Content -LiteralPath "$spare\$known" -Value 'as FoxOS made it'; Set-Content -LiteralPath "$spare\Browsers\ChromeSetup.exe" -Value 'x'
+Is 'without the spare copy it is looked for on the Desktop only' "$(Get-DesktopPath $known) [$(Find-DesktopFile -Folder 'Browsers' -Filter 'Chrome*.exe')]" "$script:DesktopDir\$known []"
+$script:DesktopSpare = $spare
+Is 'a deleted script is taken from the spare copy' (Get-DesktopPath $known) "$spare\$known"
+Is '... and so is an installer' (Find-DesktopFile -Folder 'Browsers' -Filter 'Chrome*.exe') "$spare\Browsers\ChromeSetup.exe"
+Is 'what is nowhere is still missing from the Desktop' "$(Get-DesktopPath 'Tweaks\gone.bat') [$(Find-DesktopFile -Filter 'NVCleanstall*.exe')]" "$script:DesktopDir\Tweaks\gone.bat []"
+Is 'on FoxOS it runs from there' (Run-File (Get-DesktopPath $known)) "$spare\$known"
+function Test-AlwaysAdmin { return $false }
+Remove-Item -LiteralPath "$script:WorkRoot\Desktop" -Recurse -Force -ErrorAction SilentlyContinue
+$r = Run-File (Get-DesktopPath $known); Ok 'elsewhere as a checked copy' ($r -eq "$script:WorkRoot\Desktop\$known" -and (Get-FileHash -LiteralPath $r).Hash -eq $hash)
+Is 'a file from any other folder is refused' (Run-File "$script:Tmp\Default desk 2\x.bat") "refused: x.bat isn't in the FoxOS Desktop folders, so FoxOS Post-Install doesn't start it as administrator"
+Add-Content -LiteralPath "$spare\$known" -Value 'format c:'; Is 'a changed spare copy is refused too' (Run-File (Get-DesktopPath $known)) "refused: good one.bat isn't one of the files FoxOS Post-Install knows, so it doesn't start it as administrator"
+[void][IO.Directory]::CreateDirectory("$script:DesktopDir\Tweaks"); Set-Content -LiteralPath "$script:DesktopDir\$known" -Value 'as FoxOS made it'
+Is 'the one on the Desktop comes first' (Get-DesktopPath $known) "$script:DesktopDir\$known"
+$script:DesktopSpare = $script:DesktopDir; Is 'the same folder twice counts once' @(Get-DesktopRoots).Count 1
+$script:DesktopSpare = ''; Set-Item function:Read-JsonFile $realRead; $script:DesktopDir = $script:Tmp
 
 Complete-Tests
