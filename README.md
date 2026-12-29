@@ -1,11 +1,24 @@
+<div align="center">
+
+<img src=".github/foxos.png" width="128" alt="FoxOS logo">
+
 # FoxOS Post-Install
 
-Made by **CatGamerOP** -
-[Discord](https://discord.gg/ERvwkMsVpz) |
-[Patreon](https://www.patreon.com/CatGamerOP) |
-[YouTube](https://www.youtube.com/@RealCatGamerOP) |
-[X/Twitter](https://x.com/itsCatGamer) |
-[TikTok](https://www.tiktok.com/@realcatgamerop)
+**Sets up a fresh FoxOS PC for you: drivers, browser, NVIDIA, apps and tweaks, from one small window.**
+
+<a href="https://github.com/CatGamerOP/FoxOS-PostInstall/releases"><img height="32" src="https://img.shields.io/github/downloads/CatGamerOP/FoxOS-PostInstall/total?style=for-the-badge&amp;labelColor=1f1f24&amp;color=ea6c20&amp;label=Downloads&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEwLjUgM2gzdjguMmwzLjEtMy4xIDIuMSAyLjFMMTIgMTYuOWwtNi43LTYuNyAyLjEtMi4xIDMuMSAzLjF6TTQgMTguNWgxNnYzSDR6Ii8%2BPC9zdmc%2B" alt="Number of downloads"></a>
+<a href="https://github.com/CatGamerOP/FoxOS-PostInstall/releases/latest"><img height="32" src="https://img.shields.io/github/v/release/CatGamerOP/FoxOS-PostInstall?style=for-the-badge&amp;labelColor=1f1f24&amp;color=ea6c20&amp;label=Version" alt="Latest version"></a>
+<a href="#how-to-use"><img height="32" src="https://img.shields.io/badge/Windows-10%20%7C%2011-ea6c20?style=for-the-badge&amp;labelColor=1f1f24" alt="For Windows 10 and 11"></a>
+
+Made by **CatGamerOP**
+
+<a href="https://discord.gg/ERvwkMsVpz"><img src="https://img.shields.io/badge/Discord-1f1f24?style=for-the-badge&amp;logo=discord&amp;logoColor=white" alt="Discord"></a>
+<a href="https://www.patreon.com/CatGamerOP"><img src="https://img.shields.io/badge/Patreon-1f1f24?style=for-the-badge&amp;logo=patreon&amp;logoColor=white" alt="Patreon"></a>
+<a href="https://www.youtube.com/@RealCatGamerOP"><img src="https://img.shields.io/badge/YouTube-1f1f24?style=for-the-badge&amp;logo=youtube&amp;logoColor=white" alt="YouTube"></a>
+<a href="https://x.com/itsCatGamer"><img src="https://img.shields.io/badge/X-1f1f24?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="X"></a>
+<a href="https://www.tiktok.com/@realcatgamerop"><img src="https://img.shields.io/badge/TikTok-1f1f24?style=for-the-badge&amp;logo=tiktok&amp;logoColor=white" alt="TikTok"></a>
+
+</div>
 
 A script with a small window that does the FoxOS post-install guide (steps 3-14) for you:
 
