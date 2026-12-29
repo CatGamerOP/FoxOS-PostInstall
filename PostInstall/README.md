@@ -14,8 +14,9 @@ Installed (recommended): the app lives in `C:\Program Files\FoxOS Post-Install` 
 - In a FoxOS image: `Install.ps1 -ImageRoot "<folder copied over C:\ when the image is built>"`. The app goes to
   `<folder>\Program Files\FoxOS Post-Install` and the shortcut to `<folder>\Users\Public\Desktop` (every user's
   Desktop), pointing at `C:\Program Files\FoxOS Post-Install`. (On the build PC the shortcut shows no icon, since
-  that path doesn't exist there yet.) Running `Install.ps1 -NoStart` from the installed folder later just recreates the
-  shortcut, e.g. from a first-logon script.
+  that path doesn't exist there yet.) Windows notes in every shortcut on which PC it was made (its name, the drive's serial
+  number, the account's ID); that is taken out, since an image goes to everybody. Running `Install.ps1 -NoStart` from the
+  installed folder later just recreates the shortcut, e.g. from a first-logon script.
 
 Portable: copy the whole `PostInstall` folder anywhere (e.g. the FoxOS Desktop) and double-click **Start
 Post-Install.bat**.

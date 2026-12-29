@@ -29,6 +29,7 @@ powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1 -Culture tr-TR     
 | Modes, Choices | a dry run and pictures that must not change anything, runs with saved choices, files that are refused |
 | Review, ReviewFollowUp | the scripts of the independent review of 1.4.0 and of its second look: what they found stays fixed |
 | Tools | `tools\Update-KnownFiles.ps1` keeps the list of tweak scripts up to date |
+| Shortcut | the Desktop shortcut: starts the app as administrator, and the one of an image names nothing of the PC it was made on |
 | Update | the self-update: folders, installed copies, files in use, two windows, broken releases, what is kept |
 | OldVersions | every version since 1.2.0 (from the git tags) updates itself to this one, also after an update that was cut off at any file |
 | Download | the real download code against a small web server on this PC: resuming, cut-off files, web pages instead of files |

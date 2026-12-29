@@ -151,6 +151,8 @@ Is 'image: every file is there' "$code $($have -join ' ')" "0 $($want -join ' ')
 $lnk = "$image\Users\Public\Desktop\FoxOS Post-Install.lnk"; $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $final = Join-Path $(if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }) 'FoxOS Post-Install'
 Ok 'image: the shortcut starts the app from Program Files, as administrator' ((Test-Path -LiteralPath $lnk) -and $s.Arguments -like "*-File `"$final\PostInstall.ps1`"" -and ([IO.File]::ReadAllBytes($lnk)[0x15] -band 0x20))
+$b = [IO.File]::ReadAllBytes($lnk); $texts = [Text.Encoding]::Unicode.GetString($b) + [Text.Encoding]::ASCII.GetString($b)
+Ok 'image: the shortcut says nothing about this PC (all of it: Shortcut.Tests.ps1)' (-not ([BitConverter]::ToInt32($b, 20) -band 0x8000A) -and -not $texts.Contains([Security.Principal.WindowsIdentity]::GetCurrent().User.Value))
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script:AppDir\Install.ps1" -ImageRoot "$W\not there" 2>&1 | Out-Null
 Is 'image: a folder that does not exist is an error' $LASTEXITCODE 1
 

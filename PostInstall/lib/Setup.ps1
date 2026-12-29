@@ -74,11 +74,51 @@ function Copy-FolderContents {
     }
 }
 
+# Takes out of a shortcut what Windows notes in it about the PC it was made on: the PC's name and its network card's address
+# (tracker), the drive's serial number and name (link info), the ID of the Windows account (property store) and the way from the
+# shortcut to its target. What it starts, how, its icon and text stay, and Windows is told not to note the first two again.
+# Goes by Microsoft's description of the file (MS-SHLLINK). A file that isn't understood to its last byte is left as it is, with an error.
+function Remove-ShortcutTraces {
+    param([Parameter(Mandatory)][string]$Path)
+    $ErrorActionPreference = 'Stop'   # whatever the caller has set: after an error nothing may be written
+    $file = (Get-Item -LiteralPath $Path -Force).FullName
+    $b = [IO.File]::ReadAllBytes($file)
+    if ($b.Length -lt 80 -or [BitConverter]::ToString($b, 0, 20) -ne '4C-00-00-00-01-14-02-00-00-00-00-00-C0-00-00-00-00-00-00-46') { throw "$Path is no shortcut" }
+    $flags = [BitConverter]::ToInt32($b, 20)
+    if (-not ($flags -band 0x80)) { throw "$Path is no shortcut with Unicode texts" }
+    $keep = New-Object 'Collections.Generic.List[int[]]'   # the parts that stay: where each starts, how long it is
+    $keep.Add(@(0, 76)); $at = 76
+    if ($flags -band 0x1) { $n = 2 + [BitConverter]::ToUInt16($b, $at); $keep.Add(@($at, $n)); $at += $n }   # the target
+    if ($flags -band 0x2) { $n = [BitConverter]::ToInt32($b, $at); if ($n -lt 28) { throw "$Path is damaged" }; $at += $n }   # link info
+    foreach ($bit in 0x4, 0x8, 0x10, 0x20, 0x40) {   # text, way to the target, start folder, arguments, icon
+        if (-not ($flags -band $bit)) { continue }
+        $n = 2 + 2 * [BitConverter]::ToUInt16($b, $at)
+        if ($bit -ne 0x8) { $keep.Add(@($at, $n)) }
+        $at += $n
+    }
+    while ($true) {
+        $n = [BitConverter]::ToInt32($b, $at)
+        if ($n -ge 0 -and $n -lt 4) { $at += 4; break }   # the end
+        if ($n -lt 8) { throw "$Path is damaged" }
+        if ([BitConverter]::ToInt32($b, $at + 4) -notin 0xA0000003, 0xA0000009) { $keep.Add(@($at, $n)) }   # tracker, property store
+        $at += $n
+    }
+    if ($at -ne $b.Length) { throw "$Path is damaged" }
+    $out = New-Object IO.MemoryStream
+    foreach ($p in $keep) { $out.Write($b, $p[0], $p[1]) }
+    $out.Write((New-Object byte[] 4), 0, 4)
+    $clean = $out.ToArray()
+    # No link info, way to the target and property store in it any more (0x8000A); don't add link info and tracker (0x40100).
+    [BitConverter]::GetBytes([int](($flags -band -bnot 0x8000A) -bor 0x40100)).CopyTo($clean, 20)
+    [IO.File]::WriteAllBytes($file, $clean)
+}
+
 # Desktop shortcut that starts the app in -AppDir: the folder as it is on the PC that runs it, so for an image
 # C:\Program Files\FoxOS Post-Install even though the files are copied elsewhere now. FoxOS icon, and "Run as
 # administrator" set, so there is one UAC prompt and no extra window before it.
+# -ForImage: it goes to everybody, so without what Windows notes about this PC, or not at all.
 function New-AppShortcut {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$AppDir)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$AppDir, [switch]$ForImage)
     [void][IO.Directory]::CreateDirectory((Split-Path $Path -Parent))
     if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
     $ws = New-Object -ComObject WScript.Shell
@@ -95,6 +135,8 @@ function New-AppShortcut {
     $b = [IO.File]::ReadAllBytes($Path)
     $b[0x15] = $b[0x15] -bor 0x20
     [IO.File]::WriteAllBytes($Path, $b)
+    try { Remove-ShortcutTraces -Path $Path }
+    catch { if ($ForImage) { Remove-Item -LiteralPath $Path -Force; throw } }   # on a PC of its own it works just as well with them
 }
 
 # Copies the app from -SourceDir to -TargetDir and creates the shortcut -ShortcutPath, which starts it from
@@ -112,7 +154,7 @@ function Install-PostInstallApp {
     if ($src -ne $dst) { Copy-FolderContents -From $src -To $dst }   # running Install from the installed copy: nothing to copy
     # Files from a downloaded zip are marked as from the internet; the installed copy shouldn't be.
     Get-ChildItem -LiteralPath $dst -Recurse -File -Force | Unblock-File -ErrorAction SilentlyContinue
-    New-AppShortcut -Path $ShortcutPath -AppDir $FinalDir
+    New-AppShortcut -Path $ShortcutPath -AppDir $FinalDir -ForImage:($dst -ne [IO.Path]::GetFullPath($FinalDir).TrimEnd('\'))
 }
 
 # The files of a release the way its page on github.com lists them: name, digest (sha256:...) and browser_download_url, like the
