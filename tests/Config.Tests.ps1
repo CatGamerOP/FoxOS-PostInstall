@@ -66,6 +66,9 @@ foreach ($g in $settings.Guide) {
     if ($g.Browser) { Ok "guide step '$($g.Title)' names a known browser" (@($settings.Browsers.Key) -contains $g.Browser) }
 }
 
+# ---------------- the app goes into images for everybody: no path of one account in it, not even as an example
+Is 'no folder of an account by name' (@(Get-ChildItem -LiteralPath $script:AppDir -Recurse -File -Exclude *.ico | Select-String -Pattern '[A-Z]:\\Users\\(?!(Default|Public)\b)[^\\"''%$<>|\s]+' | ForEach-Object { "$($_.Filename):$($_.LineNumber) $($_.Matches[0].Value)" }) -join ', ') ''
+
 # ---------------- what older copies rely on when they update themselves (see "For a new release" in PostInstall\README.md)
 $bat = [IO.File]::ReadAllText("$script:AppDir\Start Post-Install.bat") -replace "`r`n", "`n" -replace "`n", "`r`n"
 Ok "Start Post-Install.bat is shorter than 220 bytes ($($bat.Length))" ($bat.Length -lt 220)

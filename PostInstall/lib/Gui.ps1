@@ -1137,5 +1137,5 @@ function Show-SampleFinishWindow {
         @('Finish installing Razer Synapse 4', 'click through its installer; if you closed it, get it here', 'https://www.razer.com/synapse-4', ''), @('Steam: log in', '', '', '')) {
         [pscustomobject]@{ Title = $s[0]; Note = $s[1]; Url = $s[2]; Details = $s[3] }
     }
-    [void](Show-FinishWindow -Results @($results) -ManualSteps @($steps) -RebootNeeded $true -Title $Settings.Title -LogFile $LogFile -Credits $Settings.Credits -Report 'a sample' -StepsFile "C:\Users\you\Desktop\$script:StepsFileName" -SnapshotDir $SnapshotDir)
+    [void](Show-FinishWindow -Results @($results) -ManualSteps @($steps) -RebootNeeded $true -Title $Settings.Title -LogFile $LogFile -Credits $Settings.Credits -Report 'a sample' -StepsFile "$env:USERPROFILE\Desktop\$script:StepsFileName" -SnapshotDir $SnapshotDir)
 }
