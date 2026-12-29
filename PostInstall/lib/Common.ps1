@@ -678,6 +678,7 @@ $script:WingetErrorText = @{
     '8A150045' = "winget couldn't load its list of apps - check the internet connection and try again"
     '8A150056' = 'its installer refuses to run as administrator'
     '8A15005F' = 'winget has to be told an install folder for it'
+    '8A15007D' = "winget doesn't install it with administrator rights any more (since version 1.30) - get it from its website"
     '8A150101' = 'it is running - close it and try again'
     '8A150102' = 'another installation was still running - try again in a few minutes'
     '8A150103' = 'some of its files are in use - close it and try again'

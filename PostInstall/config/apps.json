@@ -55,7 +55,7 @@
   { "Category": "Utilities", "Name": "Everything (file search)", "Id": "voidtools.Everything", "Url": "https://www.voidtools.com/downloads/", "Match": "^Everything \\d" },
   { "Category": "Utilities", "Name": "PowerToys", "Id": "Microsoft.PowerToys", "Url": "https://github.com/microsoft/PowerToys/releases/latest" },
   { "Category": "Utilities", "Name": "Bitwarden", "Id": "Bitwarden.Bitwarden", "Appx": "bitwardendesktop$", "Url": "https://bitwarden.com/download/" },
-  { "Category": "Utilities", "Name": "Ventoy", "Id": "Ventoy.Ventoy", "Url": "https://www.ventoy.net/en/download.html" },
+  { "Category": "Utilities", "Name": "Ventoy", "Id": "Ventoy.Ventoy", "Url": "https://www.ventoy.net/en/download.html", "Scope": "machine" },
   { "Category": "Utilities", "Name": "Bulk Crap Uninstaller", "Id": "Klocman.BulkCrapUninstaller", "Url": "https://www.bcuninstaller.com/", "Match": "^(BCUninstaller|Bulk Crap Uninstaller)" },
   { "Category": "Utilities", "Name": "Revo Uninstaller", "Id": "RevoUninstaller.RevoUninstaller", "Url": "https://www.revouninstaller.com/products/revo-uninstaller-free/" },
   { "Category": "Utilities", "Name": "System Informer", "Id": "WinsiderSS.SystemInformer", "Url": "https://system-informer.com/downloads" },

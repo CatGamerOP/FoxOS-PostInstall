@@ -92,7 +92,7 @@ function Get-PackagesFromWinget {
             [void]$running.Remove($r); $code = $r.Process.ExitCode
             $text = "$(Get-Content -LiteralPath $r.File -Raw -Encoding UTF8)"
             $urls = @([regex]::Matches($text, '(?m)^\s+Installer[ -]Url:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value })
-            if ($code -eq 0 -and $urls) { $out[$r.Id] = [pscustomobject]@{ Found = $true; Version = [regex]::Match($text, '(?m)^Version:\s*(\S+)').Groups[1].Value; Urls = $urls; Why = '' } }
+            if ($code -eq 0 -and $urls) { $out[$r.Id] = [pscustomobject]@{ Found = $true; Version = [regex]::Match($text, '(?m)^Version:\s*(\S+)').Groups[1].Value; Urls = $urls; Why = ''; Portable = $text -match '(?m)^\s+Installer Type:\s*portable' } }
             elseif ($code -eq -1978335212) { $out[$r.Id] = [pscustomobject]@{ Found = $false; Version = ''; Urls = @(); Why = 'no longer in winget' } }   # 0x8A150014
             elseif ($tries[$r.Id] -lt 3) { $todo.Enqueue($r.Id) }
             else { $out[$r.Id] = [pscustomobject]@{ Found = $null; Version = ''; Urls = @(); Why = ('winget 0x{0:X8}' -f $code) } }
@@ -120,6 +120,7 @@ function Get-PackagesFromGitHub {
         $list = @([regex]::Split($t.Text, '(?m)^\s*- (?=\w+:)') | ForEach-Object { $u = [regex]::Match($_, '(?m)^\s*InstallerUrl:\s*(\S+)').Groups[1].Value; if ($u) { [pscustomobject]@{ Url = $u; Arch = [regex]::Match($_, '(?m)^\s*Architecture:\s*(\S+)').Groups[1].Value } } })
         $arch = @('x64', 'neutral', 'x86' | Where-Object { $list.Arch -contains $_ }) + '' | Select-Object -First 1
         $out[$id].Urls = @($list | Where-Object { -not $arch -or $_.Arch -eq $arch } | ForEach-Object Url | Select-Object -Unique -First 3)
+        $out[$id] | Add-Member NoteProperty Portable ($t.Text -match '(?m)^\s*(- )?(Nested)?InstallerType:\s*portable')
     }
     return $out
 }
@@ -134,6 +135,9 @@ $answers = Get-Answers -Urls @($found.Values | ForEach-Object Urls) -Agent 'wing
 foreach ($id in $packages.Keys) {
     $p = $found[$id]; $what = "$($packages[$id]) (winget: $id $($p.Version))"
     if ($p.Found -ne $true) { Note $what $(if ($p.Found -eq $false) { 'gone' } else { 'unclear' }) $p.Why; continue }
+    # Without an installer: since version 1.30 winget refuses such a package when an ordinary account installs it with administrator rights,
+    # unless it is for all accounts.
+    if ($p.Portable -and -not @($apps | Where-Object { $_.Id -eq $id -and $_.Scope -eq 'machine' }).Count) { Note "$what for one account only" 'gone' 'winget 1.30 refuses it (0x8A15007D): it needs "Scope": "machine" in apps.json' }
     foreach ($u in $p.Urls) {
         $a = $answers[$u]
         if ($a.State -eq 'ok' -and $a.Type -like 'text/html*') { Note $what 'unclear' "a web page instead of the installer: $u" } else { Note $what $a.State $(if ($a.State -ne 'ok') { "$($a.Why): $u" }) }

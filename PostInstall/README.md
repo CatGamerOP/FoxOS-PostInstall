@@ -383,7 +383,8 @@ Work folder, downloads and logs: `%ProgramData%\FoxOS-PostInstall`.
   for the Store version, or `Detect` (paths). The name only counts alone or followed by a version or bracket, so
   "Medal of Honor" isn't Medal and "Discord Canary" isn't Discord.
   `TickIf` pre-ticks an app when that hardware flag is set (`HasLogitechGMouse`, `HasSamsungSsd`), unless the app
-  named in `NotWith` is installed. `Scope` (`machine` / `user`) is passed to winget, `Source` picks the winget source
+  named in `NotWith` is installed. `Scope` (`machine` / `user`) is passed to winget (a portable package needs
+  `machine`: since version 1.30 winget refuses it otherwise on an account that isn't always an administrator, 0x8A15007D), `Source` picks the winget source
   (`msstore` for a Microsoft Store listing), `Location` is an install folder for packages that need to be told one (winget
   0x8A15005F, today Battle.net), `Clicks` marks an installer that waits for the customer, and `Portable` adds a Start menu
   shortcut for a portable package (winget doesn't make one). An app that isn't in winget can use `GitHub` (`owner/repo`) and `Asset` (a regex for the file
