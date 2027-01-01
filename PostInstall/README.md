@@ -192,7 +192,7 @@ Control a security boundary.)
    Samsung SSD that Magician supports: a retail drive ("Samsung SSD 990 PRO...") or a T-series portable SSD; OEM
    Samsung drives in laptops and prebuilts ("SAMSUNG MZVL...", "SAMSUNG SSD PM851...") don't count. It's installed silently from Samsung's
    listing in the Microsoft Store; if that fails, the guru3d download page opens at the end.
-   Remote Desktop: AnyDesk, RustDesk, Parsec and TeamViewer, none ticked by default. RustDesk isn't in winget, so its
+   Remote Desktop: AnyDesk, RustDesk, HopToDesk, Parsec and TeamViewer, none ticked by default. RustDesk isn't in winget, so its
    latest .msi comes from RustDesk's GitHub releases and is installed silently.
    Spotify, ExitLag and Medal are installed silently with their makers' own installers. winget can't do it: it doesn't have ExitLag, its Medal version is from 2024 and no
    longer online, and it refuses to install Spotify as administrator (0x8A150056), which FoxOS always is, since it signs in

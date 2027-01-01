@@ -46,6 +46,7 @@
 
   { "Category": "Remote Desktop", "Name": "AnyDesk", "Id": "AnyDesk.AnyDesk", "Url": "https://anydesk.com/en/downloads/windows", "Note": "Remote desktop: control this PC from another one, or help someone else. Runs a service in the background. Only let people you know connect." },
   { "Category": "Remote Desktop", "Name": "RustDesk (open source)", "GitHub": "rustdesk/rustdesk", "Asset": "^rustdesk-[\\d.]+-x86_64\\.msi$", "Signer": "^Purslane", "Url": "https://github.com/rustdesk/rustdesk/releases/latest", "Note": "Free, open-source AnyDesk alternative. Not in winget, so the latest .msi comes from RustDesk's GitHub releases. Runs a service in the background. Only let people you know connect." },
+  { "Category": "Remote Desktop", "Name": "HopToDesk", "Id": "HopToDesk.HopToDesk", "Url": "https://www.hoptodesk.com/download", "Note": "Free AnyDesk alternative, also for business use. Runs a service in the background. Only let people you know connect." },
   { "Category": "Remote Desktop", "Name": "Parsec (low latency, for games)", "Id": "Parsec.Parsec", "Url": "https://parsec.app/downloads", "Note": "Low-latency remote desktop made for games: play on this PC from another device, or with friends." },
   { "Category": "Remote Desktop", "Name": "TeamViewer", "Id": "TeamViewer.TeamViewer", "Url": "https://www.teamviewer.com/en/download/windows/", "Note": "Remote desktop. Runs a service in the background. Only let people you know connect." },
 
